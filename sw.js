@@ -4,7 +4,7 @@
 const VERSION = 'time-tree-1.1.0';
 const CDN = 'time-tree-cdn-1';
 const SHELL = ['./', 'index.html', 'app.js', 'store.js', 'logic.js', 'qr.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
+  'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 const CDN_HOSTS = /^(fonts\.googleapis\.com|fonts\.gstatic\.com)$/;
 
 self.addEventListener('install', e => {
