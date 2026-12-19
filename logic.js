@@ -1,0 +1,333 @@
+/* Time tree: pure helpers (no page or network access). Used by the app and by tests. */
+(function (root) {
+  'use strict';
+
+  // Close to Simple Time Tracker's preset colours, by palette index.
+  const PALETTE = ['#f44336', '#e91e63', '#9c27b0', '#673ab7', '#3f51b5', '#2196f3', '#03a9f4', '#00bcd4',
+    '#009688', '#4caf50', '#8bc34a', '#cddc39', '#ffeb3b', '#ffc107', '#ff9800', '#ff5722', '#795548',
+    '#9e9e9e', '#607d8b'];
+  const DAY = 86400000;
+  const pad = n => String(n).padStart(2, '0');
+
+  function intToHex(v) {
+    if (v === undefined || v === null || String(v).trim() === '') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    return '#' + ((n >>> 0) & 0xffffff).toString(16).padStart(6, '0');
+  }
+  function pickColor(idx, custom) {
+    const c = intToHex(custom);
+    if (c) return c;
+    const i = parseInt(idx, 10);
+    return PALETTE[(Number.isFinite(i) && i >= 0 ? i : 0) % PALETTE.length];
+  }
+  const safeColor = c => /^#[0-9a-f]{6}$/i.test(c || '') ? String(c).toLowerCase() : '#888888';
+
+  // "ic_brush_24px" -> "mi:brush"; an emoji or other text stays as it is.
+  function sttIcon(s) {
+    s = String(s || '').trim();
+    if (!s) return '';
+    const m = s.match(/^ic_([a-z0-9_]+?)(?:_\d+px)?$/);
+    return m ? 'mi:' + m[1] : s;
+  }
+  // Ids are used as database document names and field names: letters, digits, - and _ only.
+  const safeId = s => String(s).replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 100) || 'x';
+  const uid = prefix => (prefix || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+  /* ---------- time ---------- */
+  // Sessions and finished tasks are stored in about-weekly groups, by UTC date so every device agrees.
+  function bkey(ms) {
+    const d = new Date(ms);
+    const p = Math.min(4, Math.floor((d.getUTCDate() - 1) / 8) + 1);
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + p;
+  }
+  function fmtDur(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    if (h) return h + 'h ' + pad(m) + 'm';
+    if (m) return m + 'm ' + pad(sec) + 's';
+    return sec + 's';
+  }
+  function fmtClock(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor((s % 3600) / 60)) + ':' + pad(s % 60);
+  }
+  const dayStart = ms => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
+  const weekStart = ms => { const d = new Date(dayStart(ms)); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+  const monthStart = ms => { const d = new Date(dayStart(ms)); d.setDate(1); return d.getTime(); };
+  const yearStart = ms => { const d = new Date(dayStart(ms)); d.setMonth(0, 1); return d.getTime(); };
+  const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  function toLocalInput(ms) {
+    const d = new Date(ms);
+    return dayKey(ms) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+  function fromLocalInput(v) {
+    const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
+    return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime() : NaN;
+  }
+  // Dates without a time are kept as "YYYY-MM-DD" text, read as local days.
+  const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+  const dateMs = v => { if (!isDate(v)) return NaN; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+  function fmtDate(v, withYear) {
+    const ms = dateMs(v);
+    if (!Number.isFinite(ms)) return '';
+    const o = { day: 'numeric', month: 'short' };
+    if (withYear || new Date(ms).getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+    return new Date(ms).toLocaleDateString([], o);
+  }
+
+  /* ---------- tree ---------- */
+  function childrenMap(items) {
+    const m = new Map();
+    const ids = new Set(items.map(a => a.id));
+    for (const a of items) {
+      const p = a.parent && ids.has(a.parent) && a.parent !== a.id ? a.parent : '';
+      if (!m.has(p)) m.set(p, []);
+      m.get(p).push(a);
+    }
+    for (const l of m.values()) l.sort((x, y) => (x.o ?? 0) - (y.o ?? 0) || String(x.name || x.title).localeCompare(String(y.name || y.title)));
+    return m;
+  }
+  function descendants(id, kids) {
+    const out = new Set();
+    const walk = p => { for (const c of kids.get(p) || []) if (!out.has(c.id)) { out.add(c.id); walk(c.id); } };
+    walk(id);
+    return out;
+  }
+  function pathNames(id, byId) {
+    const out = [], seen = new Set();
+    let a = byId.get(id);
+    while (a && !seen.has(a.id)) { seen.add(a.id); out.unshift(a.name); a = a.parent ? byId.get(a.parent) : null; }
+    return out;
+  }
+  // Time per activity inside [from, to), sessions clipped to the range.
+  function ownTotals(sessions, from, to) {
+    const own = new Map();
+    for (const r of sessions) {
+      const s = Math.max(r.s, from), e = Math.min(r.e, to);
+      if (e > s) own.set(r.a || '', (own.get(r.a || '') || 0) + (e - s));
+    }
+    return own;
+  }
+  // Finished tasks per activity inside [from, to).
+  function doneCounts(done, from, to) {
+    const m = new Map();
+    for (const t of done) if (t.done >= from && t.done < to) m.set(t.a || '', (m.get(t.a || '') || 0) + 1);
+    return m;
+  }
+  // A node's own value plus all its descendants' values.
+  function rollup(kids, own) {
+    const tot = new Map(), seen = new Set();
+    const walk = id => {
+      if (seen.has(id)) return tot.get(id) || 0;
+      seen.add(id);
+      let t = own.get(id) || 0;
+      for (const c of kids.get(id) || []) t += walk(c.id);
+      tot.set(id, t);
+      return t;
+    };
+    for (const list of kids.values()) for (const a of list) walk(a.id);
+    return tot;
+  }
+  // Where a task falls in the task list, from its due date (or planned start).
+  function dueStatus(t, now) {
+    const d = isDate(t.pe) ? t.pe : isDate(t.ps) ? t.ps : '';
+    if (!d) return 'none';
+    const ms = dateMs(d), today = dayStart(now);
+    if (ms < today) return 'overdue';
+    if (ms < addDays(today, 1)) return 'today';
+    return 'later';
+  }
+
+  /* ---------- Simple Time Tracker import ---------- */
+  function parseSTT(text) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    const types = new Map(), cats = new Map(), tags = new Map();
+    const recs = [], tc = [], rt = [], unknown = {};
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const f = line.split('\t');
+      const k = f[0];
+      if (!k) continue; // a broken or partial line
+      if (k === 'recordType') { if (f[1]) types.set(f[1], { id: f[1], name: f[2] || '', icon: f[3] || '', pal: f[4], arch: f[5] === '1', color: f[7] }); }
+      else if (k === 'category') { if (f[1]) cats.set(f[1], { id: f[1], name: f[2] || '', pal: f[3], color: f[4] }); }
+      else if (k === 'recordTag') { if (f[1]) tags.set(f[1], { id: f[1], name: f[3] || '', pal: f[5], color: f[6] }); }
+      else if (k === 'record') recs.push({ id: f[1], type: f[2], s: Number(f[3]), e: Number(f[4]), c: f[5] || '' });
+      else if (k === 'typeCategory') tc.push([f[1], f[2]]);
+      else if (k === 'recordToRecordTag') rt.push([f[1], f[2]]);
+      else unknown[k] = (unknown[k] || 0) + 1;
+    }
+    // Link lines: accept either field order, whichever matches known ids.
+    const typeCats = new Map();
+    for (let [x, y] of tc) {
+      if (!(types.has(x) && cats.has(y)) && types.has(y) && cats.has(x)) [x, y] = [y, x];
+      if (types.has(x) && cats.has(y)) {
+        if (!typeCats.has(x)) typeCats.set(x, []);
+        if (!typeCats.get(x).includes(y)) typeCats.get(x).push(y);
+      }
+    }
+    const recIds = new Set(recs.map(r => r.id));
+    const recTags = new Map();
+    for (let [x, y] of rt) {
+      if (!(recIds.has(x) && tags.has(y)) && recIds.has(y) && tags.has(x)) [x, y] = [y, x];
+      if (recIds.has(x) && tags.has(y)) {
+        if (!recTags.has(x)) recTags.set(x, []);
+        const tid = safeId('stt-t-' + y);
+        if (!recTags.get(x).includes(tid)) recTags.get(x).push(tid);
+      }
+    }
+    const now = Date.now();
+    const nodes = [];
+    let o = 0, multi = 0;
+    for (const c of cats.values()) {
+      nodes.push(node({ id: safeId('stt-c-' + c.id), kind: 'group', nature: 'category', name: c.name || 'Category ' + c.id, color: pickColor(c.pal, c.color), o: o++, created: now }));
+    }
+    for (const t of types.values()) {
+      const cs = typeCats.get(t.id) || [];
+      if (cs.length > 1) multi++;
+      nodes.push(node({ id: safeId('stt-a-' + t.id), kind: 'activity', name: t.name || 'Activity ' + t.id, parent: cs.length ? safeId('stt-c-' + cs[0]) : null,
+        icon: sttIcon(t.icon), color: pickColor(t.pal, t.color), arch: t.arch, o: o++, created: now }));
+    }
+    const tagList = [...tags.values()].map(t => ({ id: safeId('stt-t-' + t.id), name: t.name || 'Tag ' + t.id, color: pickColor(t.pal, t.color) }));
+    const missing = new Set();
+    const sessions = [];
+    let skipped = 0;
+    for (const r of recs) {
+      if (!r.id || !Number.isFinite(r.s) || !Number.isFinite(r.e) || r.e < r.s || r.s <= 0) { skipped++; continue; }
+      if (!types.has(r.type)) missing.add(r.type);
+      sessions.push(session({ id: safeId('stt-r-' + r.id), a: safeId('stt-a-' + r.type), s: r.s, e: r.e, c: r.c.replace(/\u2424/g, '\n'), t: recTags.get(r.id) || [] }));
+    }
+    for (const m of missing) nodes.push(node({ id: safeId('stt-a-' + m), kind: 'activity', name: 'Deleted activity ' + m, color: '#9e9e9e', o: o++, created: now }));
+    return { nodes, tags: tagList, sessions,
+      counts: { categories: cats.size, activities: types.size, tags: tags.size, sessions: sessions.length, skipped, missing: missing.size, multi, unknown } };
+  }
+
+  /* ---------- clean shapes (every field present, no undefined) ---------- */
+  const str = (v, n) => typeof v === 'string' ? v.slice(0, n || 500) : '';
+  const optId = v => typeof v === 'string' && v ? safeId(v) : null;
+  const dateOr = v => isDate(v) ? v : '';
+  const num = v => Number.isFinite(v) ? v : null;
+  function node(n) {
+    const kind = n.kind === 'group' ? 'group' : 'activity';
+    return { id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
+      name: str(n.name, 200) || 'Untitled', parent: optId(n.parent), icon: str(n.icon, 60), color: safeColor(n.color),
+      arch: !!n.arch, o: Number.isFinite(n.o) ? n.o : 0, ps: dateOr(n.ps), pe: dateOr(n.pe), started: dateOr(n.started),
+      finished: num(n.finished), created: num(n.created) ?? 0 };
+  }
+  function task(t) {
+    return { id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: optId(t.a), parent: optId(t.parent), timed: !!t.timed,
+      ps: dateOr(t.ps), pe: dateOr(t.pe), note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0,
+      created: num(t.created) ?? 0, done: num(t.done) };
+  }
+  const strIds = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(safeId))] : [];
+  function session(r) {
+    return { id: safeId(r.id), a: optId(r.a), k: optId(r.k), kt: str(r.kt, 500), s: r.s, e: r.e, c: str(r.c, 20000), t: strIds(r.t) };
+  }
+  function timer(t) {
+    return { id: safeId(t.id), a: optId(t.a), k: optId(t.k), s: t.s, c: str(t.c, 20000), t: strIds(t.t) };
+  }
+  const tag = t => ({ id: safeId(t.id), name: str(t.name, 80) || 'Tag', color: safeColor(t.color) });
+  function note(n) {
+    return { id: safeId(n.id), title: str(n.title, 300), body: str(n.body, 200000), link: optId(n.link),
+      created: num(n.created) ?? 0, updated: num(n.updated) ?? 0 };
+  }
+
+  /* ---------- export ---------- */
+  const csvCell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  function sessionsCSV(sessions, nodesById, tagsById) {
+    const head = ['Activity', 'Path', 'Top level', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
+    const rows = [head.join(',')];
+    const hm = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+    for (const r of [...sessions].sort((a, b) => a.s - b.s)) {
+      const p = r.a ? pathNames(r.a, nodesById) : [];
+      const name = p.length ? p[p.length - 1] : r.a ? 'Unknown activity' : 'No activity';
+      rows.push([name, p.join(' / ') || name, p[0] || name, r.kt || '', dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e),
+        ((r.e - r.s) / 60000).toFixed(2), fmtClock(r.e - r.s), r.c || '', (r.t || []).map(id => (tagsById.get(id) || {}).name || '').filter(Boolean).join(', ')]
+        .map(csvCell).join(','));
+    }
+    return '\ufeff' + rows.join('\n') + '\n';
+  }
+
+  // Read a backup from this app (version 2) or from the earlier Time tree page (version 1).
+  function readBackup(text) {
+    let d;
+    try { d = JSON.parse(text); } catch (e) { return { error: 'This file is not a Time tree backup (it is not valid JSON).' }; }
+    if (!d || typeof d !== 'object') return { error: 'This file is not a Time tree backup.' };
+    const arr = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && typeof x.id === 'string') : [];
+    const okSpan = r => Number.isFinite(r.s) && Number.isFinite(r.e) && r.e >= r.s;
+    if (Array.isArray(d.nodes)) {
+      return {
+        nodes: arr(d.nodes).map(node), tasks: arr(d.tasks).filter(t => !t.done).map(task), tags: arr(d.tags).map(tag),
+        notes: arr(d.notes).map(note), sessions: arr(d.sessions).filter(okSpan).map(session),
+        done: arr(d.done).filter(t => Number.isFinite(t.done)).map(task),
+        running: arr(d.running).filter(t => Number.isFinite(t.s)).map(timer),
+        settings: d.settings && typeof d.settings === 'object' ? { stop: d.settings.stop !== false } : null
+      };
+    }
+    if (Array.isArray(d.activities) && Array.isArray(d.sessions)) {
+      // Version 1: activities only, tags stored as names.
+      const tagIds = new Map();
+      const tagFor = name => { if (!tagIds.has(name)) tagIds.set(name, 'tag-' + safeId(name.toLowerCase()).slice(0, 40) + '-' + tagIds.size); return tagIds.get(name); };
+      const sessions = arr(d.sessions).filter(okSpan).map(r => session({ ...r, t: (Array.isArray(r.t) ? r.t : []).filter(x => typeof x === 'string').map(tagFor) }));
+      const running = arr(d.running).filter(t => Number.isFinite(t.s)).map(t => timer({ ...t, t: (Array.isArray(t.t) ? t.t : []).filter(x => typeof x === 'string').map(tagFor) }));
+      return {
+        nodes: arr(d.activities).map(a => node({ ...a, kind: 'activity' })), tasks: [], notes: [], done: [],
+        tags: [...tagIds].map(([name, id], i) => tag({ id, name, color: PALETTE[(i * 5) % PALETTE.length] })),
+        sessions, running, settings: d.settings && typeof d.settings === 'object' ? { stop: d.settings.stop !== false } : null
+      };
+    }
+    return { error: 'This file is not a Time tree backup.' };
+  }
+
+  /* ---------- notes: text with headings, lists and checkboxes ---------- */
+  const escHTML = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const CHECK = /^(\s*)(?:[-*]\s+)?\[( |x|X)\]\s?(.*)$/;
+  function renderNote(body) {
+    const lines = String(body || '').replace(/\r/g, '').split('\n');
+    const out = [];
+    let list = null; // 'ul' | 'ol'
+    const close = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+    lines.forEach((line, i) => {
+      let m;
+      if ((m = line.match(CHECK))) {
+        close();
+        const on = m[2].toLowerCase() === 'x';
+        out.push('<label class="nchk' + (on ? ' on' : '') + '" style="margin-left:' + Math.min(6, Math.floor(m[1].length / 2)) * 18 + 'px"><input type="checkbox" data-line="' + i + '"' + (on ? ' checked' : '') + '> <span>' + escHTML(m[3]) + '</span></label>');
+      } else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) {
+        if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; }
+        out.push('<li>' + escHTML(m[1]) + '</li>');
+      } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
+        if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; }
+        out.push('<li>' + escHTML(m[1]) + '</li>');
+      } else if ((m = line.match(/^(#{1,3})\s+(.*)$/))) {
+        close();
+        const h = m[1].length + 2;
+        out.push('<h' + h + '>' + escHTML(m[2]) + '</h' + h + '>');
+      } else if (!line.trim()) {
+        close(); out.push('<div class="nsp"></div>');
+      } else {
+        close(); out.push('<p>' + escHTML(line) + '</p>');
+      }
+    });
+    close();
+    return out.join('');
+  }
+  function toggleCheck(body, i) {
+    const lines = String(body || '').replace(/\r/g, '').split('\n');
+    const m = (lines[i] || '').match(/^(\s*(?:[-*]\s+)?\[)( |x|X)(\].*)$/);
+    if (!m) return body;
+    lines[i] = m[1] + (m[2] === ' ' ? 'x' : ' ') + m[3];
+    return lines.join('\n');
+  }
+  // First non-empty text of a note, without list markers.
+  function notePreview(body, n) {
+    return String(body || '').split('\n').map(l => l.replace(CHECK, '$3').replace(/^\s*([-*]|\d+[.)]|#{1,3})\s+/, '').trim()).filter(Boolean).join(' · ').slice(0, n || 140);
+  }
+
+  const TT = { PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
+    monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames,
+    ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
+    escHTML, renderNote, toggleCheck, notePreview };
+  if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
+})(typeof window !== 'undefined' ? window : globalThis);

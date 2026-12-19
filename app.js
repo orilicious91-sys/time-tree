@@ -1,0 +1,1124 @@
+/* Time tree: screens and actions. Data goes through Store (store.js); helpers are in TT (logic.js). */
+{
+'use strict';
+const T = window.TT, Store = window.Store, S = Store.S;
+const APP_VERSION = '1.1.0';
+const $ = id => document.getElementById(id);
+const esc = T.escHTML;
+const now = () => Date.now();
+const chevSVG = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const dotsSVG = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>';
+const hm = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const dayTitle = ms => new Date(ms).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const shortDay = ms => new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short' });
+const todayStr = () => T.dayKey(now());
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+
+/* ---------- screen state (remembered on this device) ---------- */
+const ui = { view: 'track', open: {}, topen: {}, tclosed: {}, arch: false, fin: false, hAct: '', hDays: 14, range: 'today', from: '', to: '',
+  tFilter: '', showDone: false, doneN: 40, nq: '', qAct: '', qTimed: false };
+try { Object.assign(ui, JSON.parse(localStorage.getItem('time-tree.ui') || '{}')); } catch (e) { /* defaults */ }
+ui.view = 'track'; ui.hDays = 14; ui.doneN = 40;
+let uiT = 0;
+const saveUI = () => { clearTimeout(uiT); uiT = setTimeout(() => { try { localStorage.setItem('time-tree.ui', JSON.stringify(ui)); } catch (e) { /* ignore */ } }, 400); };
+
+/* ---------- small helpers ---------- */
+let toastT = 0, toastFn = null;
+function toast(msg, action, fn, ms) {
+  $('toastMsg').textContent = msg;
+  const b = $('toastBtn');
+  b.hidden = !action; b.textContent = action || ''; toastFn = fn || null;
+  $('toast').hidden = false;
+  clearTimeout(toastT);
+  if (ms !== 0) toastT = setTimeout(() => { $('toast').hidden = true; }, ms || (action ? 7000 : 4500));
+}
+$('toastBtn').addEventListener('click', () => { $('toast').hidden = true; const f = toastFn; toastFn = null; if (f) f(); });
+Store.onMessage(m => toast(m));
+function guard() { if (!S.ready) { toast('Still loading your data…'); return false; } return true; }
+
+const nodes = () => [...S.nodes.values()];
+const kidsMap = () => T.childrenMap(nodes());
+const nodeName = id => (S.nodes.get(id) || {}).name || '';
+const path = id => { if (!id) return ['No activity']; const p = T.pathNames(id, S.nodes); return p.length ? p : ['Deleted item']; };
+const runList = () => [...S.running.values()].sort((a, b) => a.s - b.s);
+const isGroup = n => n && n.kind === 'group';
+const isProject = n => n && n.kind === 'group' && n.nature === 'project';
+
+function icoInner(a) {
+  const i = (a && a.icon) || '';
+  const n = Array.from(((a && a.name) || '?').trim())[0] || '?';
+  if (i.startsWith('mi:')) return '<span class="mi" aria-hidden="true">' + esc(i.slice(3)) + '</span><span class="mif" aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
+  if (i) return '<span class="em" aria-hidden="true">' + esc(i) + '</span>';
+  return '<span aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
+}
+const ico = (a, sm) => '<span class="ico' + (sm ? ' sm' : '') + (isGroup(a) ? ' grp' : '') + '" style="--c:' + T.safeColor(a && a.color) + '">' + icoInner(a) + '</span>';
+const iconValue = v => { v = String(v || '').trim(); if (!v) return ''; return /^[a-z0-9_]+$/.test(v) ? 'mi:' + v : v; };
+const tagChips = ids => (ids || []).map(id => S.tags.get(id)).filter(Boolean).map(t => '<span class="tag" style="--c:' + T.safeColor(t.color) + '">' + esc(t.name) + '</span>').join('');
+
+// <option>s for the tree. filter(n) decides which nodes can be picked; others show only to keep the shape.
+function nodeOptions(selected, { filter, exclude, top } = {}) {
+  const kids = kidsMap(); const out = [];
+  if (top !== undefined) out.push('<option value="">' + esc(top) + '</option>');
+  if (selected && !S.nodes.has(selected)) out.push('<option value="' + esc(selected) + '" selected>Deleted item</option>');
+  const walk = (p, d) => {
+    for (const a of kids.get(p) || []) {
+      if (exclude && exclude.has(a.id)) continue;
+      const ok = !filter || filter(a);
+      out.push('<option value="' + esc(a.id) + '"' + (a.id === selected ? ' selected' : '') + (ok ? '' : ' disabled') + '>' + '\u00a0\u00a0\u00a0'.repeat(d) + esc(a.name) +
+        (isProject(a) ? ' (project' + (a.finished ? ', finished' : '') + ')' : '') + (a.arch ? ' (archived)' : '') + '</option>');
+      walk(a.id, d + 1);
+    }
+  };
+  walk('', 0);
+  return out.join('');
+}
+function setOptions(sel, html, value) {
+  if (sel.dataset.sig !== html) { sel.innerHTML = html; sel.dataset.sig = html; }
+  sel.value = value;
+  if (sel.value !== value) sel.value = '';
+}
+
+/* ---------- sheets (dialogs) ---------- */
+let lastFocus = null, onCloseFn = null, detailsId = null;
+function openSheet(html, onMount, opts) {
+  if (!$('modal').hidden && onCloseFn) { const f = onCloseFn; onCloseFn = null; try { f(true); } catch (e) { console.error(e); } }
+  if ($('modal').hidden) lastFocus = document.activeElement;
+  detailsId = null;
+  const old = $('sheet'); const sh = old.cloneNode(false); old.replaceWith(sh);
+  sh.innerHTML = html;
+  sh.addEventListener('click', e => { if (e.target.closest('[data-x]')) closeSheet(); });
+  onCloseFn = (opts && opts.onClose) || null;
+  $('modal').hidden = false;
+  if (onMount) onMount(sh);
+  const f = sh.querySelector('[autofocus]') || sh.querySelector('input:not([type=checkbox]),select,textarea,button');
+  if (f && !(opts && opts.noFocus)) f.focus();
+  return sh;
+}
+function closeSheet() {
+  const f = onCloseFn; onCloseFn = null; detailsId = null;
+  $('modal').hidden = true; $('sheet').innerHTML = '';
+  if (f) { try { f(false); } catch (e) { console.error(e); } }
+  if ($('modal').hidden && lastFocus && lastFocus.isConnected && lastFocus.focus) lastFocus.focus();
+}
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('modal').hidden) closeSheet(); });
+
+function confirmSheet(title, text, buttons, back) {
+  openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><p>' + esc(text) + '</p><div class="btns"><button type="button" class="btn" data-x>Cancel</button>' +
+    buttons.map((b, i) => '<button type="button" class="btn ' + (b.cls || '') + '" data-i="' + i + '">' + esc(b.label) + '</button>').join('') + '</div>', sh => {
+    sh.querySelector('.btns').addEventListener('click', e => {
+      const b = e.target.closest('[data-i]'); if (!b) return;
+      const fn = buttons[+b.dataset.i].fn; onCloseFn = null; closeSheet(); fn();
+    });
+  }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
+}
+function menuSheet(title, items, back) {
+  openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><div class="menu">' +
+    items.map((it, i) => '<button type="button" data-i="' + i + '" class="' + (it[2] || '') + '">' + esc(it[0]) + '</button>').join('') +
+    '</div><div class="btns"><button type="button" class="btn" data-x>Close</button></div>', sh => {
+    sh.querySelector('.menu').addEventListener('click', e => {
+      const b = e.target.closest('[data-i]'); if (!b) return;
+      const it = items[+b.dataset.i]; onCloseFn = null; closeSheet(); it[1]();
+    });
+  }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
+}
+
+/* ---------- timers ---------- */
+const runPatch = {}, runSaveT = {};
+const runView = t => ({ ...t, ...(runPatch[t.id] || {}) });
+function startTimer(a, k) {
+  if (!guard()) return;
+  const t0 = now();
+  if (S.settings.stop !== false) for (const t of runList()) stopTimer(t.id, t0);
+  Store.putTimer({ id: T.uid('t'), a: a || null, k: k || null, s: t0, c: '', t: [] });
+}
+function stopTimer(id, at) {
+  const raw = S.running.get(id); if (!raw) return;
+  clearTimeout(runSaveT[id]);
+  const t = runView(raw); delete runPatch[id];
+  const task = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null;
+  Store.putSession({ id: T.uid('r'), a: t.a, k: t.k, kt: task ? task.title : '', s: t.s, e: Math.max(at ?? now(), t.s), c: t.c, t: t.t });
+  Store.delTimer(id);
+}
+function toggleActivity(aid) { if (!guard()) return; const r = runList().find(t => t.a === aid && !t.k); if (r) stopTimer(r.id); else startTimer(aid, null); }
+function toggleTaskTimer(kid) {
+  if (!guard()) return;
+  const k = S.tasks.get(kid); if (!k) return;
+  const r = runList().find(t => t.k === kid);
+  if (r) stopTimer(r.id); else startTimer(k.a, kid);
+}
+function patchRun(id, patch) {
+  runPatch[id] = { ...(runPatch[id] || {}), ...patch };
+  clearTimeout(runSaveT[id]);
+  runSaveT[id] = setTimeout(() => { const t = S.running.get(id); if (t) { Store.putTimer(runView(t)); delete runPatch[id]; } }, 700);
+}
+
+/* ---------- tasks ---------- */
+const taskKids = () => T.childrenMap([...S.tasks.values()]);
+function addTask(f) {
+  const sib = [...S.tasks.values()].filter(x => (x.parent || null) === (f.parent || null));
+  return Store.putTask({ id: T.uid('k'), created: now(), o: Math.max(-1, ...sib.map(x => x.o || 0)) + 1, ...f });
+}
+function tick(id) {
+  if (!guard()) return;
+  const k = S.tasks.get(id); if (!k) return;
+  const ids = [id, ...T.descendants(id, taskKids())];
+  const at = now();
+  for (const x of ids) {
+    const t = S.tasks.get(x); if (!t) continue;
+    const r = runList().find(q => q.k === x); if (r) stopTimer(r.id, at);
+    Store.putDone({ ...t, done: at }); Store.delTask(x);
+  }
+  toast('Done: ' + k.title + (ids.length > 1 ? ' (and ' + plural(ids.length - 1, 'subtask') + ')' : ''), 'Undo', () => ids.forEach(untick));
+}
+function untick(id) {
+  const t = S.done.get(id); if (!t) return;
+  Store.delDone(id);
+  Store.putTask({ ...t, done: null, parent: t.parent && S.tasks.has(t.parent) ? t.parent : null });
+}
+function deleteTask(id) {
+  const ids = [id, ...T.descendants(id, taskKids())];
+  for (const x of ids) { const r = runList().find(q => q.k === x); if (r) stopTimer(r.id); Store.delTask(x); }
+}
+const taskTime = () => { const m = new Map(); for (const r of S.sessions.values()) if (r.k) m.set(r.k, (m.get(r.k) || 0) + r.e - r.s); return m; };
+
+/* ---------- groups and activities ---------- */
+function nextOrder(parent) { const sib = nodes().filter(x => (x.parent || null) === (parent || null)); return Math.max(-1, ...sib.map(x => x.o || 0)) + 1; }
+function move(id, dir) {
+  const a = S.nodes.get(id); if (!a) return;
+  const sib = kidsMap().get(a.parent && S.nodes.has(a.parent) ? a.parent : '') || [];
+  const i = sib.findIndex(x => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= sib.length) return;
+  const order = [...sib]; [order[i], order[j]] = [order[j], order[i]];
+  order.forEach((x, n) => { if (x.o !== n) Store.putNode({ ...x, o: n }); });
+}
+function deleteNode(id, withSessions) {
+  const a = S.nodes.get(id); if (!a) return;
+  for (const c of nodes().filter(x => x.parent === id)) Store.putNode({ ...c, parent: a.parent || null });
+  for (const t of runList().filter(t => t.a === id)) { if (withSessions) Store.delTimer(t.id); else stopTimer(t.id); }
+  if (withSessions) for (const r of [...S.sessions.values()]) if (r.a === id) Store.delSession(r.id);
+  for (const k of [...S.tasks.values()]) if (k.a === id) Store.putTask({ ...k, a: null });
+  for (const n of [...S.notes.values()]) if (n.link === id) Store.putNote({ ...n, link: null });
+  Store.delNode(id);
+}
+function askDeleteNode(id) {
+  const a = S.nodes.get(id); if (!a) return;
+  const n = [...S.sessions.values()].filter(r => r.a === id).length;
+  const subs = nodes().filter(x => x.parent === id).length;
+  const subTxt = subs ? ' What’s inside it (' + subs + ') moves up one level.' : '';
+  const back = () => showDetails(id);
+  if (n) confirmSheet('Delete “' + a.name + '”?', 'It has ' + plural(n, 'session') + ', and deleting it deletes them too. Archiving hides it and keeps its history.' + subTxt,
+    [{ label: 'Delete with its sessions', cls: 'warn', fn: () => deleteNode(id, true) }, { label: 'Archive instead', cls: 'pri', fn: () => Store.putNode({ ...a, arch: true }) }], back);
+  else confirmSheet('Delete “' + a.name + '”?', 'It has no sessions.' + subTxt, [{ label: 'Delete', cls: 'warn', fn: () => deleteNode(id, false) }], back);
+}
+
+/* ---------- dialogs: groups and activities ---------- */
+function chooseNew(parentId) {
+  const p = parentId ? S.nodes.get(parentId) : null;
+  const items = [];
+  if (!p || isGroup(p)) items.push(['A group: a permanent category', () => editNode(null, { kind: 'group', nature: 'category', parent: parentId })]);
+  if (!p || isGroup(p)) items.push(['A group: a project', () => editNode(null, { kind: 'group', nature: 'project', parent: parentId })]);
+  items.push([p && !isGroup(p) ? 'A sub-activity' : 'An activity', () => editNode(null, { kind: 'activity', parent: parentId })]);
+  menuSheet(p ? 'Add inside “' + p.name + '”' : 'Add', items);
+}
+
+function editNode(id, preset) {
+  if (!guard()) return;
+  const a = id ? S.nodes.get(id) : null;
+  const cur = a ? { ...a } : T.node({ id: 'new', name: '', created: now(), color: T.PALETTE[(S.nodes.size * 5) % T.PALETTE.length], ...preset,
+    started: preset && preset.nature === 'project' ? todayStr() : '' });
+  const group = cur.kind === 'group';
+  const ex = new Set();
+  if (a) { ex.add(a.id); for (const d of T.descendants(a.id, kidsMap())) ex.add(d); }
+  const parentOk = n => group ? isGroup(n) : true;
+  const iconText = cur.icon.startsWith('mi:') ? cur.icon.slice(3) : cur.icon;
+  const word = group ? 'group' : 'activity';
+  openSheet('<h3 id="sheetTitle">' + (a ? 'Edit ' + word : 'New ' + (group && cur.nature === 'project' ? 'project' : word)) + '</h3><form novalidate>' +
+    '<label class="f">Name<input type="text" id="fName" maxlength="200" value="' + esc(a ? cur.name : '') + '" autofocus></label>' +
+    (group ? '<div class="f">Kind of group<div class="radio"><label><input type="radio" name="nat" value="category"' + (cur.nature !== 'project' ? ' checked' : '') + '> Permanent category</label>' +
+      '<label><input type="radio" name="nat" value="project"' + (cur.nature === 'project' ? ' checked' : '') + '> Project</label></div></div>' : '') +
+    '<label class="f">Inside<select id="fParent">' + nodeOptions(cur.parent || '', { filter: parentOk, exclude: ex, top: 'Top level' }) + '</select></label>' +
+    '<div class="two"><label class="f">Planned start<input type="date" id="fPs" value="' + esc(cur.ps) + '"></label>' +
+    '<label class="f">Planned end<input type="date" id="fPe" value="' + esc(cur.pe) + '"></label></div>' +
+    (group ? '<div id="fProj"><div class="two"><label class="f">Started on<input type="date" id="fSt" value="' + esc(cur.started) + '"></label>' +
+      '<label class="f">Finished on<input type="date" id="fFin" value="' + (cur.finished ? T.dayKey(cur.finished) : '') + '"></label></div>' +
+      '<p class="hint">A project stays in your history when it’s finished, with when it started and ended.</p></div>' : '') +
+    '<label class="f">Icon<span class="iconrow"><span id="fPrev"></span><input type="text" id="fIcon" maxlength="60" value="' + esc(iconText) + '" placeholder="An emoji, or an icon name like brush"></span></label>' +
+    '<div class="f">Colour<span class="iconrow"><input type="color" id="fColor" value="' + T.safeColor(cur.color) + '" aria-label="Pick any colour"><span class="sw" id="fSw">' +
+    T.PALETTE.map(c => '<button type="button" data-c="' + c + '" style="background:' + c + '" aria-label="Colour ' + c + '"></button>').join('') + '</span></span></div>' +
+    '<p class="err" id="fErr" hidden></p>' +
+    '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (a ? 'Save' : 'Add') + '</button></div></form>', sh => {
+    const q = s => sh.querySelector(s);
+    const prev = () => {
+      q('#fPrev').innerHTML = ico({ kind: cur.kind, name: q('#fName').value || '?', icon: iconValue(q('#fIcon').value), color: q('#fColor').value });
+      for (const b of q('#fSw').children) b.setAttribute('aria-pressed', String(b.dataset.c === q('#fColor').value.toLowerCase()));
+    };
+    const projVis = () => { if (q('#fProj')) q('#fProj').hidden = (sh.querySelector('input[name=nat]:checked') || {}).value !== 'project'; };
+    prev(); projVis();
+    for (const s of ['#fName', '#fIcon', '#fColor']) q(s).addEventListener('input', prev);
+    sh.querySelectorAll('input[name=nat]').forEach(r => r.addEventListener('change', () => { projVis(); if (r.value === 'project' && r.checked && !q('#fSt').value) q('#fSt').value = todayStr(); }));
+    q('#fSw').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; q('#fColor').value = b.dataset.c; prev(); });
+    q('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const name = q('#fName').value.trim();
+      const err = m => { q('#fErr').textContent = m; q('#fErr').hidden = false; };
+      if (!name) { err('Give it a name.'); q('#fName').focus(); return; }
+      const ps = q('#fPs').value, pe = q('#fPe').value;
+      if (ps && pe && pe < ps) return err('The planned end is before the planned start.');
+      const parent = q('#fParent').value || null;
+      const nature = group ? ((sh.querySelector('input[name=nat]:checked') || {}).value || 'category') : '';
+      const fin = group && nature === 'project' ? q('#fFin').value : '';
+      const n = { ...cur, id: a ? a.id : T.uid(group ? 'g' : 'a'), name, parent, nature, ps, pe,
+        started: group && nature === 'project' ? q('#fSt').value : '',
+        finished: fin ? (a && a.finished && T.dayKey(a.finished) === fin ? a.finished : T.dateMs(fin) + 12 * 3600000) : null,
+        icon: iconValue(q('#fIcon').value), color: T.safeColor(q('#fColor').value),
+        o: a && (a.parent || null) === parent ? a.o : nextOrder(parent) };
+      if (parent) ui.open[parent] = true;
+      onCloseFn = null; closeSheet();
+      Store.putNode(n);
+      if (!a) toast((group ? (nature === 'project' ? 'Project' : 'Group') : 'Activity') + ' added: ' + name);
+    });
+  });
+}
+
+function nodeMenu(id) {
+  const a = S.nodes.get(id); if (!a) return;
+  const items = [];
+  if (!isGroup(a)) items.push([runList().some(t => t.a === id && !t.k) ? 'Stop the timer' : 'Start the timer', () => toggleActivity(id)]);
+  items.push(['Details, tasks and notes', () => showDetails(id)]);
+  items.push(['Add a task', () => editTask(null, { a: id })]);
+  items.push(['Add inside…', () => chooseNew(id)]);
+  items.push(['Add a note', () => openNote(null, { link: id })]);
+  items.push(['Edit', () => editNode(id)]);
+  if (isProject(a)) items.push([a.finished ? 'Reopen the project' : 'Mark the project as finished', () => Store.putNode({ ...a, finished: a.finished ? null : now() })]);
+  items.push(['Move up', () => move(id, -1)], ['Move down', () => move(id, 1)]);
+  items.push([a.arch ? 'Unarchive' : 'Archive', () => Store.putNode({ ...a, arch: !a.arch })]);
+  items.push(['Delete', () => askDeleteNode(id), 'warn']);
+  menuSheet(a.name, items);
+}
+
+function planLine(n) {
+  const bits = [];
+  if (n.ps || n.pe) bits.push('Planned ' + (n.ps ? T.fmtDate(n.ps) : '…') + ' → ' + (n.pe ? T.fmtDate(n.pe) : '…'));
+  if (isProject(n)) {
+    if (n.finished) {
+      bits.push('Finished ' + new Date(n.finished).toLocaleDateString());
+      if (n.started) bits.push('took ' + plural(Math.max(1, Math.round((T.dayStart(n.finished) - T.dateMs(n.started)) / T.DAY) + 1), 'day'));
+    } else if (n.started) bits.push('Started ' + T.fmtDate(n.started));
+    if (n.pe && !n.finished && T.dateMs(n.pe) < T.dayStart(now())) bits.push('past its planned end');
+  }
+  return bits.join(' · ');
+}
+
+function showDetails(id) {
+  const a = S.nodes.get(id); if (!a) return;
+  openSheet(detailsHTML(id), sh => {
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('[data-do]'); if (!b) return;
+      const d = b.dataset.do, x = b.dataset.id;
+      const back = () => showDetails(id);
+      if (d === 'timer') toggleActivity(id);
+      else if (d === 'edit') editNode(id);
+      else if (d === 'finish') { const n = S.nodes.get(id); Store.putNode({ ...n, finished: n.finished ? null : now() }); }
+      else if (d === 'addtask') editTask(null, { a: id }, back);
+      else if (d === 'addnote') openNote(null, { link: id }, back);
+      else if (d === 'note') openNote(x, null, back);
+      else if (d === 'tick') tick(x);
+      else if (d === 'play') toggleTaskTimer(x);
+      else if (d === 'task') editTask(x, null, back);
+      else if (d === 'menu') nodeMenu(id);
+    });
+  }, { noFocus: true });
+  detailsId = id;
+}
+function detailsHTML(id) {
+  const a = S.nodes.get(id);
+  const kids = kidsMap();
+  const ids = new Set([id, ...T.descendants(id, kids)]);
+  const n = now();
+  const ses = [...S.sessions.values()].concat(runList().map(t => ({ a: t.a, s: t.s, e: n })));
+  const sum = from => { let t = 0; for (const r of ses) if (ids.has(r.a)) { const s = Math.max(r.s, from), e = Math.min(r.e, n); if (e > s) t += e - s; } return t; };
+  const doneN = [...S.done.values()].filter(t => ids.has(t.a)).length;
+  const open = [...S.tasks.values()].filter(t => ids.has(t.a));
+  const notes = [...S.notes.values()].filter(x => x.link === id).sort((x, y) => y.updated - x.updated);
+  const p = path(id); p.pop();
+  const kind = isProject(a) ? '<span class="badge proj">Project</span>' + (a.finished ? ' <span class="badge fin">Finished</span>' : '') : isGroup(a) ? '<span class="badge">Category</span>' : '<span class="badge">Activity</span>';
+  const running = runList().some(t => t.a === id && !t.k);
+  const tt = taskTime();
+  return '<div style="display:flex;gap:12px;align-items:center;margin-bottom:8px">' + ico(a) + '<div><h3 id="sheetTitle" style="margin:0">' + esc(a.name) + '</h3>' +
+    '<div class="hint" style="margin:2px 0 0">' + kind + (p.length ? ' in ' + esc(p.join(' › ')) : '') + (a.arch ? ' · archived' : '') + '</div></div></div>' +
+    (planLine(a) ? '<p class="hint">' + esc(planLine(a)) + '</p>' : '') +
+    '<div class="stats"><div><b>' + T.fmtDur(sum(0)) + '</b><small>all time</small></div><div><b>' + T.fmtDur(sum(T.weekStart(n))) + '</b><small>this week</small></div>' +
+    '<div><b>' + doneN + '</b><small>tasks done</small></div></div>' +
+    '<div class="btns" style="justify-content:flex-start;margin-top:0">' + (isGroup(a) ? '' : '<button type="button" class="btn ' + (running ? 'hot' : 'pri') + '" data-do="timer">' + (running ? 'Stop the timer' : 'Start the timer') + '</button>') +
+    (isProject(a) ? '<button type="button" class="btn" data-do="finish">' + (a.finished ? 'Reopen' : 'Mark as finished') + '</button>' : '') +
+    '<button type="button" class="btn" data-do="edit">Edit</button><button type="button" class="btn" data-do="menu" aria-label="More options">' + dotsSVG + '</button></div>' +
+    '<div class="dsec">Tasks <button type="button" class="btn sm" data-do="addtask">Add a task</button></div>' +
+    (open.length ? open.sort((x, y) => (x.o || 0) - (y.o || 0)).map(t => taskRow(t, 0, tt, false)).join('') : '<p class="hint">No open tasks.</p>') +
+    '<div class="dsec">Notes <button type="button" class="btn sm" data-do="addnote">Add a note</button></div>' +
+    (notes.length ? notes.map(x => '<button type="button" class="nlink" data-do="note" data-id="' + esc(x.id) + '"><b>' + esc(x.title || 'Untitled note') + '</b><small>' + esc(T.notePreview(x.body, 90)) + '</small></button>').join('') : '<p class="hint">No notes linked here yet.</p>') +
+    '<div class="btns"><button type="button" class="btn" data-x>Close</button></div>';
+}
+
+/* ---------- dialogs: tasks ---------- */
+function editTask(id, preset, back) {
+  if (!guard()) return;
+  const k = id ? S.tasks.get(id) : null;
+  if (id && !k) return;
+  const cur = k ? { ...k } : T.task({ id: 'new', title: '', ...preset, timed: preset && 'timed' in preset ? preset.timed : !!ui.qTimed });
+  const ex = new Set(); if (k) { ex.add(k.id); for (const d of T.descendants(k.id, taskKids())) ex.add(d); }
+  const parents = [...S.tasks.values()].filter(t => !ex.has(t.id)).sort((x, y) => x.title.localeCompare(y.title));
+  openSheet('<h3 id="sheetTitle">' + (k ? 'Edit task' : cur.parent ? 'New subtask' : 'New task') + '</h3><form novalidate>' +
+    '<label class="f">Task<input type="text" id="kTitle" maxlength="500" value="' + esc(cur.title === 'Untitled task' && !k ? '' : cur.title) + '" autofocus></label>' +
+    '<label class="f">Belongs to<select id="kAct">' + nodeOptions(cur.a || '', { top: 'Nothing (loose task)' }) + '</select></label>' +
+    '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kTimed"' + (cur.timed ? ' checked' : '') + '> Measure time (gives the task a timer)</label>' +
+    '<div class="two"><label class="f">Planned start<input type="date" id="kPs" value="' + esc(cur.ps) + '"></label><label class="f">Due<input type="date" id="kPe" value="' + esc(cur.pe) + '"></label></div>' +
+    '<label class="f">Inside another task<select id="kPar"><option value="">No, it’s a main task</option>' +
+    parents.map(t => '<option value="' + esc(t.id) + '"' + (t.id === cur.parent ? ' selected' : '') + '>' + esc(t.title) + '</option>').join('') + '</select></label>' +
+    '<label class="f">Details<textarea id="kNote" placeholder="Anything to remember about it"></textarea></label>' +
+    '<p class="err" id="kErr" hidden></p>' +
+    '<div class="btns">' + (k ? '<button type="button" class="btn warn left" id="kDel">Delete</button><button type="button" class="btn" id="kSub">Add a subtask</button>' : '') +
+    '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (k ? 'Save' : 'Add') + '</button></div></form>', sh => {
+    const q = s => sh.querySelector(s);
+    q('#kNote').value = cur.note || '';
+    const read = () => ({ title: q('#kTitle').value.trim(), a: q('#kAct').value || null, timed: q('#kTimed').checked, ps: q('#kPs').value, pe: q('#kPe').value, parent: q('#kPar').value || null, note: q('#kNote').value });
+    if (k) {
+      q('#kDel').addEventListener('click', () => {
+        const n = T.descendants(k.id, taskKids()).size;
+        confirmSheet('Delete “' + k.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' are deleted too. ' : '') + 'Time already tracked on it stays in your history. To mark it as done instead, tick it.',
+          [{ label: 'Delete', cls: 'warn', fn: () => deleteTask(k.id) }], back);
+      });
+      q('#kSub').addEventListener('click', () => { const v = read(); if (v.title) Store.putTask({ ...k, ...v }); editTask(null, { parent: k.id, a: v.a, timed: v.timed }, back); });
+    }
+    q('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const v = read();
+      if (!v.title) { q('#kErr').textContent = 'Write the task first.'; q('#kErr').hidden = false; return; }
+      if (v.ps && v.pe && v.pe < v.ps) { q('#kErr').textContent = 'The due date is before the planned start.'; q('#kErr').hidden = false; return; }
+      onCloseFn = null; closeSheet();
+      if (k) Store.putTask({ ...k, ...v }); else addTask(v);
+      if (back) back();
+    });
+  }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
+}
+
+function taskRow(t, depth, tt, hasKids) {
+  const run = runList().find(r => r.k === t.id);
+  const st = T.dueStatus(t, now());
+  const meta = [];
+  if (t.a) meta.push(esc(path(t.a).join(' › ')));
+  if (t.pe) meta.push(st === 'overdue' ? '<span class="late">due ' + esc(T.fmtDate(t.pe)) + '</span>' : 'due ' + esc(T.fmtDate(t.pe)));
+  else if (t.ps) meta.push('from ' + esc(T.fmtDate(t.ps)));
+  const spent = (tt.get(t.id) || 0) + (run ? now() - run.s : 0);
+  if (t.timed) meta.push('⏱ ' + (spent ? T.fmtDur(spent) : 'timed'));
+  if (t.note) meta.push('has details');
+  const closed = ui.tclosed[t.id];
+  return '<div class="task" style="--d:' + Math.min(depth, 6) + '" data-id="' + esc(t.id) + '">' +
+    '<button type="button" class="tick" data-do="tick" data-id="' + esc(t.id) + '" aria-label="Mark “' + esc(t.title) + '” as done"><i></i></button>' +
+    (hasKids ? '<button type="button" class="chev" data-do="tchev" data-id="' + esc(t.id) + '" aria-expanded="' + !closed + '" aria-label="Show subtasks">' + chevSVG + '</button>' : '') +
+    '<button type="button" class="tb" data-do="task" data-id="' + esc(t.id) + '"><span class="tt">' + esc(t.title) + '</span>' + (meta.length ? '<span class="tm">' + meta.join(' · ') + '</span>' : '') + '</button>' +
+    (t.timed ? '<button type="button" class="play' + (run ? ' on' : '') + '" data-do="play" data-id="' + esc(t.id) + '" data-run="' + (run ? esc(run.id) : '') + '">' + (run ? '■ ' + T.fmtClock(now() - run.s) : '▶ Start') + '</button>' : '') +
+    '</div>';
+}
+
+/* ---------- dialogs: sessions, timers, tags ---------- */
+function tagPicks(selected) {
+  const tags = [...S.tags.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return '<div class="picks">' + tags.map(t => '<button type="button" data-tag="' + esc(t.id) + '" aria-pressed="' + selected.includes(t.id) + '" style="--c:' + T.safeColor(t.color) + '">' + esc(t.name) + '</button>').join('') +
+    '<button type="button" data-newtag style="--c:var(--mut)">+ New tag</button></div>';
+}
+function bindPicks(box, get, set) {
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-tag]');
+    if (b) { const id = b.dataset.tag; const cur = get(); const next = cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]; set(next); b.setAttribute('aria-pressed', String(next.includes(id))); return; }
+    if (e.target.closest('[data-newtag]')) {
+      const row = box.querySelector('.newtag');
+      if (row) { row.querySelector('input').focus(); return; }
+      const div = document.createElement('div');
+      div.className = 'newtag iconrow';
+      div.innerHTML = '<input type="text" maxlength="80" placeholder="Tag name" aria-label="New tag name"><button type="button" class="btn sm pri">Add</button>';
+      box.append(div);
+      const inp = div.querySelector('input'); inp.focus();
+      const add = () => {
+        const v = inp.value.trim(); if (!v) return;
+        const t = Store.putTag({ id: T.uid('tag'), name: v, color: T.PALETTE[(S.tags.size * 7) % T.PALETTE.length] });
+        set([...get(), t.id]);
+        const picks = box.querySelector('.picks'); picks.outerHTML = tagPicks(get()); div.remove();
+      };
+      div.querySelector('button').addEventListener('click', add);
+      inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+    }
+  });
+}
+
+function editSession(id, preset) {
+  if (!guard()) return;
+  const r = id ? S.sessions.get(id) : null;
+  if (id && !r) return;
+  const n = now();
+  const cur = r ? { ...r } : { a: (preset && preset.a) || null, k: null, kt: '', s: n - 30 * 60000, e: n, c: '', t: [] };
+  let tags = [...(cur.t || [])];
+  openSheet('<h3 id="sheetTitle">' + (r ? 'Edit session' : 'Add a session') + '</h3><form novalidate>' +
+    '<label class="f">Activity<select id="sAct">' + nodeOptions(cur.a || '', { top: 'No activity' }) + '</select></label>' +
+    (cur.k ? '<p class="hint">Task: ' + esc(cur.kt || 'a task') + '</p>' : '') +
+    '<div class="two"><label class="f">Start<input type="datetime-local" step="1" id="sS" value="' + T.toLocalInput(cur.s) + '"></label>' +
+    '<label class="f">End<input type="datetime-local" step="1" id="sE" value="' + T.toLocalInput(cur.e) + '"></label></div>' +
+    '<p class="hint" id="sDur"></p>' +
+    '<label class="f">Comment<textarea id="sC"></textarea></label>' +
+    '<div class="f">Tags<div id="sTags">' + tagPicks(tags) + '</div></div>' +
+    '<p class="err" id="sErr" hidden></p>' +
+    '<div class="btns">' + (r ? '<button type="button" class="btn warn left" id="sDel">Delete</button>' : '') +
+    '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (r ? 'Save' : 'Add') + '</button></div></form>', sh => {
+    const q = s => sh.querySelector(s);
+    q('#sC').value = cur.c || '';
+    bindPicks(q('#sTags'), () => tags, v => { tags = v; });
+    const upd = () => { const s = T.fromLocalInput(q('#sS').value), e = T.fromLocalInput(q('#sE').value); q('#sDur').textContent = Number.isFinite(s) && Number.isFinite(e) && e >= s ? 'Duration: ' + T.fmtDur(e - s) : ''; };
+    upd(); q('#sS').addEventListener('input', upd); q('#sE').addEventListener('input', upd);
+    if (r) q('#sDel').addEventListener('click', () => confirmSheet('Delete this session?', path(r.a).join(' › ') + ', ' + hm(r.s) + ' – ' + hm(r.e) + ' on ' + dayTitle(r.s) + '.',
+      [{ label: 'Delete', cls: 'warn', fn: () => Store.delSession(r.id) }]));
+    q('form').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const s = T.fromLocalInput(q('#sS').value), e = T.fromLocalInput(q('#sE').value);
+      const fail = m => { q('#sErr').textContent = m; q('#sErr').hidden = false; };
+      if (!Number.isFinite(s) || !Number.isFinite(e)) return fail('Fill in both the start and the end.');
+      if (e < s) return fail('The end has to be after the start.');
+      onCloseFn = null; closeSheet();
+      Store.putSession({ ...cur, id: r ? r.id : T.uid('r'), a: q('#sAct').value || null, s, e, c: q('#sC').value, t: tags });
+    });
+  });
+}
+
+function editStart(tid) {
+  const t = S.running.get(tid); if (!t) return;
+  openSheet('<h3 id="sheetTitle">Change the start time</h3><form novalidate><label class="f">Started at<input type="datetime-local" step="1" id="xS" value="' + T.toLocalInput(t.s) + '" autofocus></label>' +
+    '<p class="err" id="xErr" hidden></p><div class="btns"><button type="button" class="btn warn left" id="xDrop">Discard this timer</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
+    sh.querySelector('#xDrop').addEventListener('click', () => confirmSheet('Discard this timer?', 'It stops without saving a session.', [{ label: 'Discard', cls: 'warn', fn: () => { delete runPatch[tid]; Store.delTimer(tid); } }]));
+    sh.querySelector('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const v = T.fromLocalInput(sh.querySelector('#xS').value);
+      if (!Number.isFinite(v) || v > now()) { const er = sh.querySelector('#xErr'); er.textContent = 'Pick a time that has already passed.'; er.hidden = false; return; }
+      onCloseFn = null; closeSheet();
+      const cur = S.running.get(tid); if (cur) Store.putTimer({ ...runView(cur), s: v });
+    });
+  });
+}
+
+function runTagSheet(tid) {
+  const t = S.running.get(tid); if (!t) return;
+  let tags = [...(runView(t).t || [])];
+  openSheet('<h3 id="sheetTitle">Tags for this timer</h3><div id="rTags">' + tagPicks(tags) + '</div><div class="btns"><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
+    bindPicks(sh.querySelector('#rTags'), () => tags, v => { tags = v; patchRun(tid, { t: v }); render(); });
+  }, { noFocus: true });
+}
+
+function editTag(id) {
+  const t = id ? S.tags.get(id) : null;
+  const cur = t || { name: '', color: T.PALETTE[(S.tags.size * 7) % T.PALETTE.length] };
+  openSheet('<h3 id="sheetTitle">' + (t ? 'Edit tag' : 'New tag') + '</h3><form novalidate><label class="f">Name<input type="text" id="gName" maxlength="80" value="' + esc(cur.name) + '" autofocus></label>' +
+    '<div class="f">Colour<span class="iconrow"><input type="color" id="gColor" value="' + T.safeColor(cur.color) + '" aria-label="Pick any colour"><span class="sw" id="gSw">' +
+    T.PALETTE.map(c => '<button type="button" data-c="' + c + '" style="background:' + c + '" aria-label="Colour ' + c + '"></button>').join('') + '</span></span></div>' +
+    '<p class="err" id="gErr" hidden></p><div class="btns">' + (t ? '<button type="button" class="btn warn left" id="gDel">Delete</button>' : '') +
+    '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (t ? 'Save' : 'Add') + '</button></div></form>', sh => {
+    const q = s => sh.querySelector(s);
+    q('#gSw').addEventListener('click', e => { const b = e.target.closest('button'); if (b) q('#gColor').value = b.dataset.c; });
+    if (t) q('#gDel').addEventListener('click', () => {
+      const n = [...S.sessions.values()].filter(r => (r.t || []).includes(id)).length;
+      confirmSheet('Delete the tag “' + t.name + '”?', n ? 'It comes off the ' + plural(n, 'session') + ' that have it. The sessions stay.' : 'No session uses it.',
+        [{ label: 'Delete', cls: 'warn', fn: () => { for (const r of [...S.sessions.values()]) if ((r.t || []).includes(id)) Store.putSession({ ...r, t: r.t.filter(x => x !== id) }); Store.delTag(id); } }]);
+    });
+    q('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const name = q('#gName').value.trim();
+      if (!name) { q('#gErr').textContent = 'Give the tag a name.'; q('#gErr').hidden = false; return; }
+      onCloseFn = null; closeSheet();
+      Store.putTag({ id: t ? t.id : T.uid('tag'), name, color: T.safeColor(q('#gColor').value) });
+    });
+  });
+}
+
+/* ---------- notes ---------- */
+function openNote(id, preset, back) {
+  if (!guard()) return;
+  const existing = id ? S.notes.get(id) : null;
+  if (id && !existing) return;
+  let cur = existing ? { ...existing } : T.note({ id: T.uid('n'), title: '', body: '', link: (preset && preset.link) || null, created: now(), updated: now() });
+  let saved = !!existing, mode = existing && existing.body ? 'view' : 'edit', saveT = 0;
+  const save = () => {
+    clearTimeout(saveT); saveT = 0;
+    if (!saved && !cur.title.trim() && !cur.body.trim()) return;
+    cur.updated = now(); Store.putNote(cur); saved = true;
+    const d = $('sheet').querySelector('#nDel'); if (d) d.hidden = false;
+  };
+  const later = () => { clearTimeout(saveT); saveT = setTimeout(save, 600); };
+  const area = () => mode === 'edit'
+    ? '<div class="ntools"><button type="button" class="btn sm" data-ins="- ">• List</button><button type="button" class="btn sm" data-ins="- [ ] ">☐ Checkbox</button><button type="button" class="btn sm" data-ins="# ">Heading</button></div>' +
+      '<textarea id="nBody" aria-label="Note text" placeholder="Write here. Start a line with “- ” for a list, or “- [ ] ” for a checkbox."></textarea>'
+    : '<div class="nview" id="nView">' + (cur.body.trim() ? T.renderNote(cur.body) : '<p class="hint">This note is empty.</p>') + '</div>';
+  openSheet('<form novalidate onsubmit="return false"><input type="text" id="nTitle" maxlength="300" placeholder="Title" aria-label="Note title" style="font-size:20px;font-weight:700;border:0;padding-left:0" value="' + esc(cur.title) + '">' +
+    '<span id="sheetTitle" hidden>Note</span>' +
+    '<label class="f">Linked to<select id="nLink">' + nodeOptions(cur.link || '', { top: 'Nothing (free note)' }) + '</select></label>' +
+    '<div class="seg" role="group" aria-label="Mode"><button type="button" data-mode="edit" aria-pressed="' + (mode === 'edit') + '">Write</button><button type="button" data-mode="view" aria-pressed="' + (mode === 'view') + '">Read</button></div>' +
+    '<div id="nArea">' + area() + '</div>' +
+    '<div class="btns"><button type="button" class="btn warn left" id="nDel"' + (saved ? '' : ' hidden') + '>Delete</button><button type="button" class="btn pri" data-x>Done</button></div></form>', sh => {
+    const q = s => sh.querySelector(s);
+    const bindArea = () => {
+      const b = q('#nBody');
+      if (b) { b.value = cur.body; b.addEventListener('input', () => { cur.body = b.value; later(); }); }
+    };
+    bindArea();
+    q('#nTitle').addEventListener('input', e => { cur.title = e.target.value; later(); });
+    q('#nLink').addEventListener('change', e => { cur.link = e.target.value || null; save(); });
+    sh.addEventListener('click', e => {
+      const m = e.target.closest('[data-mode]');
+      if (m) {
+        mode = m.dataset.mode; save();
+        sh.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === mode)));
+        q('#nArea').innerHTML = area(); bindArea();
+        if (mode === 'edit') q('#nBody').focus();
+        return;
+      }
+      const ins = e.target.closest('[data-ins]');
+      if (ins) {
+        const b = q('#nBody'); const pos = b.selectionStart; const start = b.value.lastIndexOf('\n', pos - 1) + 1;
+        b.value = b.value.slice(0, start) + ins.dataset.ins + b.value.slice(start);
+        b.focus(); b.selectionStart = b.selectionEnd = pos + ins.dataset.ins.length;
+        cur.body = b.value; later();
+      }
+    });
+    sh.addEventListener('change', e => {
+      const c = e.target.closest('input[data-line]');
+      if (c) { cur.body = T.toggleCheck(cur.body, +c.dataset.line); save(); q('#nView').innerHTML = T.renderNote(cur.body); }
+    });
+    q('#nDel').addEventListener('click', () => {
+      clearTimeout(saveT);
+      confirmSheet('Delete this note?', (cur.title || 'This note') + ' will be deleted.', [{ label: 'Delete', cls: 'warn', fn: () => { saved = false; Store.delNote(cur.id); } }], back);
+    });
+    if (mode === 'edit' && !existing) q('#nTitle').focus();
+  }, { noFocus: true, onClose: replaced => { if (saveT) save(); if (!replaced && back) back(); } });
+}
+
+/* ---------- drawing ---------- */
+let rq = 0;
+function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; draw(); }); }
+Store.on(render);
+function draw() {
+  drawSync();
+  if (ui.view === 'track') { drawNow(); drawTree(); drawToday(); }
+  else if (ui.view === 'tasks') drawTasks();
+  else if (ui.view === 'notes') drawNotes();
+  else if (ui.view === 'history') drawHist();
+  else if (ui.view === 'totals') drawTotals();
+  else drawData();
+  if (detailsId && !$('modal').hidden) {
+    if (!S.nodes.has(detailsId)) closeSheet();
+    else { const sh = $('sheet'); const y = sh.scrollTop; sh.innerHTML = detailsHTML(detailsId); sh.scrollTop = y; }
+  }
+}
+
+function drawSync() {
+  const el = $('sync');
+  const set = (t, c) => { if (el.textContent !== t) el.textContent = t; el.className = 'sync ' + (c || ''); };
+  if (!S.ready) return set('Loading…');
+  if (S.sync === 'local') return set('Saved on this device');
+  if (S.sync === 'synced') return set('Synced', 'ok');
+  if (S.sync === 'pending') return set('Saved · syncs soon', 'saving');
+  if (S.sync === 'saving') return set('Syncing…', 'saving');
+  if (S.sync === 'offline') return set('Offline · syncs later', 'off');
+  return set('Sync problem · see Data', 'off');
+}
+
+function drawNow() {
+  const box = $('now');
+  const list = runList();
+  const ids = new Set(list.map(t => t.id));
+  for (const el of [...box.querySelectorAll('.run')]) if (!ids.has(el.dataset.id)) el.remove();
+  let idle = box.querySelector('.idle');
+  if (!list.length) {
+    if (!idle) { idle = document.createElement('div'); idle.className = 'idle'; box.append(idle); }
+    idle.textContent = !S.ready ? 'Loading your data…' : S.nodes.size ? 'Nothing is running. Tap an activity to start its timer, or start a task from Tasks.'
+      : 'Start by adding a group or an activity, or bring in your Simple Time Tracker backup from the Data tab.';
+    return;
+  }
+  if (idle) idle.remove();
+  for (const raw of list) {
+    const t = runView(raw);
+    let el = [...box.querySelectorAll('.run')].find(x => x.dataset.id === t.id);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'run'; el.dataset.id = t.id;
+      el.innerHTML = '<span class="ri"></span><span class="rp"></span><button type="button" class="rs" data-do="start"></button><span class="rt"></span>' +
+        '<div class="rf"><textarea class="rc" rows="2" placeholder="Add a comment" aria-label="Comment"></textarea><div class="rtags"></div></div>' +
+        '<button type="button" class="btn hot stop" data-do="stop">Stop</button>';
+      box.append(el);
+    }
+    const a = S.nodes.get(t.a), k = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null;
+    el.style.setProperty('--c', T.safeColor(a && a.color));
+    el.querySelector('.ri').innerHTML = ico(a || { name: k ? k.title : '?' });
+    el.querySelector('.rp').innerHTML = k ? esc(k.title) + '<small>' + esc(path(t.a).join(' › ')) + '</small>' : esc(path(t.a).join(' › '));
+    el.querySelector('.rs').textContent = 'Started at ' + hm(t.s) + (T.dayStart(t.s) !== T.dayStart(now()) ? ' on ' + new Date(t.s).toLocaleDateString() : '') + ' · change';
+    const c = el.querySelector('.rc'); if (document.activeElement !== c && c.value !== (t.c || '')) c.value = t.c || '';
+    el.querySelector('.rtags').innerHTML = tagChips(t.t) + '<button type="button" class="btn sm" data-do="tags">' + ((t.t || []).length ? 'Change tags' : 'Add tags') + '</button>';
+    el.querySelector('.rt').textContent = T.fmtClock(now() - t.s);
+  }
+}
+
+const liveSessions = () => [...S.sessions.values(), ...runList().map(x => ({ a: x.a, s: x.s, e: Math.max(now(), x.s) }))];
+
+function drawTree() {
+  const box = $('tree');
+  if (!S.ready) { box.innerHTML = ''; return; }
+  const kids = kidsMap();
+  const t0 = T.dayStart(now());
+  const tot = T.rollup(kids, T.ownTotals(liveSessions(), t0, now() + 1));
+  const q = $('find').value.trim().toLowerCase();
+  const runAct = new Set(runList().filter(t => !t.k).map(t => t.a));
+  const runUp = new Set();
+  for (const t of runList()) { let x = S.nodes.get(t.a); const seen = new Set(); while (x && !seen.has(x.id)) { seen.add(x.id); if (x.parent) runUp.add(x.parent); x = S.nodes.get(x.parent); } if (t.k) runUp.add(t.a); }
+  const openTasks = new Map(); for (const k of S.tasks.values()) if (k.a) openTasks.set(k.a, (openTasks.get(k.a) || 0) + 1);
+  let show = null;
+  if (q) {
+    show = new Set();
+    for (const a of S.nodes.values()) {
+      if (!a.name.toLowerCase().includes(q)) continue;
+      let x = a; const seen = new Set();
+      while (x && !seen.has(x.id)) { seen.add(x.id); show.add(x.id); x = x.parent ? S.nodes.get(x.parent) : null; }
+      for (const d of T.descendants(a.id, kids)) show.add(d);
+    }
+  }
+  const visible = c => (ui.arch || !c.arch) && (ui.fin || !(isProject(c) && c.finished)) && (!show || show.has(c.id));
+  const out = [];
+  const walk = (p, d) => {
+    for (const a of kids.get(p) || []) {
+      if (!visible(a)) continue;
+      const ch = (kids.get(a.id) || []).filter(visible);
+      const open = q ? true : !!ui.open[a.id];
+      const g = isGroup(a);
+      const on = runAct.has(a.id), inside = !on && runUp.has(a.id) && !open;
+      const tt = tot.get(a.id) || 0;
+      const sub = [];
+      if (isProject(a)) sub.push(a.finished ? 'Finished project' : 'Project' + (a.pe ? ' · due ' + T.fmtDate(a.pe) : ''));
+      else if (!g && (a.ps || a.pe)) sub.push('Planned ' + (a.ps ? T.fmtDate(a.ps) : '…') + ' → ' + (a.pe ? T.fmtDate(a.pe) : '…'));
+      if (openTasks.get(a.id)) sub.push(plural(openTasks.get(a.id), 'task'));
+      out.push('<div class="node' + (g ? ' grp' : '') + (on ? ' on' : '') + (a.arch ? ' arch' : '') + (a.finished ? ' fin' : '') + '" data-id="' + esc(a.id) + '" style="--d:' + Math.min(d, 8) + '">' +
+        (ch.length ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
+        '<button type="button" class="hit" data-act="' + (g ? 'chev' : 'go') + '" title="' + (g ? 'Open or close' : on ? 'Stop the timer' : 'Start the timer') + '">' + ico(a) +
+        '<span class="nm">' + (on || inside ? '<span class="dot" title="' + (on ? 'Running' : 'Running inside') + '"></span>' : '') + esc(a.name) +
+        (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</span>' +
+        '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
+        '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(a.name) + '">' + dotsSVG + '</button></div>');
+      if (open) walk(a.id, d + 1);
+    }
+  };
+  walk('', 0);
+  box.innerHTML = out.length ? out.join('') : '<p class="empty">' + (q ? 'Nothing matches “' + esc(q) + '”.' : 'Nothing here yet. Use Add to make a group, a project or an activity.') + '</p>';
+}
+
+function sesHTML(r) {
+  const a = S.nodes.get(r.a);
+  return '<button type="button" class="ses" data-rid="' + esc(r.id) + '">' + ico(a || { name: r.kt || '?' }, true) +
+    '<span class="sp1">' + esc(path(r.a).join(' › ')) + (r.kt ? ' · ' + esc(r.kt) : '') + '</span><span class="sd">' + T.fmtDur(r.e - r.s) + '</span>' +
+    '<span class="st">' + hm(r.s) + ' – ' + hm(r.e) + (T.dayStart(r.s) !== T.dayStart(r.e) ? ' (next day)' : '') + '</span>' +
+    (r.c ? '<span class="sc">' + esc(r.c) + '</span>' : '') + ((r.t || []).length ? '<span class="st">' + tagChips(r.t) + '</span>' : '') + '</button>';
+}
+const sessionsDesc = () => [...S.sessions.values()].sort((a, b) => b.s - a.s);
+
+function drawToday() {
+  const t0 = T.dayStart(now());
+  const list = sessionsDesc().filter(r => r.e > t0);
+  const total = list.reduce((s, r) => s + (r.e - Math.max(r.s, t0)), 0) + runList().reduce((s, t) => s + Math.max(0, now() - Math.max(t.s, t0)), 0);
+  const doneToday = [...S.done.values()].filter(t => t.done >= t0).length;
+  $('today').innerHTML = '<p class="hint">' + (total ? T.fmtDur(total) + ' tracked so far today' : 'Nothing tracked yet today') + (doneToday ? ' · ' + plural(doneToday, 'task') + ' done' : '') + '.</p>' + list.map(sesHTML).join('');
+}
+
+function drawTasks() {
+  setOptions($('qAct'), nodeOptions(ui.qAct, { top: 'Belongs to nothing' }), S.nodes.has(ui.qAct) ? ui.qAct : '');
+  $('qTimed').checked = !!ui.qTimed;
+  setOptions($('tFilter'), nodeOptions(ui.tFilter, { top: 'All tasks' }), S.nodes.has(ui.tFilter) ? ui.tFilter : '');
+  $('showDone').checked = !!ui.showDone;
+  const filterIds = ui.tFilter && S.nodes.has(ui.tFilter) ? new Set([ui.tFilter, ...T.descendants(ui.tFilter, kidsMap())]) : null;
+  const pass = t => !filterIds || filterIds.has(t.a);
+  const open = [...S.tasks.values()].filter(pass);
+  const ids = new Set(open.map(t => t.id));
+  const kids = new Map();
+  for (const t of open) { const p = t.parent && ids.has(t.parent) ? t.parent : ''; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(t); }
+  for (const l of kids.values()) l.sort((a, b) => (a.o || 0) - (b.o || 0));
+  const tt = taskTime();
+  const n = now();
+  const due = t => t.pe || t.ps || '9999';
+  const sections = { overdue: [], today: [], later: [], none: [] };
+  for (const t of kids.get('') || []) sections[T.dueStatus(t, n)].push(t);
+  sections.overdue.sort((a, b) => due(a).localeCompare(due(b))); sections.later.sort((a, b) => due(a).localeCompare(due(b)));
+  const rows = (t, d) => { const ch = kids.get(t.id) || []; return taskRow(t, d, tt, ch.length > 0) + (ch.length && !ui.tclosed[t.id] ? ch.map(c => rows(c, d + 1)).join('') : ''); };
+  const names = { overdue: 'Overdue', today: 'Today', later: 'Coming up', none: 'No date' };
+  let html = '';
+  for (const k of ['overdue', 'today', 'later', 'none']) {
+    if (!sections[k].length) continue;
+    html += '<div class="sec' + (k === 'overdue' ? ' over' : '') + '">' + names[k] + ' <span>' + sections[k].length + '</span></div>' + sections[k].map(t => rows(t, 0)).join('');
+  }
+  $('tlist').innerHTML = html || '<p class="empty">' + (!S.ready ? 'Loading…' : filterIds ? 'No open tasks here.' : 'No open tasks. Add one above, written however you like.') + '</p>';
+  if (ui.showDone) {
+    const done = [...S.done.values()].filter(pass).sort((a, b) => b.done - a.done);
+    $('tdone').innerHTML = '<div class="sec">Finished <span>' + done.length + '</span></div>' + (done.length ? done.slice(0, ui.doneN).map(t =>
+      '<div class="task done"><button type="button" class="tick" data-do="untick" data-id="' + esc(t.id) + '" aria-label="Mark “' + esc(t.title) + '” as not done"><i></i></button>' +
+      '<div class="tb"><span class="tt">' + esc(t.title) + '</span><span class="tm">Done ' + esc(shortDay(t.done)) + (t.a ? ' · ' + esc(path(t.a).join(' › ')) : '') +
+      (tt.get(t.id) ? ' · ⏱ ' + T.fmtDur(tt.get(t.id)) : '') + '</span></div></div>').join('') +
+      (done.length > ui.doneN ? '<button type="button" class="btn" data-do="moredone" style="margin-top:10px">Show more</button>' : '') : '<p class="hint">None yet.</p>');
+  } else $('tdone').innerHTML = '';
+}
+
+function drawNotes() {
+  const q = ui.nq.trim().toLowerCase();
+  const list = [...S.notes.values()].filter(n => !q || (n.title + '\n' + n.body).toLowerCase().includes(q)).sort((a, b) => b.updated - a.updated);
+  $('nlist').innerHTML = list.length ? '<div class="ncards">' + list.map(n => {
+    const l = n.link ? S.nodes.get(n.link) : null;
+    return '<button type="button" class="ncard" data-note="' + esc(n.id) + '"><b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' +
+      '<small>' + (l ? '<span class="tag" style="--c:' + T.safeColor(l.color) + '">' + esc(l.name) + '</span> ' : '') + esc(shortDay(n.updated)) + '</small></button>';
+  }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'No note matches “' + esc(q) + '”.' : 'No notes yet. A note can stand alone, or be linked to a group, a project or an activity.') + '</p>';
+}
+
+function drawHist() {
+  setOptions($('hAct'), nodeOptions(ui.hAct, { top: 'All activities' }), S.nodes.has(ui.hAct) ? ui.hAct : '');
+  let list = sessionsDesc();
+  if (ui.hAct && S.nodes.has(ui.hAct)) { const ids = new Set([ui.hAct, ...T.descendants(ui.hAct, kidsMap())]); list = list.filter(r => ids.has(r.a)); }
+  const days = new Map(); let more = false;
+  for (const r of list) {
+    const k = T.dayKey(r.s);
+    if (!days.has(k)) { if (days.size >= ui.hDays) { more = true; break; } days.set(k, []); }
+    days.get(k).push(r);
+  }
+  $('hist').innerHTML = days.size ? [...days.values()].map(rs => '<div class="day"><b>' + esc(dayTitle(rs[0].s)) + '</b><span>' + T.fmtDur(rs.reduce((s, r) => s + r.e - r.s, 0)) + '</span></div>' + rs.map(sesHTML).join('')).join('')
+    : '<p class="empty">' + (S.ready ? 'No sessions yet.' : 'Loading…') + '</p>';
+  $('hMore').hidden = !more;
+}
+
+const RANGES = [['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time'], ['custom', 'Pick dates']];
+function rangeBounds() {
+  const n = now();
+  switch (ui.range) {
+    case 'today': return [T.dayStart(n), n + 1];
+    case 'week': return [T.weekStart(n), n + 1];
+    case 'month': return [T.monthStart(n), n + 1];
+    case 'year': return [T.yearStart(n), n + 1];
+    case 'all': return [0, n + 1];
+    default: {
+      let f = T.dateMs(ui.from), t = T.dateMs(ui.to);
+      if (!Number.isFinite(f)) f = T.monthStart(n);
+      if (!Number.isFinite(t)) t = T.dayStart(n);
+      return [f, T.addDays(t, 1)];
+    }
+  }
+}
+function drawTotals() {
+  $('tRange').innerHTML = RANGES.map(([k, l]) => '<button type="button" data-r="' + k + '" aria-pressed="' + (ui.range === k) + '">' + l + '</button>').join('');
+  $('tCustom').hidden = ui.range !== 'custom';
+  if (ui.range === 'custom') {
+    if (!ui.from) ui.from = T.dayKey(T.monthStart(now()));
+    if (!ui.to) ui.to = todayStr();
+    if (document.activeElement !== $('tFrom')) $('tFrom').value = ui.from;
+    if (document.activeElement !== $('tTo')) $('tTo').value = ui.to;
+  }
+  const [f, t] = rangeBounds();
+  const ses = liveSessions();
+  const own = T.ownTotals(ses, f, t);
+  const kids = kidsMap();
+  const tot = T.rollup(kids, own);
+  const cnt = T.rollup(kids, T.doneCounts([...S.done.values()], f, t));
+  const grand = [...own.values()].reduce((a, b) => a + b, 0);
+  const nSes = ses.filter(r => Math.min(r.e, t) > Math.max(r.s, f)).length;
+  const nDone = [...S.done.values()].filter(x => x.done >= f && x.done < t).length;
+  const has = id => (tot.get(id) || 0) > 0 || (cnt.get(id) || 0) > 0;
+  const top = (kids.get('') || []).filter(a => has(a.id)).sort((a, b) => (tot.get(b.id) || 0) - (tot.get(a.id) || 0));
+  const best = top[0];
+  $('tSum').innerHTML = '<div><span class="big">' + T.fmtDur(grand) + '</span><small>tracked</small></div>' +
+    '<div><span class="big mid">' + nSes + '</span><small>' + (nSes === 1 ? 'session' : 'sessions') + '</small></div>' +
+    '<div><span class="big mid">' + nDone + '</span><small>tasks done</small></div>' +
+    (best && tot.get(best.id) ? '<div><span class="big mid">' + esc(best.name) + '</span><small>largest, ' + T.fmtDur(tot.get(best.id)) + '</small></div>' : '');
+  const out = [];
+  const walk = (list, d) => {
+    for (const a of list) {
+      const tv = tot.get(a.id) || 0, cv = cnt.get(a.id) || 0;
+      const ch = (kids.get(a.id) || []).filter(c => has(c.id)).sort((x, y) => (tot.get(y.id) || 0) - (tot.get(x.id) || 0));
+      const open = !!ui.topen[a.id];
+      const pct = grand ? Math.round(1000 * tv / grand) / 10 : 0;
+      const ownT = own.get(a.id) || 0;
+      const small = [pct + '%'];
+      if (cv) small.push(plural(cv, 'task') + ' done');
+      if (ch.length && ownT) small.push(T.fmtDur(ownT) + ' directly');
+      out.push('<div class="tn" data-id="' + esc(a.id) + '" style="--d:' + Math.min(d, 8) + ';--c:' + T.safeColor(a.color) + '">' +
+        (ch.length ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span></span>') +
+        '<span class="tl">' + ico(a, true) + esc(a.name) + '</span><span class="tv">' + T.fmtDur(tv) + '<small>' + esc(small.join(' · ')) + '</small></span>' +
+        '<span class="barw"><i style="width:' + Math.max(pct, 0.5) + '%"></i></span></div>');
+      if (open) walk(ch, d + 1);
+    }
+  };
+  walk(top, 0);
+  const loose = own.get('') || 0;
+  if (loose) out.push('<div class="tn" style="--c:#888"><span></span><span class="tl">' + ico({ name: '?' }, true) + 'No activity</span><span class="tv">' + T.fmtDur(loose) + '</span><span class="barw"><i style="width:' + Math.max(grand ? 100 * loose / grand : 0, 0.5) + '%"></i></span></div>');
+  $('tTree').innerHTML = out.length ? out.join('') : '<p class="empty">' + (S.ready ? 'Nothing tracked in this period.' : 'Loading…') + '</p>';
+
+  const projects = nodes().filter(isProject).sort((a, b) => (a.finished ? 1 : 0) - (b.finished ? 1 : 0) || (b.finished || 0) - (a.finished || 0) || a.name.localeCompare(b.name));
+  const allTot = T.rollup(kids, T.ownTotals(ses, 0, now() + 1));
+  const span = (a, b) => plural(Math.max(1, Math.round((b - a) / T.DAY) + 1), 'day');
+  $('projects').innerHTML = projects.length ? '<div class="scroll"><table class="pj stack"><thead><tr><th>Project</th><th>Status</th><th>Planned</th><th>Actual</th><th>Time</th></tr></thead><tbody>' +
+    projects.map(p => {
+      const planned = p.ps || p.pe ? (p.ps ? T.fmtDate(p.ps, true) : '…') + ' → ' + (p.pe ? T.fmtDate(p.pe, true) : '…') + (p.ps && p.pe ? '<small>' + span(T.dateMs(p.ps), T.dateMs(p.pe)) + '</small>' : '') : '—';
+      const st = p.started ? T.dateMs(p.started) : NaN;
+      const actual = (p.started ? T.fmtDate(p.started, true) : '…') + ' → ' + (p.finished ? esc(new Date(p.finished).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })) : 'now') +
+        (Number.isFinite(st) ? '<small>' + span(st, T.dayStart(p.finished || now())) + (p.finished ? '' : ' so far') + '</small>' : '');
+      const status = p.finished ? '<span class="badge fin">Finished</span>' : (p.pe && T.dateMs(p.pe) < T.dayStart(now()) ? '<span class="badge" style="color:var(--coralink)">Past planned end</span>' : '<span class="badge proj">In progress</span>');
+      return '<tr><td data-l="Project"><b>' + esc(p.name) + '</b></td><td data-l="Status">' + status + '</td><td data-l="Planned">' + planned + '</td><td data-l="Actual">' + actual + '</td><td data-l="Time">' + T.fmtDur(allTot.get(p.id) || 0) + '</td></tr>';
+    }).join('') + '</tbody></table></div>' : '<p class="hint">No projects yet. To make one, add a group and choose “Project”.</p>';
+}
+
+function drawData() {
+  const acc = $('account');
+  let h = '<h2>Sync</h2>';
+  if (!S.link) {
+    h += '<p>Your data is saved on this device only. To sync it with your other devices, connect it to your private GitHub repository. The setup guide shows how to make one.</p>' +
+      '<div class="acts"><button type="button" class="btn pri" id="ghConnect">Connect to GitHub</button></div>';
+  } else {
+    const bad = ['error', 'blocked', 'wait'].includes(S.sync);
+    const st = bad ? S.syncMsg : { synced: 'Everything is synced.', pending: 'Your latest changes sync in a moment.', saving: 'Syncing now…', offline: 'You’re offline. Changes are kept here and sync when you reconnect.' }[S.sync] || '';
+    h += '<p>This device syncs with your private repository <b>' + esc(S.link.repo) + '</b> on GitHub.' + (S.lastSync ? ' Last sync at ' + hm(S.lastSync) + '.' : '') + '</p>' +
+      (st ? '<p class="' + (bad ? 'err' : 'hint') + '">' + esc(st) + '</p>' : '') +
+      '<div class="acts">' + (S.sync === 'blocked' ? '<button type="button" class="btn pri" id="ghConnect">Enter a new key</button>' : '<button type="button" class="btn pri" id="ghSync">Sync now</button>') +
+      '<button type="button" class="btn" id="ghPair">Connect another device</button><button type="button" class="btn" id="ghOff">Disconnect this device</button></div>';
+  }
+  if (acc.dataset.sig !== h) { acc.innerHTML = h; acc.dataset.sig = h; }
+  const tags = [...S.tags.values()].sort((a, b) => a.name.localeCompare(b.name));
+  $('tagList').innerHTML = tags.length ? tags.map(t => '<button type="button" data-tagid="' + esc(t.id) + '"><span class="tag" style="--c:' + T.safeColor(t.color) + '">' + esc(t.name) + '</span></button>').join('') : '<p class="hint">No tags yet.</p>';
+  $('setStop').checked = S.settings.stop !== false;
+  $('about').textContent = 'Time tree ' + APP_VERSION;
+}
+
+/* ---------- events ---------- */
+$('tree').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.closest('.node').dataset.id;
+  if (b.dataset.act === 'chev') { ui.open[id] = !ui.open[id]; saveUI(); render(); }
+  else if (b.dataset.act === 'go') toggleActivity(id);
+  else nodeMenu(id);
+});
+$('now').addEventListener('click', e => {
+  const b = e.target.closest('[data-do]'); if (!b) return;
+  const id = b.closest('.run').dataset.id;
+  if (b.dataset.do === 'stop') stopTimer(id); else if (b.dataset.do === 'tags') runTagSheet(id); else editStart(id);
+});
+$('now').addEventListener('input', e => { const run = e.target.closest('.run'); if (run && e.target.classList.contains('rc')) patchRun(run.dataset.id, { c: e.target.value }); });
+document.addEventListener('click', e => {
+  const s = e.target.closest('.ses'); if (s && !s.closest('.sheet')) { editSession(s.dataset.rid); return; }
+  const n = e.target.closest('[data-note]'); if (n) { openNote(n.dataset.note); return; }
+  const tg = e.target.closest('[data-tagid]'); if (tg) { editTag(tg.dataset.tagid); }
+});
+$('find').addEventListener('input', render);
+$('addNode').addEventListener('click', () => { if (guard()) chooseNew(null); });
+$('showArch').addEventListener('change', e => { ui.arch = e.target.checked; saveUI(); render(); });
+$('showFin').addEventListener('change', e => { ui.fin = e.target.checked; saveUI(); render(); });
+
+$('qadd').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!guard()) return;
+  const title = $('qTitle').value.trim();
+  if (!title) { $('qTitle').focus(); return; }
+  addTask({ title, a: $('qAct').value || null, timed: $('qTimed').checked });
+  $('qTitle').value = ''; $('qTitle').focus();
+});
+$('qAct').addEventListener('change', e => { ui.qAct = e.target.value; saveUI(); });
+$('qTimed').addEventListener('change', e => { ui.qTimed = e.target.checked; saveUI(); });
+$('tFilter').addEventListener('change', e => { ui.tFilter = e.target.value; saveUI(); render(); });
+$('showDone').addEventListener('change', e => { ui.showDone = e.target.checked; ui.doneN = 40; saveUI(); render(); });
+const taskClicks = e => {
+  const b = e.target.closest('[data-do]'); if (!b || b.closest('.sheet')) return;
+  const d = b.dataset.do, id = b.dataset.id;
+  if (d === 'tick') tick(id);
+  else if (d === 'untick') { untick(id); toast('Back in your open tasks.'); }
+  else if (d === 'play') toggleTaskTimer(id);
+  else if (d === 'task') editTask(id);
+  else if (d === 'tchev') { ui.tclosed[id] = !ui.tclosed[id]; saveUI(); render(); }
+  else if (d === 'moredone') { ui.doneN += 40; render(); }
+};
+$('tlist').addEventListener('click', taskClicks);
+$('tdone').addEventListener('click', taskClicks);
+
+$('nq').addEventListener('input', e => { ui.nq = e.target.value; render(); });
+$('addNote').addEventListener('click', () => openNote(null, null));
+
+$('hAct').addEventListener('change', e => { ui.hAct = e.target.value; ui.hDays = 14; saveUI(); render(); });
+$('hAdd').addEventListener('click', () => editSession(null, { a: ui.hAct || null }));
+$('hMore').addEventListener('click', () => { ui.hDays += 14; render(); });
+
+$('tRange').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return; ui.range = b.dataset.r; saveUI(); render(); });
+$('tFrom').addEventListener('change', e => { ui.from = e.target.value; saveUI(); render(); });
+$('tTo').addEventListener('change', e => { ui.to = e.target.value; saveUI(); render(); });
+$('tTree').addEventListener('click', e => { const b = e.target.closest('[data-act=chev]'); if (!b) return; const id = b.closest('.tn').dataset.id; ui.topen[id] = !ui.topen[id]; saveUI(); render(); });
+
+$('account').addEventListener('click', e => {
+  if (e.target.closest('#ghConnect')) connectSheet(S.link ? S.link.repo : '');
+  else if (e.target.closest('#ghSync')) Store.syncNow().then(ok => { if (ok) toast('Everything is synced.'); });
+  else if (e.target.closest('#ghPair')) pairSheet();
+  else if (e.target.closest('#ghOff')) confirmSheet('Disconnect this device?', 'Your data stays on this device and in your repository. This device stops syncing until you connect it again.',
+    [{ label: 'Disconnect', cls: 'pri', fn: () => Store.disconnect().then(() => toast('This device is no longer syncing.')) }]);
+});
+
+/* ---------- GitHub sync: connecting devices ---------- */
+function connectSheet(repo, key, intro) {
+  openSheet('<h3 id="sheetTitle">Connect to GitHub</h3><form novalidate>' +
+    '<p class="hint">' + esc(intro || 'Use your private repository and the key you made for it (setup guide, part 1). Whatever is already on this device is added to what’s in the repository.') + '</p>' +
+    '<label class="f">Repository<input type="text" id="cRepo" placeholder="yourname/time-tree-data" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(repo || '') + '"' + (repo ? '' : ' autofocus') + '></label>' +
+    '<label class="f">Key<input type="password" id="cKey" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(key || '') + '"' + (repo ? ' autofocus' : '') + '></label>' +
+    '<p class="err" id="cErr" hidden></p><div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri" id="cGo">Connect</button></div></form>', sh => {
+    const q = x => sh.querySelector(x);
+    q('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const go = q('#cGo'); if (go.disabled) return;
+      go.disabled = true; go.textContent = 'Connecting…'; q('#cErr').hidden = true;
+      const r = await Store.connect(q('#cRepo').value, q('#cKey').value);
+      if (!sh.isConnected) return;
+      if (!r.ok) { go.disabled = false; go.textContent = 'Connect'; q('#cErr').textContent = r.error; q('#cErr').hidden = false; return; }
+      closeSheet();
+      toast(r.synced ? 'Connected. Your data is synced with ' + S.link.repo + '.' : 'Connected to ' + S.link.repo + '. ' + (r.message || 'It syncs in a moment.'));
+    });
+  });
+}
+function qrSVG(text) {
+  const qr = new window.QRCode(-1, window.QRCode.Level.M);
+  qr.addData(text); qr.make();
+  const n = qr.getModuleCount(), m = 4, w = n + m * 2;
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += 'M' + (c + m) + ' ' + (r + m) + 'h1v1h-1z';
+  return '<svg viewBox="0 0 ' + w + ' ' + w + '" role="img" aria-label="QR code that connects another device" shape-rendering="crispEdges"><rect width="' + w + '" height="' + w + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+}
+function pairSheet() {
+  const link = Store.pairLink();
+  if (!link) return;
+  let code = '';
+  try { code = qrSVG(link); } catch (e) { console.error(e); }
+  openSheet('<h3 id="sheetTitle">Connect another device</h3>' +
+    '<p>On your phone, open the camera and point it at this code, then open the link it shows. Time tree opens in the browser and asks to connect. After that, install it from that page.</p>' +
+    (code ? '<div class="qr">' + code + '</div>' : '') +
+    '<p class="hint">No camera? Copy the link and open it on the other device, in the browser you’ll install Time tree from.</p>' +
+    '<p class="caution">This code and this link contain your key. Anyone who has them can read and change your Time tree data, so show them only to your own devices.</p>' +
+    '<textarea id="pLink" rows="3" readonly hidden></textarea>' +
+    '<div class="btns"><button type="button" class="btn" id="pCopy">Copy the link</button><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
+    sh.querySelector('#pCopy').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(link); toast('Link copied. Paste it only on your own device.'); }
+      catch (e) { const t = sh.querySelector('#pLink'); t.value = link; t.hidden = false; t.focus(); t.select(); toast('Select the link and copy it.'); }
+    });
+  }, { noFocus: true });
+}
+function pairFromLink(p) {
+  if (!p) { toast('This connection link is incomplete. Copy it again from your other device.'); return; }
+  if (S.link && S.link.repo.toLowerCase() === p.repo.toLowerCase() && S.sync !== 'blocked') { toast('This device is already connected to ' + S.link.repo + '.'); return; }
+  connectSheet(p.repo, p.token, 'This link connects this device to the repository ' + p.repo + ' on GitHub. Only continue if it came from your own Time tree. Whatever is already on this device is added to what’s in the repository.' +
+    (S.link ? ' This device stops syncing with ' + S.link.repo + '.' : ''));
+}
+$('addTag').addEventListener('click', () => editTag(null));
+$('setStop').addEventListener('change', e => { if (!guard()) { e.target.checked = S.settings.stop !== false; return; } Store.setSettings({ stop: e.target.checked }); });
+
+/* ---------- files ---------- */
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('Saved ' + name + ' to your downloads.');
+}
+async function runBulk(out, data, replace, doneMsg) {
+  if (!guard()) return;
+  for (const b of out.querySelectorAll('button')) b.disabled = true;
+  const meter = out.querySelector('.meter'), bar = meter && meter.firstElementChild;
+  if (meter) meter.hidden = false;
+  const res = await Store.bulk(data, replace, p => { if (bar) bar.style.width = Math.round(100 * p) + '%'; });
+  if (bar) bar.style.width = '100%';
+  const msg = document.createElement('p');
+  if (res.ok) msg.textContent = doneMsg + (res.pending ? ' It syncs to GitHub in a moment.' : '');
+  else { msg.className = 'err'; msg.textContent = 'Part of it couldn’t be saved (' + ((res.error && res.error.code) || 'error') + '). Try again; nothing gets duplicated.'; }
+  out.querySelector('.out').append(msg);
+}
+$('sttFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const out = $('sttOut');
+  let r = null;
+  try { r = T.parseSTT(await f.text()); } catch (err) { r = null; }
+  const c = r && r.counts;
+  if (!c || (!c.activities && !c.sessions && !c.categories)) { out.innerHTML = '<div class="out"><p class="err">This file doesn’t look like a Simple Time Tracker backup: no activities or sessions were found in it.</p></div>'; return; }
+  const unk = Object.entries(c.unknown);
+  out.innerHTML = '<div class="out"><b>In ' + esc(f.name) + '</b><ul>' +
+    '<li>' + plural(c.categories, 'category', 'categories') + ', which become groups</li><li>' + plural(c.activities, 'activity', 'activities') + '</li>' +
+    '<li>' + plural(c.sessions, 'session') + (c.skipped ? ' (' + c.skipped + ' unreadable ones skipped)' : '') + '</li><li>' + plural(c.tags, 'tag') + ', with their colours</li>' +
+    (c.missing ? '<li>' + plural(c.missing, 'activity', 'activities') + ' deleted in Simple Time Tracker but still used by sessions. They come in as “Deleted activity”, which you can rename.</li>' : '') +
+    (c.multi ? '<li>' + plural(c.multi, 'activity', 'activities') + ' in several categories go into the first one.</li>' : '') + '</ul>' +
+    (unk.length ? '<p class="hint">Not imported: ' + unk.map(([k, n]) => esc(k) + ' (' + n + ')').join(', ') + '.</p>' : '') +
+    '<div class="acts"><button type="button" class="btn pri" id="sttGo">Import</button></div><div class="meter" hidden><i></i></div></div>';
+  $('sttGo').addEventListener('click', () => runBulk(out, { nodes: r.nodes, tags: r.tags, sessions: r.sessions }, false, 'Done: your Simple Time Tracker data is in Time tree.'));
+});
+$('bkSave').addEventListener('click', () => {
+  if (!guard()) return;
+  const d = Store.dump();
+  download('time-tree-backup-' + todayStr() + '.json', JSON.stringify({ app: 'Time tree', version: 2, exported: new Date().toISOString(), ...d }, null, 1), 'application/json');
+});
+$('bkFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const out = $('bkOut');
+  const b = T.readBackup(await f.text());
+  if (b.error) { out.innerHTML = '<div class="out"><p class="err">' + esc(b.error) + '</p></div>'; return; }
+  out.innerHTML = '<div class="out"><b>' + esc(f.name) + '</b> holds ' + [plural(b.nodes.length, 'group or activity', 'groups and activities'), plural(b.sessions.length, 'session'),
+    plural(b.tasks.length + b.done.length, 'task'), plural(b.notes.length, 'note')].join(', ') + '.' +
+    '<p class="hint">Add it to what you have, or replace everything with it.</p><div class="acts"><button type="button" class="btn pri" id="bkAdd">Add to my data</button><button type="button" class="btn warn" id="bkRep">Replace everything</button></div><div class="meter" hidden><i></i></div></div>';
+  const data = { nodes: b.nodes, tasks: b.tasks, tags: b.tags, notes: b.notes, sessions: b.sessions, done: b.done, running: b.running, settings: b.settings };
+  $('bkAdd').addEventListener('click', () => runBulk(out, { ...data, running: [], settings: null }, false, 'Done: the backup was added.'));
+  $('bkRep').addEventListener('click', () => confirmSheet('Replace everything?', 'Everything you have now (groups, activities, tasks, notes, tags and sessions) is deleted and replaced by this backup. Save a backup first if you might want it back.',
+    [{ label: 'Replace everything', cls: 'warn', fn: () => runBulk(out, data, true, 'Done: your data now matches the backup.') }]));
+});
+$('csvSave').addEventListener('click', () => {
+  if (!guard()) return;
+  const v = $('csvRange').value, n = now();
+  const from = v === 'month' ? T.monthStart(n) : v === 'last30' ? T.addDays(T.dayStart(n), -29) : v === 'year' ? T.yearStart(n) : 0;
+  const list = [...S.sessions.values()].filter(r => r.s >= from);
+  if (!list.length) { toast('No sessions in that period.'); return; }
+  download('time-tree-sessions-' + todayStr() + '.csv', T.sessionsCSV(list, S.nodes, S.tags), 'text/csv');
+});
+
+/* ---------- installing and updating ---------- */
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('install').hidden = false; });
+addEventListener('appinstalled', () => { $('install').hidden = true; installEvt = null; });
+$('installBtn').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* ignore */ } installEvt = null; $('install').hidden = true; });
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const ask = w => toast('A new version of Time tree is ready.', 'Update', () => w.postMessage('skipWaiting'), 0);
+    if (reg.waiting && hadController) ask(reg.waiting);
+    reg.addEventListener('updatefound', () => { const w = reg.installing; if (w) w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); }); });
+    setInterval(() => reg.update().catch(() => {}), 3600000);
+  }).catch(e => console.warn('Offline support unavailable', e));
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController || reloading) return; reloading = true; location.reload(); });
+}
+try {
+  const fs = document.fonts;
+  if (fs && fs.load) {
+    fs.load('20px "Material Icons"', 'brush').then(f => { if (!f.length) document.body.classList.add('nomi'); }, () => document.body.classList.add('nomi'));
+    setTimeout(() => { if (!fs.check('20px "Material Icons"', 'brush')) document.body.classList.add('nomi'); }, 6000);
+  }
+} catch (e) { /* keep icons as they are */ }
+
+/* ---------- routing and start ---------- */
+const VIEWS = ['track', 'tasks', 'notes', 'history', 'totals', 'data'];
+function route() {
+  const h = location.hash.slice(1);
+  ui.view = VIEWS.includes(h) ? h : 'track';
+  for (const v of VIEWS) $('v-' + v).hidden = v !== ui.view;
+  for (const a of document.querySelectorAll('.tabs a')) { if (a.dataset.v === ui.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  render();
+}
+addEventListener('hashchange', route);
+setInterval(() => {
+  for (const el of document.querySelectorAll('#now .run')) { const t = S.running.get(el.dataset.id); if (t) el.querySelector('.rt').textContent = T.fmtClock(now() - t.s); }
+  for (const el of document.querySelectorAll('.play.on')) { const t = S.running.get(el.dataset.run); if (t) el.textContent = '■ ' + T.fmtClock(now() - t.s); }
+}, 1000);
+setInterval(() => { if (S.running.size) render(); }, 30000);
+$('showArch').checked = !!ui.arch; $('showFin').checked = !!ui.fin; $('nq').value = ui.nq || '';
+const pairHash = location.hash.startsWith('#connect=') ? location.hash : '';
+if (pairHash) history.replaceState(null, '', location.pathname + location.search);
+route();
+Store.init().then(() => { if (pairHash) pairFromLink(Store.readPairLink(pairHash)); render(); });
+}

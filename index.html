@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time tree</title>
+<meta name="description" content="Time tracker with nested groups, projects, activities, tasks and notes.">
+<meta name="theme-color" content="#0a4c74">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#08131c);--ink:light-dark(#0b1a24,#e6f0f6);--mut:light-dark(#53687a,#91a9b9);--line:light-dark(#dde6ec,#1a2c3a);--soft:light-dark(#f0f5f8,#0e1e2b);--sea:light-dark(#0a4c74,#0b2c44);--sea2:light-dark(#11689b,#1d5a82);--coral:#ff6a4d;--coralink:light-dark(#b8341a,#ff8f77);--focus:light-dark(#0a4c74,#7cc4ef);--ok:light-dark(#1d7a46,#5fd08f)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+[hidden]{display:none!important}
+.mi{font-family:"Material Icons";font-weight:normal;font-style:normal;font-size:20px;line-height:1;letter-spacing:normal;text-transform:none;white-space:nowrap;direction:ltr;font-feature-settings:"liga";overflow:hidden;max-width:1.2em;display:inline-block}
+.mif{display:none}.nomi .mi{display:none}.nomi .mif{display:inline}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:600}
+.btn.pri{background:var(--sea);color:#fff;border-color:transparent}
+.btn.hot{background:var(--coral);color:#1b0a05;border-color:transparent}
+.btn.warn{color:var(--coralink)}
+.btn.sm{min-height:36px;padding:0 12px;font-size:14px}
+input[type=text],input[type=search],input[type=date],input[type=datetime-local],select,textarea{min-height:44px;font-size:16px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);width:100%}
+textarea{min-height:96px;resize:vertical}
+.hint{color:var(--mut);font-size:14px;margin:6px 0}
+.empty{padding:22px 4px;color:var(--mut)}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--mut)}
+.chk input{width:20px;height:20px;flex:none}
+.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:1px 8px;background:var(--soft);border:1px solid var(--line);color:var(--mut);white-space:nowrap;vertical-align:middle}
+.badge.proj{background:color-mix(in srgb,var(--sea2) 15%,transparent);color:var(--sea2);border-color:transparent}
+.badge.fin{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok);border-color:transparent}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;margin:2px 4px 0 0;background:color-mix(in srgb,var(--c,#888) 18%,transparent);border:1px solid color-mix(in srgb,var(--c,#888) 45%,transparent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--sea);color:#fff;position:sticky;top:0;z-index:5}
+.top .in{max-width:1240px;margin:0 auto;padding:14px 20px 0}
+.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top h1{margin:0;font-size:30px;line-height:1.05;font-weight:800}
+.sync{font-size:14px;opacity:.9;display:flex;align-items:center;gap:6px}
+.sync::before{content:"";width:8px;height:8px;border-radius:50%;background:#9fb7c7}
+.sync.ok::before{background:#5fd08f}.sync.saving::before{background:#ffc845}.sync.off::before{background:#ff8f77}
+.tabs{display:flex;gap:2px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
+.tabs a{color:#fff;text-decoration:none;font-weight:600;padding:11px 14px;border-radius:12px 12px 0 0;opacity:.8;white-space:nowrap}
+.tabs a[aria-current=page]{background:var(--bg);color:var(--ink);opacity:1}
+@media(max-width:480px){.tabs a{padding:10px 10px;font-size:15px}.top h1{font-size:26px}}
+.banner{background:color-mix(in srgb,var(--sea2) 14%,var(--bg));border-radius:14px;padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.banner p{margin:0;flex:1 1 260px}
+</style>
+<header class="top">
+  <div class="in">
+    <div class="bar"><h1>Time tree</h1><span id="sync" class="sync">Loading…</span></div>
+    <nav class="tabs" aria-label="Views">
+      <a href="#track" data-v="track">Track</a>
+      <a href="#tasks" data-v="tasks">Tasks</a>
+      <a href="#notes" data-v="notes">Notes</a>
+      <a href="#history" data-v="history">History</a>
+      <a href="#totals" data-v="totals">Totals</a>
+      <a href="#data" data-v="data">Data</a>
+    </nav>
+  </div>
+</header>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:18px 20px 90px}
+.grid{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:980px){.grid{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
+h2{font-size:20px;margin:0 0 10px;font-weight:700}
+.now{display:grid;gap:12px;margin-bottom:20px}
+.idle{border:2px dashed var(--line);border-radius:18px;padding:20px;color:var(--mut);text-align:center}
+.run{--c:#888;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:16px 18px;border-radius:18px;background:var(--soft);border-left:8px solid var(--c);box-shadow:inset 0 0 0 2px var(--coral)}
+.run .ri{grid-row:span 2}
+.run .rp{font-weight:700;font-size:17px;overflow-wrap:anywhere}
+.run .rp small{display:block;font-weight:500;color:var(--mut);font-size:14px}
+.run .rs{font-size:14px;color:var(--mut);background:none;border:0;padding:0;text-align:start;text-decoration:underline dotted;min-height:28px}
+.run .rt{grid-column:1/-1;font-size:50px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:var(--coralink);letter-spacing:-.02em}
+.run .rf{grid-column:1/-1;display:grid;gap:8px}
+.run .rc{min-height:48px}
+.run .rtags{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.run .stop{grid-column:3;grid-row:1/span 2}
+.ico{--c:#888;width:40px;height:40px;border-radius:12px;background:var(--c);color:#fff;display:grid;place-items:center;flex:none;font-weight:800;font-size:18px;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.ico.grp{border-radius:50%}
+.ico .em{font-size:22px;text-shadow:none}
+.ico.sm{width:30px;height:30px;border-radius:9px;font-size:14px}.ico.sm.grp{border-radius:50%}.ico.sm .mi{font-size:17px}.ico.sm .em{font-size:17px}
+.tools{display:flex;gap:10px;margin:4px 0 10px;flex-wrap:wrap}
+.tools input{flex:1 1 200px;width:auto}
+.tools .chk{flex:none;white-space:nowrap}
+.tree{border-top:1px solid var(--line)}
+.node{--d:0;display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line);padding-left:calc(var(--d) * 20px)}
+.node .chev,.node .more{width:40px;min-height:52px;border:0;background:none;display:grid;place-items:center;color:var(--mut);flex:none;padding:0}
+.chev svg{transition:transform .15s}
+.chev[aria-expanded=true] svg{transform:rotate(90deg)}
+.node .sp{width:40px;flex:none}
+.node .hit{flex:1;display:flex;align-items:center;gap:12px;min-height:56px;border:0;background:none;text-align:start;padding:6px 4px;border-radius:12px}
+.node .hit:hover{background:var(--soft)}
+.node .nm{flex:1;font-weight:600;overflow-wrap:anywhere}
+.node .nm small{display:block;font-weight:500;color:var(--mut);font-size:13px}
+.node.grp .nm{font-weight:800}
+.node .td{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.node.on .hit{background:color-mix(in srgb,var(--coral) 16%,transparent)}
+.node.on .td{color:var(--coralink);font-weight:700}
+.node.arch .nm,.node.fin .nm{color:var(--mut)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--coral);margin-right:6px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.opts{display:flex;gap:18px;flex-wrap:wrap;margin-top:8px}
+</style>
+<main>
+<section id="v-track" class="view">
+  <div class="grid">
+    <div>
+      <div id="now" class="now" aria-live="polite"></div>
+      <div class="tools">
+        <input id="find" type="search" placeholder="Find a group or activity" aria-label="Find a group or activity">
+        <button id="addNode" class="btn pri" type="button">Add</button>
+      </div>
+      <div id="tree" class="tree"></div>
+      <div class="opts">
+        <label class="chk"><input type="checkbox" id="showArch"> Show archived</label>
+        <label class="chk"><input type="checkbox" id="showFin"> Show finished projects</label>
+      </div>
+    </div>
+    <aside>
+      <h2>Today</h2>
+      <div id="today"></div>
+    </aside>
+  </div>
+</section>
+
+<style>
+.qadd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:10px}
+.qadd .more{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.qadd .more select{flex:1 1 220px;width:auto}
+.sec{margin:18px 0 4px;font-size:15px;font-weight:800;display:flex;gap:8px;align-items:baseline}
+.sec.over{color:var(--coralink)}
+.sec span{color:var(--mut);font-weight:600}
+.task{--d:0;display:flex;align-items:flex-start;gap:6px;border-bottom:1px solid var(--line);padding:6px 0 6px calc(var(--d) * 22px)}
+.task .tick{width:44px;height:44px;flex:none;display:grid;place-items:center;border:0;background:none;padding:0}
+.task .tick i{width:22px;height:22px;border-radius:7px;border:2px solid var(--mut);display:grid;place-items:center}
+.task.done .tick i{background:var(--ok);border-color:var(--ok)}
+.task.done .tick i::after{content:"";width:10px;height:5px;border:2.5px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.task .tb{flex:1;border:0;background:none;text-align:start;padding:8px 2px;min-height:44px}
+.task .tt{font-weight:600;overflow-wrap:anywhere}
+.task.done .tt{text-decoration:line-through;color:var(--mut)}
+.task .tm{display:block;font-size:13px;color:var(--mut)}
+.task .tm .late{color:var(--coralink);font-weight:700}
+.task .play{min-height:40px;min-width:64px;margin-top:2px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;flex:none}
+.task .play.on{background:var(--coral);border-color:transparent;color:#1b0a05}
+.task .chev{width:32px;min-height:44px;border:0;background:none;color:var(--mut);display:grid;place-items:center;padding:0;flex:none}
+</style>
+<section id="v-tasks" class="view" hidden>
+  <form id="qadd" class="qadd" novalidate>
+    <input type="text" id="qTitle" placeholder="Add a task, written however you like" aria-label="New task">
+    <button class="btn pri" type="submit">Add</button>
+    <div class="more">
+      <select id="qAct" aria-label="Activity for the new task"></select>
+      <label class="chk"><input type="checkbox" id="qTimed"> Measure time</label>
+    </div>
+  </form>
+  <div class="tools">
+    <select id="tFilter" aria-label="Show tasks of" style="flex:1 1 220px;width:auto"></select>
+    <label class="chk"><input type="checkbox" id="showDone"> Show finished tasks</label>
+  </div>
+  <div id="tlist"></div>
+  <div id="tdone"></div>
+</section>
+
+<style>
+.ncards{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))}
+.ncard{text-align:start;border:1px solid var(--line);border-radius:16px;padding:14px 16px;background:var(--bg);display:grid;gap:6px;min-height:110px;align-content:start}
+.ncard:hover{background:var(--soft)}
+.ncard b{font-size:17px;overflow-wrap:anywhere}
+.ncard p{margin:0;color:var(--mut);font-size:14px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ncard small{color:var(--mut);font-size:13px}
+.nview{line-height:1.55;overflow-wrap:anywhere}
+.nview p{margin:0}.nview .nsp{height:10px}
+.nview h3,.nview h4,.nview h5{margin:12px 0 4px;line-height:1.2}
+.nview ul,.nview ol{margin:4px 0;padding-left:24px}
+.nchk{display:flex;gap:8px;align-items:flex-start;padding:4px 0;min-height:36px}
+.nchk input{width:20px;height:20px;margin-top:2px;flex:none}
+.nchk.on span{text-decoration:line-through;color:var(--mut)}
+.ntools{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+#nBody{min-height:240px;font-size:16px;line-height:1.5}
+</style>
+<section id="v-notes" class="view" hidden>
+  <div class="tools">
+    <input id="nq" type="search" placeholder="Search your notes" aria-label="Search your notes">
+    <button id="addNote" class="btn pri" type="button">New note</button>
+  </div>
+  <div id="nlist"></div>
+</section>
+
+<style>
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.row select{flex:1 1 240px;width:auto}
+.day{margin:18px 0 6px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:2px solid var(--ink);padding-bottom:4px}
+.day b{font-size:17px}.day span{color:var(--mut);font-variant-numeric:tabular-nums}
+.ses{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;width:100%;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 4px;align-items:start}
+.ses:hover{background:var(--soft)}
+.ses .ico{grid-row:span 3}
+.ses .sp1{font-weight:600;overflow-wrap:anywhere}
+.ses .sd{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.ses .st{grid-column:2/-1;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
+.ses .sc{grid-column:2/-1;font-size:14px;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+</style>
+<section id="v-history" class="view" hidden>
+  <div class="row">
+    <select id="hAct" aria-label="Show sessions of"></select>
+    <button id="hAdd" class="btn pri" type="button">Add a session</button>
+  </div>
+  <div id="hist"></div>
+  <button id="hMore" class="btn" type="button" hidden>Show older days</button>
+</section>
+
+<style>
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.seg button{min-height:44px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-weight:600}
+.seg button[aria-pressed=true]{background:var(--sea);color:#fff;border-color:transparent}
+.sum{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end;margin:10px 0 18px}
+.sum .big{font-size:50px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.sum .mid{font-size:32px}
+.sum small{display:block;color:var(--mut);font-size:14px;margin-top:4px}
+.tn{--d:0;--c:#888;display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:8px 0 8px calc(var(--d) * 20px);border-bottom:1px solid var(--line)}
+.tn .chev{width:40px;min-height:44px;border:0;background:none;color:var(--mut);display:grid;place-items:center;padding:0}
+.tn .tl{display:flex;align-items:center;gap:10px;font-weight:600;overflow-wrap:anywhere}
+.tn .tv{font-variant-numeric:tabular-nums;font-weight:700;text-align:end}
+.tn .tv small{display:block;font-weight:500;color:var(--mut);font-size:13px}
+.tn .barw{grid-column:2/-1;height:8px;border-radius:99px;background:var(--soft);overflow:hidden}
+.tn .barw i{display:block;height:100%;background:var(--c);border-radius:99px}
+.scroll{overflow-x:auto}
+table.pj{border-collapse:collapse;width:100%;font-size:15px}
+table.pj th,table.pj td{text-align:start;padding:9px 10px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+table.pj th{font-size:13px;color:var(--mut);font-weight:700}
+table.pj td small{display:block;color:var(--mut);font-size:13px}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mut);font-size:13px}}
+</style>
+<section id="v-totals" class="view" hidden>
+  <div class="seg" id="tRange" role="group" aria-label="Period"></div>
+  <div id="tCustom" class="row" hidden>
+    <label>From <input type="date" id="tFrom"></label>
+    <label>To <input type="date" id="tTo"></label>
+  </div>
+  <div id="tSum" class="sum"></div>
+  <div id="tTree"></div>
+  <h2 style="margin-top:34px">Projects</h2>
+  <div id="projects"></div>
+</section>
+
+<style>
+.cards{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.card{border:1px solid var(--line);border-radius:18px;padding:20px}
+.card h2{margin-bottom:6px}
+.card p{margin:6px 0 12px;color:var(--mut);font-size:15px}
+.card .acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.file{position:relative;display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;background:var(--sea);color:#fff;font-weight:600;cursor:pointer}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.file:focus-within{outline:3px solid var(--focus);outline-offset:2px}
+.out{margin-top:12px;padding:12px;border-radius:12px;background:var(--soft);font-size:15px}
+.out ul{margin:6px 0;padding-left:20px}
+.meter{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:8px}
+.meter i{display:block;height:100%;width:0;background:var(--sea2)}
+.taglist{display:flex;flex-wrap:wrap;gap:6px}
+.taglist button{border:0;background:none;padding:0}
+.taglist .tag{font-size:14px;padding:4px 12px}
+</style>
+<section id="v-data" class="view" hidden>
+  <div class="cards">
+    <div class="card" id="account"></div>
+    <div class="card" id="install" hidden>
+      <h2>Install the app</h2>
+      <p>Put Time tree on your home screen or in your Start menu. It opens in its own window and works offline.</p>
+      <div class="acts"><button id="installBtn" class="btn pri" type="button">Install Time tree</button></div>
+    </div>
+    <div class="card">
+      <h2>Import from Simple Time Tracker</h2>
+      <p>Make a backup in Simple Time Tracker, then choose that file here. Categories become groups, activities go into their category, and tags keep their colours. Importing the same file again updates instead of adding copies.</p>
+      <label class="file">Choose a backup file<input type="file" id="sttFile"></label>
+      <div id="sttOut"></div>
+    </div>
+    <div class="card">
+      <h2>Backup</h2>
+      <p>Save everything (groups, activities, tasks, notes, tags and sessions) to one file, or bring a saved file back.</p>
+      <div class="acts">
+        <button id="bkSave" class="btn pri" type="button">Save a backup</button>
+        <label class="file" style="background:var(--sea2)">Restore a backup<input type="file" id="bkFile" accept=".json,application/json"></label>
+      </div>
+      <div id="bkOut"></div>
+    </div>
+    <div class="card">
+      <h2>Export for Notion</h2>
+      <p>A CSV file with one row per session: activity, its full path, task, date, start, end, duration, comment and tags. In Notion, import it as a new database or merge it into one.</p>
+      <select id="csvRange" aria-label="Sessions to export">
+        <option value="all">All sessions</option>
+        <option value="month">This month</option>
+        <option value="last30">Last 30 days</option>
+        <option value="year">This year</option>
+      </select>
+      <div class="acts"><button id="csvSave" class="btn pri" type="button">Save the CSV</button></div>
+    </div>
+    <div class="card">
+      <h2>Tags</h2>
+      <p>Tags go on sessions, to say more about what you did. Tap a tag to rename it, recolour it or delete it.</p>
+      <div id="tagList" class="taglist"></div>
+      <div class="acts"><button id="addTag" class="btn" type="button">New tag</button></div>
+    </div>
+    <div class="card">
+      <h2>Settings</h2>
+      <label class="chk" style="color:var(--ink)"><input type="checkbox" id="setStop"> Starting a timer stops the one already running</label>
+      <p>Turn this off to run several timers at once.</p>
+      <p id="about"></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(4,14,22,.55);display:grid;place-items:center;padding:14px;z-index:10}
+.sheet{background:var(--bg);color:var(--ink);border-radius:20px;padding:22px;width:min(600px,100%);max-height:calc(100dvh - 28px);overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.sheet h3{margin:0 0 14px;font-size:22px;line-height:1.15;overflow-wrap:anywhere}
+.sheet label.f,.sheet .f{display:block;margin:0 0 12px;font-weight:600;font-size:15px}
+.sheet label.f input,.sheet label.f select,.sheet label.f textarea{margin-top:4px;font-weight:400}
+.sheet .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+@media(max-width:480px){.sheet .two{grid-template-columns:minmax(0,1fr)}.sheet{padding:18px}}
+.sheet .btns{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px}
+.sheet .btns .left{margin-right:auto}
+.menu{display:grid;gap:4px}
+.menu button{min-height:48px;text-align:start;padding:0 14px;border-radius:12px;border:0;background:var(--soft);font-weight:600}
+.menu button.warn{color:var(--coralink)}
+.sw{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.sw button{width:32px;height:32px;border-radius:50%;border:2px solid var(--bg);box-shadow:0 0 0 1px var(--line);padding:0}
+.sw button[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
+.iconrow{display:flex;gap:10px;align-items:center;margin-top:4px}
+.iconrow input[type=color]{width:56px;height:44px;border:1px solid var(--line);border-radius:12px;padding:2px;background:var(--bg);flex:none}
+.radio{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.radio label{display:flex;gap:8px;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:12px;font-weight:600}
+.radio label:has(input:checked){border-color:var(--sea2);box-shadow:inset 0 0 0 1px var(--sea2)}
+.picks{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.picks button{border-radius:999px;min-height:36px;padding:0 12px;font-weight:600;font-size:14px;border:1px solid color-mix(in srgb,var(--c) 45%,transparent);background:var(--bg)}
+.picks button[aria-pressed=true]{background:color-mix(in srgb,var(--c) 28%,transparent);box-shadow:inset 0 0 0 1px var(--c)}
+.err{color:var(--coralink);font-weight:600;margin:6px 0 0}
+.qr{display:grid;place-items:center;margin:14px 0}
+.qr svg{width:min(280px,100%);height:auto;border-radius:10px;box-shadow:0 0 0 1px var(--line)}
+.caution{background:color-mix(in srgb,var(--coral) 12%,var(--bg));border-radius:12px;padding:10px 12px;font-size:15px}
+#pLink{width:100%;font-family:ui-monospace,monospace;font-size:13px;margin-top:8px}
+.stats{display:flex;gap:22px;flex-wrap:wrap;margin:4px 0 14px}
+.stats b{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.stats small{color:var(--mut);font-size:13px}
+.dsec{margin:16px 0 6px;font-size:16px;font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.nlink{display:block;width:100%;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 2px;min-height:44px}
+.nlink b{display:block}.nlink small{color:var(--mut)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;max-width:min(560px,calc(100% - 32px));z-index:20;font-weight:600;display:flex;gap:12px;align-items:center}
+.toast button{background:var(--bg);color:var(--ink);border:0;border-radius:10px;min-height:36px;padding:0 12px;font-weight:700;flex:none}
+</style>
+<div id="modal" class="modal" hidden><div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></div></div>
+<div id="toast" class="toast" role="status" hidden><span id="toastMsg"></span><button id="toastBtn" type="button" hidden></button></div>
+
+<script src="qr.js"></script>
+<script src="logic.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
