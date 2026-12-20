@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -104,6 +104,7 @@ function closeSheet() {
 $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeSheet(); });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
+  if (document.querySelector('.dtp')) return;
   if (!$('modal').hidden) closeSheet();
   else if (ui.sel) { ui.sel = null; drawHist(); }
 });
@@ -469,36 +470,148 @@ function durText(ms) {
   const t = Math.round(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
   return [h ? h + 'h' : '', m ? m + 'm' : '', sec ? sec + 's' : ''].filter(Boolean).join(' ') || '0m';
 }
-// The hour-and-minute picker: one panel under the time buttons, for whichever time is being changed.
-function tpHTML(label, ms) {
-  const d = new Date(ms), H = d.getHours(), M = d.getMinutes();
-  const b = (attr, v, on) => '<button type="button" ' + attr + '="' + v + '" aria-pressed="' + on + '">' + String(v).padStart(2, '0') + '</button>';
-  return '<div class="tph"><b>' + esc(label) + '</b><span>' + T.fmtHM(ms) + '</span></div>' +
-    '<div class="tpl">Hour</div><div class="tgrid">' + Array.from({ length: 24 }, (_, h) => b('data-h', h, h === H)).join('') + '</div>' +
-    '<div class="tpl">Minute</div><div class="tgrid">' + Array.from({ length: 12 }, (_, i) => b('data-m', i * 5, i * 5 === M)).join('') + '</div>' +
-    '<div class="quick tpq"><button type="button" class="btn sm" data-adj="-1" aria-label="One minute earlier">−1 min</button><button type="button" class="btn sm" data-adj="1" aria-label="One minute later">+1 min</button>' +
-    '<button type="button" class="btn sm pri" data-tpdone>Done</button></div>';
-}
-// panel: the panel element; specs: { key: { btn, label, get(), set(ms) } }; after(): redraw the rest.
-function bindTimePanel(panel, specs, after) {
-  let open = null;
-  const draw = () => {
-    for (const k in specs) { const sp = specs[k]; sp.btn.textContent = T.fmtHM(sp.get()); sp.btn.setAttribute('aria-expanded', String(open === k)); }
-    panel.hidden = !open;
-    if (open) panel.innerHTML = tpHTML(specs[open].label, specs[open].get());
-  };
-  for (const k in specs) specs[k].btn.addEventListener('click', () => { open = open === k ? null : k; draw(); if (open) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
-  panel.addEventListener('click', ev => {
-    const b = ev.target.closest('button'); if (!b || !open) return;
-    const sp = specs[open], d = new Date(sp.get());
-    if (b.dataset.h != null) sp.set(T.atTime(sp.get(), { h: +b.dataset.h, m: d.getMinutes(), s: 0 }));
-    else if (b.dataset.m != null) { sp.set(T.atTime(sp.get(), { h: d.getHours(), m: +b.dataset.m, s: 0 })); open = null; }
-    else if (b.dataset.adj) sp.set(sp.get() + (+b.dataset.adj) * 60000);
-    else if (b.hasAttribute('data-tpdone')) open = null;
-    else return;
-    draw(); after();
+/* ---------- date and time picker: Date and Time tabs, a clock dial or typed numbers, and seconds ---------- */
+const kbdSVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 9h1.5M9.25 9h1.5M12.5 9H14M15.75 9h1.5M6 12h1.5M9.25 12h1.5M12.5 12H14M15.75 12h1.5M8 15.2h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const clockSVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.2 2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+function pickDateTime(ms, title, startTab) {
+  return new Promise(resolve => {
+    const d0 = new Date(ms);
+    let y = d0.getFullYear(), mo = d0.getMonth(), day = d0.getDate(), h = d0.getHours(), mi = d0.getMinutes(), sec = d0.getSeconds();
+    let tab = startTab || 'time', mode = 'h', kbd = !!ui.kbdTime, vy = y, vm = mo, done = false;
+    const back = document.activeElement;
+    const p2 = n => String(n).padStart(2, '0');
+    const C = 130, R1 = 104, R2 = 66;
+    const ov = document.createElement('div');
+    ov.className = 'dtp';
+    ov.innerHTML = '<div class="dtpbox" role="dialog" aria-modal="true" tabindex="-1" aria-label="' + esc(title) + '">' +
+      '<div class="dtptabs" role="tablist"><button type="button" role="tab" data-tab="date">Date</button><button type="button" role="tab" data-tab="time">Time</button></div>' +
+      '<div class="dtphead"></div><div class="dtpbody"></div>' +
+      '<div class="dtpsec"><label class="f">Seconds<input type="number" inputmode="numeric" min="0" max="59" class="dsec"></label></div>' +
+      '<div class="btns"><button type="button" class="btn" data-dx>Cancel</button><button type="button" class="btn pri" data-dok>OK</button></div></div>';
+    document.body.append(ov);
+    const head = ov.querySelector('.dtphead'), body = ov.querySelector('.dtpbody'), secIn = ov.querySelector('.dsec');
+    secIn.value = sec;
+    const onEsc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); } };
+    const finish = v => { if (done) return; done = true; document.removeEventListener('keydown', onEsc, true); ov.remove(); if (back && back.isConnected && back.focus) back.focus(); resolve(v); };
+    document.addEventListener('keydown', onEsc, true);
+    const pos = (a, r) => [C + r * Math.sin(a * Math.PI / 180), C - r * Math.cos(a * Math.PI / 180)];
+    const num = (v, label, a, r, ring) => { const [x, yy] = pos(a, r); return '<text x="' + x.toFixed(1) + '" y="' + yy.toFixed(1) + '" class="dn ' + ring + '" data-v="' + v + '" text-anchor="middle" dominant-baseline="central">' + label + '</text>'; };
+    const headTime = () => {
+      head.innerHTML = '<div class="dtptime"><button type="button" data-mode="h" aria-pressed="' + (mode === 'h' && !kbd) + '" aria-label="Hour ' + h + '">' + p2(h) + '</button><span>:</span>' +
+        '<button type="button" data-mode="m" aria-pressed="' + (mode === 'm' && !kbd) + '" aria-label="Minute ' + mi + '">' + p2(mi) + '</button></div>';
+    };
+    const updDial = () => {
+      const svg = body.querySelector('svg.dial'); if (!svg) return;
+      let a, r, small = false;
+      if (mode === 'h') { small = h === 0 || h > 12; a = (h % 12) * 30; r = small ? R2 : R1; } else { a = mi * 6; r = R1; }
+      const [x, yy] = pos(a, r);
+      const hand = svg.querySelector('.dhand'), knob = svg.querySelector('.dknob');
+      hand.setAttribute('x2', x.toFixed(1)); hand.setAttribute('y2', yy.toFixed(1));
+      knob.setAttribute('cx', x.toFixed(1)); knob.setAttribute('cy', yy.toFixed(1)); knob.setAttribute('r', small ? 17 : 20);
+      const cur = mode === 'h' ? h : mi;
+      for (const t of svg.querySelectorAll('.dn')) t.classList.toggle('sel', +t.dataset.v === cur);
+      svg.setAttribute('aria-valuenow', cur); svg.setAttribute('aria-valuetext', (mode === 'h' ? 'Hour ' : 'Minute ') + cur);
+      const hb = head.querySelectorAll('[data-mode]'); if (hb.length) { hb[0].textContent = p2(h); hb[1].textContent = p2(mi); }
+    };
+    const calHTML = () => {
+      const lead = (new Date(vy, vm, 1).getDay() + 6) % 7, n = new Date(vy, vm + 1, 0).getDate(), td = new Date();
+      const wk = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
+      let cells = '';
+      for (let i = 0; i < lead; i++) cells += '<span></span>';
+      for (let dd = 1; dd <= n; dd++) {
+        const isT = td.getFullYear() === vy && td.getMonth() === vm && td.getDate() === dd;
+        cells += '<button type="button" data-day="' + dd + '" aria-pressed="' + (vy === y && vm === mo && dd === day) + '"' + (isT ? ' class="today"' : '') + '>' + dd + '</button>';
+      }
+      return '<div class="calnav"><button type="button" data-mon="-1" aria-label="Previous month">‹</button><b>' + esc(new Date(vy, vm, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) + '</b>' +
+        '<button type="button" data-mon="1" aria-label="Next month">›</button></div><div class="calgrid">' + wk.map(w => '<span class="wk">' + esc(w) + '</span>').join('') + cells + '</div>' +
+        '<div class="calq"><button type="button" class="btn sm" data-rel="0">Today</button><button type="button" class="btn sm" data-rel="-1">Yesterday</button></div>';
+    };
+    const draw = () => {
+      for (const b of ov.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+      ov.querySelector('.dtpsec').hidden = tab !== 'time';
+      if (tab === 'date') {
+        head.innerHTML = '<div class="dtpdate">' + esc(new Date(y, mo, day).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })) + '</div>';
+        body.innerHTML = calHTML();
+        return;
+      }
+      headTime();
+      const tog = '<button type="button" class="dtog" data-kbd aria-label="' + (kbd ? 'Use the clock' : 'Type the time') + '" title="' + (kbd ? 'Use the clock' : 'Type the time') + '">' + (kbd ? clockSVG : kbdSVG) + '</button>';
+      if (kbd) {
+        body.innerHTML = '<div class="dkbd"><label>Hour<input type="number" inputmode="numeric" min="0" max="23" class="kh" value="' + p2(h) + '"></label><span>:</span>' +
+          '<label>Minute<input type="number" inputmode="numeric" min="0" max="59" class="km" value="' + p2(mi) + '"></label></div>' + tog;
+        const kh = body.querySelector('.kh'), km = body.querySelector('.km');
+        const rd = () => { const a = parseInt(kh.value, 10), b = parseInt(km.value, 10); if (a >= 0 && a <= 23) h = a; if (b >= 0 && b <= 59) mi = b; const hb = head.querySelectorAll('[data-mode]'); hb[0].textContent = p2(h); hb[1].textContent = p2(mi); };
+        kh.addEventListener('input', rd); km.addEventListener('input', rd);
+        kh.addEventListener('focus', () => kh.select()); km.addEventListener('focus', () => km.select());
+        return;
+      }
+      let t = '';
+      if (mode === 'h') for (let i = 0; i < 12; i++) { t += num(i === 0 ? 12 : i, i === 0 ? '12' : String(i), i * 30, R1, 'o'); t += num(i === 0 ? 0 : i + 12, i === 0 ? '00' : String(i + 12), i * 30, R2, 'i'); }
+      else for (let i = 0; i < 12; i++) t += num(i * 5, p2(i * 5), i * 30, R1, 'o');
+      body.innerHTML = '<svg class="dial" viewBox="0 0 260 260" role="slider" tabindex="0" aria-label="' + (mode === 'h' ? 'Hour' : 'Minute') + '" aria-valuemin="0" aria-valuemax="' + (mode === 'h' ? 23 : 59) + '">' +
+        '<circle cx="130" cy="130" r="127" class="dbg"/><line class="dhand" x1="130" y1="130" x2="130" y2="130"/><circle class="dknob" r="20" cx="130" cy="130"/><circle cx="130" cy="130" r="4" class="dctr"/>' + t + '</svg>' + tog;
+      const svg = body.querySelector('svg.dial');
+      let drag = false;
+      const pick = e => {
+        const rc = svg.getBoundingClientRect(), k = 260 / rc.width;
+        const dx = (e.clientX - rc.left) * k - C, dy = (e.clientY - rc.top) * k - C;
+        const ang = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+        if (mode === 'h') { const i = Math.round(ang / 30) % 12, inner = Math.hypot(dx, dy) < (R1 + R2) / 2; h = inner ? (i === 0 ? 0 : i + 12) : (i === 0 ? 12 : i); }
+        else mi = Math.round(ang / 6) % 60;
+        updDial();
+      };
+      svg.addEventListener('pointerdown', e => { e.preventDefault(); drag = true; try { svg.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } pick(e); });
+      svg.addEventListener('pointermove', e => { if (drag) pick(e); });
+      const up = e => { if (!drag) return; drag = false; pick(e); if (mode === 'h') { mode = 'm'; draw(); } };
+      svg.addEventListener('pointerup', up);
+      svg.addEventListener('pointercancel', () => { drag = false; });
+      svg.addEventListener('keydown', e => {
+        const st = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+        if (st) { e.preventDefault(); if (mode === 'h') h = (h + st + 24) % 24; else mi = (mi + st + 60) % 60; updDial(); }
+        else if (e.key === 'Enter' && mode === 'h') { e.preventDefault(); mode = 'm'; draw(); body.querySelector('svg.dial').focus(); }
+      });
+      updDial();
+    };
+    ov.addEventListener('click', e => {
+      if (e.target === ov) return finish(null);
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.tab) { tab = b.dataset.tab; vy = y; vm = mo; draw(); }
+      else if (b.dataset.mon) { vm += +b.dataset.mon; if (vm < 0) { vm = 11; vy--; } else if (vm > 11) { vm = 0; vy++; } draw(); }
+      else if (b.dataset.day) { y = vy; mo = vm; day = +b.dataset.day; tab = 'time'; draw(); }
+      else if (b.dataset.rel != null) { const d = new Date(now() + (+b.dataset.rel) * T.DAY); y = d.getFullYear(); mo = d.getMonth(); day = d.getDate(); tab = 'time'; draw(); }
+      else if (b.dataset.mode) { mode = b.dataset.mode; if (kbd) { kbd = false; ui.kbdTime = false; saveUI(); } draw(); }
+      else if (b.hasAttribute('data-kbd')) { kbd = !kbd; ui.kbdTime = kbd; saveUI(); draw(); if (kbd) body.querySelector('.kh').focus(); }
+      else if (b.hasAttribute('data-dok')) { const sv = parseInt(secIn.value, 10); sec = sv >= 0 && sv <= 59 ? sv : 0; finish(new Date(y, mo, day, h, mi, sec).getTime()); }
+      else if (b.hasAttribute('data-dx')) finish(null);
+      if (!done && !ov.contains(document.activeElement)) ov.querySelector('.dtpbox').focus();
+    });
+    ov.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); ov.querySelector('[data-dok]').click(); return; }
+      if (e.key === 'Tab') { // keep the keyboard inside the picker
+        const f = [...ov.querySelectorAll('button,input,svg[tabindex]')].filter(x => !x.closest('[hidden]'));
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    });
+    draw();
+    if (kbd && tab === 'time') ov.querySelector('.kh').focus(); else ov.querySelector('.dtpbox').focus();
   });
-  return { draw, close: () => { open = null; draw(); } };
+}
+
+// A start or end: the date and time on a big button that opens the picker, and quick changes underneath.
+const QUICK = [-30, -5, -1, 1, 5, 30];
+const fmtHMS = ms => { const d = new Date(ms); return T.fmtHM(ms) + ':' + String(d.getSeconds()).padStart(2, '0'); };
+const shortDate = ms => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+function dtField(id, label) {
+  return '<div class="f dtf"><span id="' + id + 'l">' + label + '</span>' +
+    '<button type="button" class="dtb" id="' + id + '" aria-labelledby="' + id + 'l ' + id + '"><span class="dd"></span><span class="tt"></span></button>' +
+    '<div class="qrow" data-q="' + id + '">' + QUICK.map(m => '<button type="button" class="btn sm" data-qm="' + m + '" aria-label="' + Math.abs(m) + ' minute' + (Math.abs(m) > 1 ? 's' : '') + (m < 0 ? ' earlier' : ' later') + '">' + (m < 0 ? '−' : '+') + Math.abs(m) + '</button>').join('') +
+    '<button type="button" class="btn sm" data-qnow>Now</button></div></div>';
+}
+function setDT(btn, ms) {
+  btn.querySelector('.dd').textContent = shortDate(ms);
+  btn.querySelector('.tt').textContent = fmtHMS(ms);
 }
 
 function editSession(id, preset) {
@@ -509,22 +622,12 @@ function editSession(id, preset) {
   const cur = r ? { ...r } : { a: (preset && preset.a) || null, k: null, kt: '', s: n - 30 * 60000, e: n, c: '', t: [] };
   let tags = [...(cur.t || [])];
   let s = cur.s, e = cur.e;
-  const long = e - s >= T.DAY; // a session of a day or more keeps full date-and-time fields
-  const timeHTML = long
-    ? '<div class="two"><label class="f">Start<input type="datetime-local" step="1" id="sSL" value="' + T.toLocalInput(s) + '"></label>' +
-      '<label class="f">End<input type="datetime-local" step="1" id="sEL" value="' + T.toLocalInput(e) + '"></label></div>'
-    : '<div class="when"><label class="f">Date<input type="date" id="sD" value="' + T.dayKey(s) + '"></label>' +
-      '<div class="quick"><button type="button" class="btn sm" data-day="0">Today</button><button type="button" class="btn sm" data-day="1">Yesterday</button></div></div>' +
-      '<div class="two keep"><div class="f"><span id="sSl">Start</span><button type="button" class="tbtn" id="sS" aria-labelledby="sSl sS" aria-controls="sTp" aria-expanded="false"></button></div>' +
-      '<div class="f"><span id="sEl">End</span><div class="tline"><button type="button" class="tbtn" id="sE" aria-labelledby="sEl sE" aria-controls="sTp" aria-expanded="false"></button>' +
-      '<button type="button" class="btn sm" data-n="now">Now</button></div></div></div>' +
-      '<div class="tpanel" id="sTp" hidden></div>' +
-      '<div class="f"><label for="sDu">Duration</label><input type="text" id="sDu" autocomplete="off" spellcheck="false" value="' + durText(e - s) + '">' +
-      '<div class="quick">' + DURS.map(([m, l]) => '<button type="button" class="btn sm" data-dur="' + m + '">' + l + '</button>').join('') + '</div></div>';
   openSheet('<h3 id="sheetTitle">' + (r ? 'Edit session' : 'Add a session') + '</h3><form novalidate>' +
+    '<div class="prevcard" id="sPrev" aria-live="polite"></div>' +
     '<label class="f">Activity<select id="sAct">' + nodeOptions(cur.a || '', { top: 'No activity' }) + '</select></label>' +
     (cur.k ? '<p class="hint">Task: ' + esc(cur.kt || 'a task') + '</p>' : '') +
-    timeHTML + '<p class="hint" id="sSum" aria-live="polite"></p>' +
+    dtField('sS', 'Start') + dtField('sE', 'End') +
+    '<div class="f">Or set the length<div class="quick">' + DURS.map(([m, l]) => '<button type="button" class="btn sm" data-dur="' + m + '">' + l + '</button>').join('') + '</div></div>' +
     '<label class="f">Comment<textarea id="sC"></textarea></label>' +
     '<div class="f">Tags<div id="sTags">' + tagPicks(tags) + '</div></div>' +
     '<p class="err" id="sErr" hidden></p>' +
@@ -535,50 +638,38 @@ function editSession(id, preset) {
     bindPicks(q('#sTags'), () => tags, v => { tags = v; });
     if (r) q('#sDel').addEventListener('click', () => confirmSheet('Delete this session?', path(r.a).join(' › ') + ', ' + hm(r.s) + ' – ' + hm(r.e) + ' on ' + dayTitle(r.s) + '.',
       [{ label: 'Delete', cls: 'warn', fn: () => Store.delSession(r.id) }]));
-    const sum = q('#sSum');
-    if (long) {
-      const upd = () => { const a = T.fromLocalInput(q('#sSL').value), b = T.fromLocalInput(q('#sEL').value); if (Number.isFinite(a)) s = a; if (Number.isFinite(b)) e = b; sum.textContent = Number.isFinite(a) && Number.isFinite(b) && b >= a ? 'Duration: ' + T.fmtDur(b - a) : ''; };
-      upd(); q('#sSL').addEventListener('input', upd); q('#sEL').addEventListener('input', upd);
-    } else {
-      const D = q('#sDu'), date = q('#sD');
-      let tp = null;
-      const show = skip => {
-        if (skip !== 'D') { D.value = durText(e - s); D.removeAttribute('aria-invalid'); }
-        if (skip !== 'date') date.value = T.dayKey(s);
-        if (tp) tp.draw();
-        const next = T.dayStart(e) !== T.dayStart(s);
-        sum.textContent = e > s ? dayTitle(s) + ', ' + hm(s) + ' → ' + hm(e) + (next ? ' the next day' : '') + ' · ' + durText(e - s) : 'The end has to be after the start.';
-        if (e > s && !sh.querySelector('[aria-invalid=true]')) q('#sErr').hidden = true;
-      };
-      const setStart = v => { const dur = e - s; s = v; if (e <= s || e - s >= T.DAY) e = s + dur; };
-      const setEnd = v => { const d = new Date(v); e = T.atTime(s, { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() }); if (e <= s) e = T.atTime(s + T.DAY, { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() }); };
-      tp = bindTimePanel(q('#sTp'), {
-        s: { btn: q('#sS'), label: 'Start time', get: () => s, set: setStart },
-        e: { btn: q('#sE'), label: 'End time', get: () => e, set: setEnd }
-      }, () => show());
-      D.addEventListener('input', () => {
-        if (D.value.trim() === durText(e - s)) return;
-        const d = T.parseDur(D.value);
-        if (!(d > 0) || d >= T.DAY) { D.setAttribute('aria-invalid', 'true'); sum.textContent = 'Type a length like 45, 45m, 1h30 or 1:30.'; return; }
-        e = s + d; show('D');
-      });
-      D.addEventListener('change', () => { if (D.getAttribute('aria-invalid') !== 'true') show(); });
-      date.addEventListener('change', () => { if (!T.isDate(date.value)) return; const dur = e - s, d0 = new Date(s); s = T.atTime(T.dateMs(date.value), { h: d0.getHours(), m: d0.getMinutes(), s: d0.getSeconds() }); e = s + dur; show('date'); });
-      sh.querySelector('form').addEventListener('click', ev => {
-        const b = ev.target.closest('button'); if (!b || b.closest('.tpanel')) return;
-        const dur = e - s;
-        if (b.dataset.day != null) { const d0 = new Date(s); s = T.atTime(now() - (+b.dataset.day) * T.DAY, { h: d0.getHours(), m: d0.getMinutes(), s: d0.getSeconds() }); e = s + dur; show(); }
-        else if (b.dataset.dur) { e = s + (+b.dataset.dur) * 60000; show(); }
-        else if (b.dataset.n === 'now') { if (now() > s) { e = now(); show(); } else sum.textContent = 'The start is later than now.'; }
-      });
+    const show = () => {
+      setDT(q('#sS'), s); setDT(q('#sE'), e);
+      const aid = q('#sAct').value, a = S.nodes.get(aid), ok = e > s;
+      const name = cur.k ? (cur.kt || 'A task') : aid ? path(aid).join(' › ') : 'No activity';
+      q('#sPrev').innerHTML = ico(a || { name }) + '<span class="pn"><b>' + esc(name) + '</b><small>' + fmtHMS(s) + ' – ' + fmtHMS(e) +
+        (ok && T.dayStart(s) !== T.dayStart(e) ? ' (' + esc(shortDate(e)) + ')' : '') + '</small></span><span class="pd' + (ok ? '' : ' bad') + '">' + (ok ? durText(e - s) : 'End before start') + '</span>';
+      if (ok) q('#sErr').hidden = true;
+    };
+    q('#sAct').addEventListener('change', show);
+    const open = async which => {
+      const v = await pickDateTime(which === 's' ? s : e, which === 's' ? 'Start' : 'End');
+      if (v == null || !sh.isConnected) return;
+      if (which === 's') s = v; else e = v;
       show();
-    }
+    };
+    q('#sS').addEventListener('click', () => open('s'));
+    q('#sE').addEventListener('click', () => open('e'));
+    sh.querySelector('form').addEventListener('click', ev => {
+      const b = ev.target.closest('button'); if (!b) return;
+      const row = b.closest('.qrow');
+      if (row) {
+        const w = row.dataset.q === 'sS' ? 's' : 'e';
+        if (b.dataset.qm) { const d = (+b.dataset.qm) * 60000; if (w === 's') s += d; else e += d; }
+        else if (b.hasAttribute('data-qnow')) { if (w === 's') s = now(); else e = now(); }
+        show(); return;
+      }
+      if (b.dataset.dur) { e = s + (+b.dataset.dur) * 60000; show(); }
+    });
+    show();
     q('form').addEventListener('submit', ev => {
       ev.preventDefault();
-      const fail = m => { q('#sErr').textContent = m; q('#sErr').hidden = false; };
-      if (long && (!Number.isFinite(T.fromLocalInput(q('#sSL').value)) || !Number.isFinite(T.fromLocalInput(q('#sEL').value)))) return fail('Fill in both the start and the end.');
-      if (sh.querySelector('[aria-invalid=true]')) return fail('Fix the duration first: type a length like 45, 1h30 or 1:30.');
-      if (!(e > s)) return fail('The end has to be after the start.');
+      if (!(e > s)) { q('#sErr').textContent = 'The end has to be after the start.'; q('#sErr').hidden = false; return; }
       const rec = { ...cur, id: r ? r.id : T.uid('r'), a: q('#sAct').value || null, s, e, c: q('#sC').value, t: tags };
       onCloseFn = null; closeSheet();
       Store.putSession(rec);
@@ -589,23 +680,22 @@ function editSession(id, preset) {
 function editStart(tid) {
   const t = S.running.get(tid); if (!t) return;
   let v = t.s;
-  openSheet('<h3 id="sheetTitle">Change the start time</h3><form novalidate>' +
-    '<div class="two keep"><label class="f">Date<input type="date" id="xD" value="' + T.dayKey(v) + '"></label>' +
-    '<div class="f"><span id="xSl">Started at</span><button type="button" class="tbtn" id="xS" aria-labelledby="xSl xS" aria-controls="xTp" aria-expanded="false"></button></div></div>' +
-    '<div class="tpanel" id="xTp" hidden></div>' +
-    '<div class="f">Or started<div class="quick">' + [5, 15, 30, 60, 120].map(m => '<button type="button" class="btn sm" data-ago="' + m + '">' + (m < 60 ? m + ' min' : m / 60 + ' h') + ' ago</button>').join('') + '</div></div>' +
+  openSheet('<h3 id="sheetTitle">Change the start time</h3><form novalidate>' + dtField('xS', 'Started at') +
     '<p class="hint" id="xSum" aria-live="polite"></p><p class="err" id="xErr" hidden></p>' +
     '<div class="btns"><button type="button" class="btn warn left" id="xDrop">Discard this timer</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
     const q = x => sh.querySelector(x);
-    let tp = null;
-    const show = skip => {
-      if (skip !== 'D') q('#xD').value = T.dayKey(v);
-      if (tp) tp.draw();
-      q('#xSum').textContent = v <= now() ? 'Started ' + dayTitle(v) + ' at ' + hm(v) + ' · running for ' + T.fmtDur(now() - v) : 'That’s later than now.';
+    const show = () => {
+      setDT(q('#xS'), v);
+      const ok = v <= now();
+      q('#xSum').textContent = ok ? 'Started ' + dayTitle(v) + ' at ' + fmtHMS(v) + ' · running for ' + T.fmtDur(now() - v) : 'That’s later than now.';
+      if (ok) q('#xErr').hidden = true;
     };
-    tp = bindTimePanel(q('#xTp'), { s: { btn: q('#xS'), label: 'Started at', get: () => v, set: x => { v = x; } } }, () => show());
-    q('#xD').addEventListener('change', () => { if (!T.isDate(q('#xD').value)) return; const d = new Date(v); v = T.atTime(T.dateMs(q('#xD').value), { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() }); show('D'); });
-    q('form').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b && b.dataset.ago) { v = now() - (+b.dataset.ago) * 60000; tp.close(); show(); } });
+    q('#xS').addEventListener('click', async () => { const x = await pickDateTime(v, 'Started at'); if (x != null && sh.isConnected) { v = x; show(); } });
+    q('form').addEventListener('click', ev => {
+      const b = ev.target.closest('.qrow button'); if (!b) return;
+      if (b.dataset.qm) v += (+b.dataset.qm) * 60000; else v = now();
+      show();
+    });
     show();
     q('#xDrop').addEventListener('click', () => confirmSheet('Discard this timer?', 'It stops without saving a session.', [{ label: 'Discard', cls: 'warn', fn: () => { delete runPatch[tid]; Store.delTimer(tid); } }]));
     q('form').addEventListener('submit', ev => {
@@ -613,7 +703,7 @@ function editStart(tid) {
       const er = q('#xErr');
       if (!Number.isFinite(v) || v > now()) { er.textContent = 'Pick a time that has already passed.'; er.hidden = false; return; }
       onCloseFn = null; closeSheet();
-      const cur = S.running.get(tid); if (cur) Store.putTimer({ ...runView(cur), s: v });
+      const c2 = S.running.get(tid); if (c2) Store.putTimer({ ...runView(c2), s: v });
     });
   });
 }

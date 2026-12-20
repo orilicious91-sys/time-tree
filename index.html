@@ -413,6 +413,60 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 .tgrid button:hover{border-color:var(--sea2)}
 .tgrid button[aria-pressed=true]{background:light-dark(var(--sea),#7cc4ef);color:light-dark(#fff,#06121b);border-color:transparent}
 .tpq{margin-top:10px}.tpq [data-tpdone]{margin-left:auto}
+.prevcard{display:flex;align-items:center;gap:12px;background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-bottom:14px}
+.prevcard .pn{flex:1;min-width:0}.prevcard .pn b{display:block;overflow-wrap:anywhere}.prevcard .pn small{display:block;color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
+.prevcard .pd{font-weight:800;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}.prevcard .pd.bad{color:var(--coralink);font-size:14px}
+.dtf{margin-bottom:16px}
+.dtb{display:flex;align-items:baseline;justify-content:center;gap:12px;width:100%;min-height:64px;margin-top:4px;padding:6px 14px;border:1px solid var(--line);border-radius:14px;background:var(--bg);font-variant-numeric:tabular-nums}
+.dtb:hover{border-color:var(--focus)}
+.dtb .dd{font-size:18px;font-weight:700;color:var(--coralink)}
+.dtb .tt{font-size:32px;font-weight:800;letter-spacing:.01em}
+.qrow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-top:6px;font-weight:400}
+.qrow .btn.sm{padding:0;min-height:42px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.dtp{position:fixed;inset:0;z-index:15;background:rgba(4,14,22,.6);display:grid;place-items:center;padding:12px}
+.dtpbox{width:min(360px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg);border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.dtptabs{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}
+.dtptabs button{min-height:52px;border:0;background:none;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);border-bottom:3px solid transparent}
+.dtptabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.dtphead{background:var(--sea);color:#fff;padding:14px 18px;min-height:92px;display:grid;place-items:center}
+.dtptime{display:flex;align-items:center;gap:2px;font-size:58px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.dtptime button{border:0;background:none;color:inherit;font:inherit;padding:2px 6px;border-radius:12px;opacity:.55}
+.dtptime button[aria-pressed=true]{opacity:1;background:rgba(255,255,255,.14)}
+.dtpdate{font-size:24px;font-weight:800;text-align:center}
+.dtpbody{padding:14px 16px 4px;position:relative}
+.dial{display:block;width:min(260px,100%);margin:0 auto;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+.dial .dbg{fill:var(--soft)}
+.dial .dhand{stroke:var(--coral);stroke-width:2.5}
+.dial .dknob,.dial .dctr{fill:var(--coral)}
+.dial .dn{font-size:17px;font-weight:700;fill:var(--ink);pointer-events:none}
+.dial .dn.i{font-size:13px;fill:var(--mut);font-weight:600}
+.dial .dn.sel{fill:#1b0a05}
+.dtog{display:grid;place-items:center;width:46px;height:46px;border:0;border-radius:12px;background:none;color:var(--mut);margin-top:4px}
+.dtog:hover{background:var(--soft)}
+.dkbd{display:flex;align-items:center;gap:8px;justify-content:center;padding:18px 0 8px}
+.dkbd label{display:grid;gap:4px;text-align:center;font-size:14px;color:var(--mut);font-weight:600}
+.dtp .dkbd input[type=number]{width:100px;text-align:center;font-size:38px;font-weight:800;min-height:68px;padding:0}
+.dkbd span{font-size:36px;font-weight:800;padding-bottom:22px}
+.dtpsec{padding:4px 16px 0}.dtpsec input{width:100%}
+.dtpbox .btns{display:flex;justify-content:flex-end;gap:10px;padding:10px 16px 16px;margin-top:4px}
+.dtpbox .btns .btn{min-width:96px}
+.dtpbox:focus{outline:none}
+.dtp input[type=number]{min-height:48px;font-size:18px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);-moz-appearance:textfield;appearance:textfield}
+.dtp input[type=number]::-webkit-inner-spin-button,.dtp input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.dtp input[type=number]:focus{border-color:var(--focus);outline:none;box-shadow:0 0 0 2px var(--focus)}
+.dtpsec .f{font-weight:600;color:var(--mut);font-size:14px;display:grid;gap:4px}
+.dial:focus{outline:none}.dial:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:50%}
+.calnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.calnav b{font-size:16px;text-transform:capitalize}
+.calnav button{width:44px;height:44px;border:0;background:none;font-size:26px;border-radius:12px;color:var(--ink)}
+.calnav button:hover{background:var(--soft)}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.calgrid .wk{font-size:12px;font-weight:700;color:var(--mut);padding:4px 0;text-transform:uppercase}
+.calgrid button{aspect-ratio:1;min-height:38px;border:0;border-radius:999px;background:none;font-weight:600;font-variant-numeric:tabular-nums}
+.calgrid button:hover{background:var(--soft)}
+.calgrid button.today{box-shadow:inset 0 0 0 1.5px var(--mut)}
+.calgrid button[aria-pressed=true]{background:var(--coral);color:#1b0a05;box-shadow:none}
+.calq{display:flex;gap:6px;justify-content:center;margin:8px 0 4px}
 .when{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
 .when label.f{flex:1 1 200px}
 .when .quick{margin:0 0 12px}
