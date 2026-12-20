@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -57,6 +57,9 @@ function icoInner(a) {
 }
 const ico = (a, sm) => '<span class="ico' + (sm ? ' sm' : '') + (isGroup(a) ? ' grp' : '') + '" style="--c:' + T.safeColor(a && a.color) + '">' + icoInner(a) + '</span>';
 const iconValue = v => { v = String(v || '').trim(); if (!v) return ''; return /^[a-z0-9_]+$/.test(v) ? 'mi:' + v : v; };
+// ID numbers (#12): always in the dialogs, and in the lists when "Show ID numbers" is on (Data → Settings)
+const idNo = v => v && v.no ? '<span class="idno">#' + v.no + '</span>' : '';
+const listNo = v => ui.showNo && v && v.no ? ' ' + idNo(v) : '';
 const tagChips = ids => (ids || []).map(id => S.tags.get(id)).filter(Boolean).map(t => '<span class="tag" style="--c:' + T.safeColor(t.color) + '">' + esc(t.name) + '</span>').join('');
 
 // <option>s for the tree. filter(n) decides which nodes can be picked; others show only to keep the shape.
@@ -252,7 +255,7 @@ function msCheck() {
       box.remove();
       return ok.size > 50 ? ok : null;
     } catch (e) { return null; }
-  })().then(v => (msAvail = v));
+  })().then(v => { msAvail = v; if (!v) msProm = null; return v; });
   return msProm;
 }
 function pickIcon(current, color) {
@@ -274,6 +277,7 @@ function pickIcon(current, color) {
     const onEsc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); } };
     const finish = v => {
       if (done) return; done = true; document.removeEventListener('keydown', onEsc, true); ov.remove();
+      if (document.fonts) document.fonts.removeEventListener('loadingdone', reCheck);
       if (v && v.icon) { ui.recentIcons = [v.icon, ...(ui.recentIcons || []).filter(x => x !== v.icon)].slice(0, 24); saveUI(); }
       if (back && back.isConnected && back.focus) back.focus();
       resolve(v);
@@ -303,12 +307,15 @@ function pickIcon(current, color) {
       }
       cats.hidden = !!t;
       cats.innerHTML = sections.map(([c], i) => '<button type="button" class="btn sm" data-jump="' + i + '">' + esc(c) + '</button>').join('');
-      list.innerHTML = sections.length ? sections.map(([c, b], i) => '<h4 data-sec="' + i + '">' + esc(c) + '</h4><div class="icgrid">' + b.join('') + '</div>').join('')
-        : '<p class="empty">Nothing matches “' + esc(t) + '”.' + (tab === 'emoji' ? ' Try the Icons tab, or type an emoji in the box under the icon.' : ' Try the Emoji tab.') + '</p>';
+      list.innerHTML = (tab === 'icons' ? '<p class="icwait">The icon pictures are still downloading (they need an internet connection the first time), so each one shows its first letter for now. They appear by themselves once downloaded. Emoji work right away.</p>' : '') +
+        (sections.length ? sections.map(([c, b], i) => '<h4 data-sec="' + i + '">' + esc(c) + '</h4><div class="icgrid">' + b.join('') + '</div>').join('')
+        : '<p class="empty">Nothing matches “' + esc(t) + '”.' + (tab === 'emoji' ? ' Try the Icons tab, or type an emoji in the box under the icon.' : ' Try the Emoji tab.') + '</p>');
       list.scrollTop = 0;
     };
     qIn.addEventListener('input', draw);
-    if (!msAvail) msCheck().then(v => { if (v && !done && tab === 'icons') draw(); });
+    const reCheck = () => { if (!msAvail) msCheck().then(v => { if (v && !done && tab === 'icons') draw(); }); };
+    reCheck();
+    if (document.fonts) document.fonts.addEventListener('loadingdone', reCheck);
     ov.addEventListener('click', e => {
       if (e.target === ov) return finish(null);
       const b = e.target.closest('button'); if (!b) return;
@@ -345,7 +352,7 @@ function editNode(id, preset) {
   let iconVal = cur.icon || '';
   const iconText = /^m[is]:/.test(iconVal) ? '' : iconVal;
   const word = !group ? 'activity' : cur.nature === 'project' ? 'project' : 'category';
-  openSheet('<h3 id="sheetTitle">' + (a ? 'Edit ' : 'New ') + word + '</h3><form novalidate>' +
+  openSheet('<h3 id="sheetTitle">' + (a ? 'Edit ' : 'New ') + word + (a && a.no ? ' ' + idNo(a) : '') + '</h3><form novalidate>' +
     '<label class="f">Name<input type="text" id="fName" maxlength="200" value="' + esc(a ? cur.name : '') + '" autofocus></label>' +
     (group ? '<div class="f">This group is a<div class="radio"><label><input type="radio" name="nat" value="category"' + (cur.nature !== 'project' ? ' checked' : '') + '> Category</label>' +
       '<label><input type="radio" name="nat" value="project"' + (cur.nature === 'project' ? ' checked' : '') + '> Project</label></div></div>' : '') +
@@ -372,7 +379,7 @@ function editNode(id, preset) {
       if (!group) return;
       const proj = (sh.querySelector('input[name=nat]:checked') || {}).value === 'project';
       q('#fProj').hidden = !proj; q('#fPlan').hidden = !proj; q('#fCatHint').hidden = proj;
-      q('#sheetTitle').textContent = (a ? 'Edit ' : 'New ') + (proj ? 'project' : 'category');
+      q('#sheetTitle').innerHTML = (a ? 'Edit ' : 'New ') + (proj ? 'project' : 'category') + (a && a.no ? ' ' + idNo(a) : '');
     };
     prev(); projVis();
     for (const s of ['#fName', '#fColor']) q(s).addEventListener('input', prev);
@@ -532,7 +539,7 @@ function groupActs(gid, kids) {
     .sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')));
   if (!list.length) return '<p class="hint">No activities in it yet.</p>';
   return list.map(a => { const sub = []; let x = S.nodes.get(a.parent); const seen = new Set(); while (x && x.id !== gid && !seen.has(x.id)) { seen.add(x.id); sub.unshift(x.name); x = S.nodes.get(x.parent); }
-    return '<button type="button" class="nlink dact" data-do="actgo" data-id="' + esc(a.id) + '">' + ico(a, true) + '<span><b>' + esc(a.name) + '</b>' + (sub.length ? '<small>' + esc(sub.join(' › ')) + '</small>' : '') + '</span>' +
+    return '<button type="button" class="nlink dact" data-do="actgo" data-id="' + esc(a.id) + '">' + ico(a, true) + '<span><b>' + esc(a.name) + listNo(a) + '</b>' + (sub.length ? '<small>' + esc(sub.join(' › ')) + '</small>' : '') + '</span>' +
       '<span class="go' + (run.has(a.id) ? ' on' : '') + '">' + (run.has(a.id) ? '■ Stop' : '▶ Start') + '</span></button>'; }).join('');
 }
 function detailsHTML(id) {
@@ -549,7 +556,7 @@ function detailsHTML(id) {
   const kind = isProject(a) ? '<span class="badge proj">Project</span>' + (a.finished ? ' <span class="badge fin">Finished</span>' : '') : isGroup(a) ? '<span class="badge">Category</span>' : '<span class="badge">Activity</span>';
   const running = runList().some(t => t.a === id && !t.k);
   const tt = taskTime();
-  return '<div style="display:flex;gap:12px;align-items:center;margin-bottom:8px">' + ico(a) + '<div><h3 id="sheetTitle" style="margin:0">' + esc(a.name) + '</h3>' +
+  return '<div style="display:flex;gap:12px;align-items:center;margin-bottom:8px">' + ico(a) + '<div><h3 id="sheetTitle" style="margin:0">' + esc(a.name) + (a.no ? ' ' + idNo(a) : '') + '</h3>' +
     '<div class="hint" style="margin:2px 0 0">' + kind + (p.length ? ' in ' + esc(p.join(' › ')) : '') + (a.arch ? ' · archived' : '') + '</div></div></div>' +
     (planLine(a) ? '<p class="hint">' + esc(planLine(a)) + '</p>' : '') +
     '<div class="stats"><div><b>' + T.fmtDur(sum(0)) + '</b><small>all time</small></div><div><b>' + T.fmtDur(sum(T.weekStart(n))) + '</b><small>this week</small></div>' +
@@ -573,7 +580,7 @@ function editTask(id, preset, back) {
   const cur = k ? { ...k } : T.task({ id: 'new', title: '', ...preset, timed: preset && 'timed' in preset ? preset.timed : !!ui.qTimed });
   const ex = new Set(); if (k) { ex.add(k.id); for (const d of T.descendants(k.id, taskKids())) ex.add(d); }
   const parents = [...S.tasks.values()].filter(t => !ex.has(t.id)).sort((x, y) => x.title.localeCompare(y.title));
-  openSheet('<h3 id="sheetTitle">' + (k ? 'Edit task' : cur.parent ? 'New subtask' : 'New task') + '</h3><form novalidate>' +
+  openSheet('<h3 id="sheetTitle">' + (k ? 'Edit task' + (k.no ? ' ' + idNo(k) : '') : cur.parent ? 'New subtask' : 'New task') + '</h3><form novalidate>' +
     '<label class="f">Task<input type="text" id="kTitle" maxlength="500" value="' + esc(cur.title === 'Untitled task' && !k ? '' : cur.title) + '" autofocus></label>' +
     '<label class="f">Belongs to<select id="kAct">' + nodeOptions(cur.a || '', { top: 'Nothing (loose task)' }) + '</select></label>' +
     '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kTimed"' + (cur.timed ? ' checked' : '') + '> Measure time (gives the task a timer)</label>' +
@@ -622,7 +629,7 @@ function taskRow(t, depth, tt, hasKids, noSel) {
     (sel ? '<button type="button" class="tick ksel" data-do="ksel" data-id="' + esc(t.id) + '" aria-pressed="' + ui.ksel.has(t.id) + '" aria-label="Select “' + esc(t.title) + '”"><span class="box"></span></button>'
       : '<button type="button" class="tick" data-do="tick" data-id="' + esc(t.id) + '" aria-label="Mark “' + esc(t.title) + '” as done"><i></i></button>') +
     (hasKids ? '<button type="button" class="chev" data-do="tchev" data-id="' + esc(t.id) + '" aria-expanded="' + !closed + '" aria-label="Show subtasks">' + chevSVG + '</button>' : '') +
-    '<button type="button" class="tb" data-do="' + (sel ? 'ksel' : 'task') + '" data-id="' + esc(t.id) + '"><span class="tt">' + esc(t.title) + '</span>' + (meta.length ? '<span class="tm">' + meta.join(' · ') + '</span>' : '') + '</button>' +
+    '<button type="button" class="tb" data-do="' + (sel ? 'ksel' : 'task') + '" data-id="' + esc(t.id) + '"><span class="tt">' + esc(t.title) + listNo(t) + '</span>' + (meta.length ? '<span class="tm">' + meta.join(' · ') + '</span>' : '') + '</button>' +
     (t.timed && !sel ? '<button type="button" class="play' + (run ? ' on' : '') + '" data-do="play" data-id="' + esc(t.id) + '" data-run="' + (run ? esc(run.id) : '') + '">' + (run ? '■ ' + T.fmtClock(now() - run.s) : '▶ Start') + '</button>' : '') +
     '</div>';
 }
@@ -815,7 +822,7 @@ function editSession(id, preset) {
   const cur = r ? { ...r } : { a: (preset && preset.a) || null, k: null, kt: '', s: n - 30 * 60000, e: n, c: '', t: [] };
   let tags = [...(cur.t || [])];
   let s = cur.s, e = cur.e;
-  openSheet('<h3 id="sheetTitle">' + (r ? 'Edit session' : 'Add a session') + '</h3><form novalidate>' +
+  openSheet('<h3 id="sheetTitle">' + (r ? 'Edit session' + (r.no ? ' ' + idNo(r) : '') : 'Add a session') + '</h3><form novalidate>' +
     '<div class="prevcard" id="sPrev" aria-live="polite"></div>' +
     '<label class="f">Activity<select id="sAct">' + nodeOptions(cur.a || '', { top: 'No activity' }) + '</select></label>' +
     (cur.k ? '<p class="hint">Task: ' + esc(cur.kt || 'a task') + '</p>' : '') +
@@ -912,7 +919,7 @@ function runTagSheet(tid) {
 function editTag(id) {
   const t = id ? S.tags.get(id) : null;
   const cur = t || { name: '', color: T.PALETTE[(S.tags.size * 7) % T.PALETTE.length] };
-  openSheet('<h3 id="sheetTitle">' + (t ? 'Edit tag' : 'New tag') + '</h3><form novalidate><label class="f">Name<input type="text" id="gName" maxlength="80" value="' + esc(cur.name) + '" autofocus></label>' +
+  openSheet('<h3 id="sheetTitle">' + (t ? 'Edit tag' + (t.no ? ' ' + idNo(t) : '') : 'New tag') + '</h3><form novalidate><label class="f">Name<input type="text" id="gName" maxlength="80" value="' + esc(cur.name) + '" autofocus></label>' +
     '<div class="f">Colour<span class="iconrow"><input type="color" id="gColor" value="' + T.safeColor(cur.color) + '" aria-label="Pick any colour"><span class="sw" id="gSw">' +
     T.PALETTE.map(c => '<button type="button" data-c="' + c + '" style="background:' + c + '" aria-label="Colour ' + c + '"></button>').join('') + '</span></span></div>' +
     '<p class="err" id="gErr" hidden></p><div class="btns">' + (t ? '<button type="button" class="btn warn left" id="gDel">Delete</button>' : '') +
@@ -1084,7 +1091,7 @@ function activityRow(a, d, ch, open, tot, runAct, runUp, openTasks, sub0) {
     (ch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
     (sel ? '<button type="button" class="hit" data-act="asel" aria-pressed="' + sel.has(a.id) + '"><span class="box"></span>' + ico(a)
       : '<button type="button" class="hit" data-act="go" title="' + (on ? 'Stop the timer' : 'Start the timer') + '">' + ico(a)) +
-    '<span class="nm">' + (on || inside ? '<span class="dot" title="' + (on ? 'Running' : 'Running inside') + '"></span>' : '') + esc(a.name) +
+    '<span class="nm">' + (on || inside ? '<span class="dot" title="' + (on ? 'Running' : 'Running inside') + '"></span>' : '') + esc(a.name) + listNo(a) +
     (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</span>' +
     '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
     '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(a.name) + '">' + dotsSVG + '</button></div>';
@@ -1300,7 +1307,7 @@ function drawGroups() {
     return '<div class="node grp' + (g.arch ? ' arch' : '') + (g.finished ? ' fin' : '') + '" data-id="' + esc(g.id) + '" style="--d:' + Math.min(d, 8) + '">' +
       (ch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(g.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
       '<button type="button" class="hit" data-act="det" title="Details, tasks and notes">' + ico(g) +
-      '<span class="nm">' + esc(g.name) + ' ' + (isProject(g) ? '<span class="badge proj">Project</span>' + (g.finished ? ' <span class="badge fin">Finished</span>' : '') : '<span class="badge">Category</span>') +
+      '<span class="nm">' + esc(g.name) + listNo(g) + ' ' + (isProject(g) ? '<span class="badge proj">Project</span>' + (g.finished ? ' <span class="badge fin">Finished</span>' : '') : '<span class="badge">Category</span>') +
       '<small>' + esc((flat && g.parent ? 'In ' + path(g.parent).join(' › ') + ' · ' : '') + groupInfo(g, kids)) + '</small></span>' +
       '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
       '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(g.name) + '">' + dotsSVG + '</button></div>';
@@ -1326,7 +1333,7 @@ function drawGroups() {
 function sesHTML(r, sel) {
   const a = S.nodes.get(r.a);
   return '<button type="button" class="ses" data-rid="' + esc(r.id) + '"' + (sel ? ' data-day="' + T.dayKey(r.s) + '" aria-pressed="' + sel.has(r.id) + '"><span class="box"></span>' : '>') + ico(a || { name: r.kt || '?' }, true) +
-    '<span class="sp1">' + esc(path(r.a).join(' › ')) + (r.kt ? ' · ' + esc(r.kt) : '') + '</span><span class="sd">' + T.fmtDur(r.e - r.s) + '</span>' +
+    '<span class="sp1">' + esc(path(r.a).join(' › ')) + (r.kt ? ' · ' + esc(r.kt) : '') + listNo(r) + '</span><span class="sd">' + T.fmtDur(r.e - r.s) + '</span>' +
     '<span class="st">' + hm(r.s) + ' – ' + hm(r.e) + (T.dayStart(r.s) !== T.dayStart(r.e) ? ' (next day)' : '') + '</span>' +
     (r.c ? '<span class="sc">' + esc(r.c) + '</span>' : '') + ((r.t || []).length ? '<span class="st">' + tagChips(r.t) + '</span>' : '') + '</button>';
 }
@@ -1415,7 +1422,7 @@ function recHTML(x, sel) {
   }
   return '<button type="button" class="rec" data-key="' + esc(x.key) + '" data-day="' + T.dayKey(x.at) + '"' + (sel ? ' aria-pressed="' + sel.has(x.key) + '"' : '') + '>' +
     '<span class="box"></span><span class="ty ' + tcls + '">' + typ + '</span>' + icon +
-    '<span class="nm">' + esc(name) + '<small><span class="ty2 ' + tcls + '">' + typ + '</span>' + (sub ? ' ' + esc(sub) : '') + '</small></span>' +
+    '<span class="nm">' + esc(name) + listNo(x.kind === 's' ? x.r : x.t) + '<small><span class="ty2 ' + tcls + '">' + typ + '</span>' + (sub ? ' ' + esc(sub) : '') + '</small></span>' +
     '<span class="tm">' + time + '</span><span class="du">' + dur + '</span><span class="ex">' + extra + '</span></button>';
 }
 function drawHist() {
@@ -1630,8 +1637,9 @@ function drawData() {
   }
   if (acc.dataset.sig !== h) { acc.innerHTML = h; acc.dataset.sig = h; }
   const tags = [...S.tags.values()].sort((a, b) => a.name.localeCompare(b.name));
-  $('tagList').innerHTML = tags.length ? tags.map(t => '<button type="button" data-tagid="' + esc(t.id) + '"><span class="tag" style="--c:' + T.safeColor(t.color) + '">' + esc(t.name) + '</span></button>').join('') : '<p class="hint">No tags yet.</p>';
+  $('tagList').innerHTML = tags.length ? tags.map(t => '<button type="button" data-tagid="' + esc(t.id) + '"><span class="tag" style="--c:' + T.safeColor(t.color) + '">' + esc(t.name) + '</span>' + listNo(t) + '</button>').join('') : '<p class="hint">No tags yet.</p>';
   $('setStop').checked = S.settings.stop !== false;
+  $('setNos').checked = !!ui.showNo;
   $('about').textContent = 'Time tree ' + APP_VERSION;
 }
 
@@ -1797,6 +1805,7 @@ function pairFromLink(p) {
     (S.link ? ' This device stops syncing with ' + S.link.repo + '.' : ''));
 }
 $('addTag').addEventListener('click', () => editTag(null));
+$('setNos').addEventListener('change', e => { ui.showNo = e.target.checked; saveUI(); render(); });
 $('setStop').addEventListener('change', e => { if (!guard()) { e.target.checked = S.settings.stop !== false; return; } Store.setSettings({ stop: e.target.checked }); });
 
 /* ---------- files ---------- */
@@ -1861,7 +1870,7 @@ $('csvSave').addEventListener('click', () => {
   const withSes = new Set([...S.sessions.values()].filter(r => r.k).map(r => r.k));
   const done = [...S.done.values()].filter(t => t.done >= from && !withSes.has(t.id));
   if (!list.length && !done.length) { toast('No records in that period.'); return; }
-  download('time-tree-records-' + todayStr() + '.csv', T.recordsCSV(list, done, S.nodes, S.tags), 'text/csv');
+  download('time-tree-records-' + todayStr() + '.csv', T.recordsCSV(list, done, S.nodes, S.tags, id => (S.tasks.get(id) || S.done.get(id) || {}).no), 'text/csv');
 });
 
 /* ---------- installing and updating ---------- */
@@ -1880,13 +1889,21 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController || reloading) return; reloading = true; location.reload(); });
 }
+// The icon pictures come from two fonts downloaded from Google. Until a font has arrived (slow or no connection),
+// icons show their first letter; as soon as it arrives, even minutes later, the pictures come back.
+const watchFont = (font, text, cls) => {
+  const fs = document.fonts, fam = font.replace(/^\S+\s+/, '').replace(/["']/g, '');
+  const has = () => { try { return [...fs].some(f => f.status === 'loaded' && f.family.replace(/["']/g, '') === fam); } catch (e) { return false; } };
+  const set = () => { document.body.classList.toggle(cls, !has()); };
+  fs.load(font, text).then(set, set);
+  setTimeout(set, 6000);
+  fs.addEventListener('loadingdone', () => { if (has()) document.body.classList.remove(cls); });
+  addEventListener('online', () => { if (!has()) fs.load(font, text).then(set, set); });
+};
 try {
-  const fs = document.fonts;
-  if (fs && fs.load) {
-    fs.load('20px "Material Icons"', 'brush').then(f => { if (!f.length) document.body.classList.add('nomi'); }, () => document.body.classList.add('nomi'));
-    setTimeout(() => { if (!fs.check('20px "Material Icons"', 'brush')) document.body.classList.add('nomi'); }, 6000);
-    fs.load('24px "Material Symbols Rounded"', 'home').then(f => { if (!f.length) document.body.classList.add('noms'); }, () => document.body.classList.add('noms'));
-    setTimeout(() => { if (!fs.check('24px "Material Symbols Rounded"', 'home')) document.body.classList.add('noms'); }, 6000);
+  if (document.fonts && document.fonts.load) {
+    watchFont('20px "Material Icons"', 'brush', 'nomi');
+    watchFont('24px "Material Symbols Rounded"', 'home', 'noms');
   }
 } catch (e) { /* keep icons as they are */ }
 

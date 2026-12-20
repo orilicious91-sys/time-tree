@@ -110,6 +110,7 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
 .node .hit{flex:1;display:flex;align-items:center;gap:12px;min-height:56px;border:0;background:none;text-align:start;padding:6px 4px;border-radius:12px}
 .node .hit:hover{background:var(--soft)}
 .node .nm{flex:1;font-weight:600;overflow-wrap:anywhere}
+.idno{color:var(--mut);font-weight:500;font-size:.82em;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:0}
 .node .nm small{display:block;font-weight:500;color:var(--mut);font-size:13px}
 .node.grp .nm{font-weight:800}
 .node .td{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -392,6 +393,8 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
       <h2>Settings</h2>
       <label class="chk" style="color:var(--ink)"><input type="checkbox" id="setStop"> Starting a timer stops the one already running</label>
       <p>Turn this off to run several timers at once.</p>
+      <label class="chk" style="color:var(--ink)"><input type="checkbox" id="setNos"> Show ID numbers in lists</label>
+      <p>Every group, project, activity, task, session and tag has an ID number, like #12, shown when you open it. Items imported from Simple Time Tracker keep their numbers from there. This setting is for this device only.</p>
       <p id="about"></p>
     </div>
   </div>
@@ -535,6 +538,7 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 .icgrid .mi,.icgrid .ms{font-size:26px;max-width:none;color:var(--icc)}
 .icgrid .mif{display:none;font-size:15px;font-weight:800;color:var(--icc)}
 .nomi .icgrid .mi+.mif,.noms .icgrid .ms+.mif{display:inline}
+.icwait{display:none;margin:4px 0 10px;padding:8px 10px;border-radius:10px;background:var(--soft);color:var(--mut);font-size:14px}.noms .icwait{display:block}
 .pkall{display:flex;gap:6px;margin-top:8px}
 .node .hit .box,.task .ksel .box{width:22px;height:22px;flex:none;border:2px solid var(--mut);border-radius:6px;display:grid;place-items:center}
 .node .hit[aria-pressed=true]{background:color-mix(in srgb,var(--sea2) 16%,transparent)}

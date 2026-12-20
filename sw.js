@@ -1,8 +1,8 @@
 /* Time tree service worker: keeps the app on the device so it opens without internet.
    Change VERSION whenever you upload new app files, so devices pick up the update.
    Requests to GitHub (your data) are never stored here: they always go to GitHub. */
-const VERSION = 'time-tree-1.8.0';
-const CDN = 'time-tree-cdn-2';
+const VERSION = 'time-tree-1.9.0';
+const CDN = 'time-tree-cdn-3'; // Google's fonts (renamed in 1.9.0 to drop copies that may be broken)
 const SHELL = ['./', 'index.html', 'app.js', 'store.js', 'logic.js', 'icons.js', 'qr.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 const CDN_HOSTS = /^(fonts\.googleapis\.com|fonts\.gstatic\.com)$/;
@@ -23,8 +23,25 @@ async function cacheFirst(req, name) {
   const hit = await cache.match(req, { ignoreSearch: name === VERSION });
   if (hit) return hit;
   const res = await fetch(req);
-  if (res.ok || res.type === 'opaque') cache.put(req, res.clone());
+  if (res.ok) cache.put(req, res.clone());
   return res;
+}
+
+// Google's fonts: keep only complete, successful downloads, never an error page. Font files never change, so a
+// kept copy is used as it is; a style sheet is used from the copy and refreshed in the background.
+async function fromGoogle(req, url, e) {
+  const cache = await caches.open(CDN);
+  const hit = await cache.match(req.url);
+  const net = (async () => {
+    try {
+      const res = await fetch(req.url, { mode: 'cors', credentials: 'omit' });
+      if (res.ok) { await cache.put(req.url, res.clone()); return res; }
+    } catch (err) { /* try the plain way below */ }
+    return fetch(req); // not kept
+  })();
+  if (!hit) return net;
+  if (url.hostname === 'fonts.googleapis.com') e.waitUntil(net.catch(() => {}));
+  return hit;
 }
 
 self.addEventListener('fetch', e => {
@@ -36,5 +53,5 @@ self.addEventListener('fetch', e => {
     e.respondWith(cacheFirst(req, VERSION));
     return;
   }
-  if (CDN_HOSTS.test(url.hostname)) e.respondWith(cacheFirst(req, CDN));
+  if (CDN_HOSTS.test(url.hostname)) e.respondWith(fromGoogle(req, url, e));
 });

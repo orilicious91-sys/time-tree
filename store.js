@@ -47,7 +47,44 @@
     if (!CLEAN[kind] || !valid(kind, v)) return null;
     return CLEAN[kind]({ ...v, id });
   }
-  function setVal(kind, id, v) { if (kind === 'settings') S.settings = v; else S[kind].set(id, v); }
+  function setVal(kind, id, v) {
+    if (kind === 'settings') { S.settings = v; return; }
+    S[kind].set(id, v);
+    if (v.no) { const ser = T.series(kind, v); NOS.set(ser + ':' + id, v.no); if (maxNo && v.no > (maxNo.get(ser) || 0)) maxNo.set(ser, v.no); }
+  }
+
+  /* ---------- ID numbers (#12): one series each for groups, activities, tasks, sessions and tags ---------- */
+  const NOS = new Map();   // "series:id" -> the item's last known number, to give it back if a copy without it arrives
+  const SER_KINDS = { group: ['nodes'], activity: ['nodes'], task: ['tasks', 'done'], session: ['sessions'], tag: ['tags'] };
+  let maxNo = null, numbered = false;
+  function seriesItems(ser, fn) { for (const kind of SER_KINDS[ser]) for (const [id, v] of S[kind]) if (T.series(kind, v) === ser) fn(kind, id, v); }
+  function nextNo(ser) {
+    if (!maxNo) { maxNo = new Map(); for (const x of Object.keys(SER_KINDS)) { let m = 0; seriesItems(x, (k, id, v) => { if (v.no > m) m = v.no; }); maxNo.set(x, m); } }
+    const n = (maxNo.get(ser) || 0) + 1; maxNo.set(ser, n); return n;
+  }
+  // Gives a number to every item without one and settles two items sharing a number (from two devices adding
+  // things offline). The same data gives the same numbers on every device. An item imported from Simple Time
+  // Tracker keeps its number from there; otherwise the older item keeps its number and the newer one gets a new one.
+  function ensureNumbers() {
+    numbered = true;
+    let fixed = 0;
+    for (const ser of Object.keys(SER_KINDS)) {
+      const items = [];
+      seriesItems(ser, (kind, id, v) => items.push({ kind, id, v, at: ser === 'session' ? v.s : ser === 'tag' ? 0 : v.created || 0, own: !!v.no && v.no === T.sttNo(id) }));
+      const order = (x, y) => (y.own - x.own) || (x.at - y.at) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+      const used = new Map(), need = [];
+      for (const x of items.filter(x => x.v.no).sort(order)) { if (used.has(x.v.no)) need.push(x); else used.set(x.v.no, x); }
+      for (const x of items.filter(x => !x.v.no).sort(order)) {
+        const c = NOS.get(ser + ':' + x.id) || T.sttNo(x.id);
+        if (c && !used.has(c)) { used.set(c, x); x.set = c; } else need.push(x);
+      }
+      let max = 0; for (const n of used.keys()) if (n > max) max = n;
+      for (const x of need.sort(order)) x.set = ++max;
+      for (const x of items) if (x.set && x.set !== x.v.no) { change(x.kind, x.id, { ...x.v, no: x.set }); fixed++; }
+    }
+    if (fixed) maxNo = null;
+    return fixed;
+  }
   function delVal(kind, id) { if (kind === 'settings') S.settings = { stop: true }; else S[kind].delete(id); }
   const ym = ms => { const d = new Date(ms); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'); };
   function fileFor(kind, id, v) {
@@ -85,9 +122,11 @@
     if (e.u < curU) return false;
     const val = e.v ? clean(kind, id, e.v) : null;
     if (e.v && !val) return false;
-    if (e.u === curU) { // same moment on two devices: both pick the same winner
-      const mine = JSON.stringify(U.has(key) ? getVal(kind, id) : null), theirs = JSON.stringify(val);
-      if (theirs <= mine) return false;
+    if (e.u === curU) { // same moment on two devices: both pick the same winner, preferring a copy that has its ID number
+      const cur = U.has(key) ? getVal(kind, id) : null;
+      const mn = cur && cur.no ? 1 : 0, tn = val && val.no ? 1 : 0;
+      if (mn !== tn) { if (mn > tn) return false; }
+      else if (JSON.stringify(val) <= JSON.stringify(cur)) return false;
     }
     if (e.u < Date.now() + 366 * 86400000) clock = Math.max(clock, e.u);
     if (val) { setVal(kind, id, val); U.set(key, e.u); D.delete(key); }
@@ -150,7 +189,7 @@
   const dataRecord = () => ({
     v: 3, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    U: [...U], D: [...D], clock
+    U: [...U], D: [...D], N: [...NOS], clock
   });
   const syncRecord = () => ({ cfg, meta, dirty: [...dirty] });
   let saveT = 0, saving = Promise.resolve(), saveWarned = false;
@@ -299,7 +338,7 @@
         cand.add(p);
       }
       for (const p of Object.keys(meta.shas)) if (!(p in shas)) cand.add(p); // a file removed on GitHub gets written again
-      if (gotRemote) { changed(); saveSoon(); }
+      if (gotRemote) { changed(); saveSoon(); mergedNew = true; }
     }
 
     const writes = [];
@@ -342,6 +381,7 @@
     return /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iPhone or iPad' : /Windows/i.test(ua) ? 'Windows' : /Mac/i.test(ua) ? 'Mac' : 'a device';
   }
 
+  let mergedNew = false;
   let syncing = null, again = false, syncT = 0, pushedAt = 0, waitUntil = 0, problem = null, lastTry = 0;
   function status() {
     const prev = S.sync;
@@ -397,7 +437,11 @@
     })();
     status();
     return syncing.finally(() => {
-      syncing = null; saveNow(); status();
+      syncing = null;
+      // number items after the first sync (so both devices number the same, merged data), and after merging
+      // changes from another device, in case both added items while offline
+      if (cfg && (!numbered || mergedNew)) { mergedNew = false; ensureNumbers(); }
+      saveNow(); status();
       if (again || dirty.size) { again = false; if (dirty.size && cfg && (!problem || problem.kind === 'error' || problem.kind === 'wait')) syncSoon(); }
     });
   }
@@ -468,7 +512,18 @@
   }
 
   /* ---------- the app's changes ---------- */
-  const put = kind => obj => { const v = clean(kind, T.safeId(obj.id), obj); if (!v) return null; change(kind, v.id, v); return S[kind].get(v.id) || v; };
+  const put = kind => obj => {
+    const v = clean(kind, T.safeId(obj.id), obj);
+    if (!v) return null;
+    const ser = T.series(kind, v);
+    if (ser && !v.no) { // keep the item's number; a new item gets the next one
+      const old = getVal(kind, v.id) || (kind === 'tasks' ? S.done.get(v.id) : kind === 'done' ? S.tasks.get(v.id) : null);
+      const keep = old && old.no && T.series(kind, old) === ser ? old.no : NOS.get(ser + ':' + v.id);
+      if (keep) v.no = keep; else if (numbered) v.no = nextNo(ser);
+    }
+    change(kind, v.id, v);
+    return S[kind].get(v.id) || v;
+  };
   const del = kind => id => change(kind, id, null);
   const putTimer = put('running'), delTimer = del('running');
   function setSettings(s) { change('settings', 'main', { stop: { ...S.settings, ...s }.stop !== false }); }
@@ -483,6 +538,7 @@
     }
     for (const kind of MAPS) for (const x of d[kind] || []) { if (x && x.id) { const v = clean(kind, T.safeId(x.id), x); if (v) change(kind, v.id, v); } }
     if (d.settings && typeof d.settings === 'object') setSettings(d.settings);
+    if (numbered) ensureNumbers();
     await saveNow();
     if (progress) progress(1);
     if (cfg) syncSoon();
@@ -504,12 +560,13 @@
       for (const [k, u] of Array.isArray(d.U) ? d.U : []) if (typeof k === 'string' && Number.isFinite(u)) U.set(k, u);
       for (const [k, x] of Array.isArray(d.D) ? d.D : []) if (typeof k === 'string' && x && Number.isFinite(x.u)) D.set(k, { u: x.u, f: x.f || null });
       clock = Math.max(Number.isFinite(d.clock) ? d.clock : 0, 0);
+      for (const [k, n] of Array.isArray(d.N) ? d.N : []) if (typeof k === 'string' && T.posInt(n)) NOS.set(k, n);
     }
     await loadLink();
     S.ready = true;
     if (migrated) { await saveNow(); try { localStorage.removeItem(LS_OLD); } catch (e) { /* ignore */ } }
     status(); changed();
-    if (cfg) syncNow();
+    if (cfg && navigator.onLine) syncNow(); else ensureNumbers();
   }
 
   window.Store = {

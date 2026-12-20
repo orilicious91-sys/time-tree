@@ -213,24 +213,24 @@
     const nodes = [];
     let o = 0, multi = 0;
     for (const c of cats.values()) {
-      nodes.push(node({ id: safeId('stt-c-' + c.id), kind: 'group', nature: 'category', name: c.name || 'Category ' + c.id, color: pickColor(c.pal, c.color), o: o++, created: now }));
+      nodes.push(node({ no: posInt(c.id), id: safeId('stt-c-' + c.id), kind: 'group', nature: 'category', name: c.name || 'Category ' + c.id, color: pickColor(c.pal, c.color), o: o++, created: now }));
     }
     for (const t of types.values()) {
       const cs = typeCats.get(t.id) || [];
       if (cs.length > 1) multi++;
-      nodes.push(node({ id: safeId('stt-a-' + t.id), kind: 'activity', name: t.name || 'Activity ' + t.id, parent: cs.length ? safeId('stt-c-' + cs[0]) : null,
+      nodes.push(node({ no: posInt(t.id), id: safeId('stt-a-' + t.id), kind: 'activity', name: t.name || 'Activity ' + t.id, parent: cs.length ? safeId('stt-c-' + cs[0]) : null,
         icon: sttIcon(t.icon), color: pickColor(t.pal, t.color), arch: t.arch, o: o++, created: now }));
     }
-    const tagList = [...tags.values()].map(t => ({ id: safeId('stt-t-' + t.id), name: t.name || 'Tag ' + t.id, color: pickColor(t.pal, t.color) }));
+    const tagList = [...tags.values()].map(t => ({ no: posInt(t.id), id: safeId('stt-t-' + t.id), name: t.name || 'Tag ' + t.id, color: pickColor(t.pal, t.color) }));
     const missing = new Set();
     const sessions = [];
     let skipped = 0;
     for (const r of recs) {
       if (!r.id || !Number.isFinite(r.s) || !Number.isFinite(r.e) || r.e < r.s || r.s <= 0) { skipped++; continue; }
       if (!types.has(r.type)) missing.add(r.type);
-      sessions.push(session({ id: safeId('stt-r-' + r.id), a: safeId('stt-a-' + r.type), s: r.s, e: r.e, c: r.c.replace(/\u2424/g, '\n'), t: recTags.get(r.id) || [] }));
+      sessions.push(session({ no: posInt(r.id), id: safeId('stt-r-' + r.id), a: safeId('stt-a-' + r.type), s: r.s, e: r.e, c: r.c.replace(/\u2424/g, '\n'), t: recTags.get(r.id) || [] }));
     }
-    for (const m of missing) nodes.push(node({ id: safeId('stt-a-' + m), kind: 'activity', name: 'Deleted activity ' + m, color: '#9e9e9e', o: o++, created: now }));
+    for (const m of missing) nodes.push(node({ no: posInt(m), id: safeId('stt-a-' + m), kind: 'activity', name: 'Deleted activity ' + m, color: '#9e9e9e', o: o++, created: now }));
     return { nodes, tags: tagList, sessions,
       counts: { categories: cats.size, activities: types.size, tags: tags.size, sessions: sessions.length, skipped, missing: missing.size, multi, unknown } };
   }
@@ -240,26 +240,31 @@
   const optId = v => typeof v === 'string' && v ? safeId(v) : null;
   const dateOr = v => isDate(v) ? v : '';
   const num = v => Number.isFinite(v) ? v : null;
+  // ID number shown to the person (#12), separate from the internal id. Each series counts on its own:
+  // groups (categories and projects), activities, tasks, sessions and tags, like Simple Time Tracker.
+  const posInt = v => { const x = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v; return Number.isInteger(x) && x > 0 && x < 1e9 ? x : null; };
+  const series = (kind, v) => kind === 'nodes' ? (v && v.kind === 'group' ? 'group' : 'activity') : kind === 'tasks' || kind === 'done' ? 'task' : kind === 'sessions' ? 'session' : kind === 'tags' ? 'tag' : '';
+  const sttNo = id => { const m = /^stt-[cart]-(\d+)$/.exec(id || ''); return m ? posInt(m[1]) : null; };
   function node(n) {
     const kind = n.kind === 'group' ? 'group' : 'activity';
-    return { id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
+    return { no: posInt(n.no), id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
       name: str(n.name, 200) || 'Untitled', parent: optId(n.parent), icon: str(n.icon, 60), color: safeColor(n.color),
       arch: !!n.arch, o: Number.isFinite(n.o) ? n.o : 0, ps: dateOr(n.ps), pe: dateOr(n.pe), started: dateOr(n.started),
       finished: num(n.finished), created: num(n.created) ?? 0 };
   }
   function task(t) {
-    return { id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: optId(t.a), parent: optId(t.parent), timed: !!t.timed,
+    return { no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: optId(t.a), parent: optId(t.parent), timed: !!t.timed,
       ps: dateOr(t.ps), pe: dateOr(t.pe), note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0,
       created: num(t.created) ?? 0, done: num(t.done) };
   }
   const strIds = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(safeId))] : [];
   function session(r) {
-    return { id: safeId(r.id), a: optId(r.a), k: optId(r.k), kt: str(r.kt, 500), s: r.s, e: r.e, c: str(r.c, 20000), t: strIds(r.t) };
+    return { no: posInt(r.no), id: safeId(r.id), a: optId(r.a), k: optId(r.k), kt: str(r.kt, 500), s: r.s, e: r.e, c: str(r.c, 20000), t: strIds(r.t) };
   }
   function timer(t) {
     return { id: safeId(t.id), a: optId(t.a), k: optId(t.k), s: t.s, c: str(t.c, 20000), t: strIds(t.t) };
   }
-  const tag = t => ({ id: safeId(t.id), name: str(t.name, 80) || 'Tag', color: safeColor(t.color) });
+  const tag = t => ({ no: posInt(t.no), id: safeId(t.id), name: str(t.name, 80) || 'Tag', color: safeColor(t.color) });
   function note(n) {
     return { id: safeId(n.id), title: str(n.title, 300), body: str(n.body, 200000), link: optId(n.link),
       created: num(n.created) ?? 0, updated: num(n.updated) ?? 0 };
@@ -268,13 +273,13 @@
   /* ---------- export ---------- */
   const csvCell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   function sessionsCSV(sessions, nodesById, tagsById) {
-    const head = ['Activity', 'Path', 'Top level', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
+    const head = ['ID', 'Activity ID', 'Activity', 'Path', 'Top level', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
     const rows = [head.join(',')];
     const hm = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
     for (const r of [...sessions].sort((a, b) => a.s - b.s)) {
       const p = r.a ? pathNames(r.a, nodesById) : [];
       const name = p.length ? p[p.length - 1] : r.a ? 'Unknown activity' : 'No activity';
-      rows.push([name, p.join(' / ') || name, p[0] || name, r.kt || '', dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e),
+      rows.push([r.no || '', (nodesById.get(r.a) || {}).no || '', name, p.join(' / ') || name, p[0] || name, r.kt || '', dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e),
         ((r.e - r.s) / 60000).toFixed(2), fmtClock(r.e - r.s), r.c || '', (r.t || []).map(id => (tagsById.get(id) || {}).name || '').filter(Boolean).join(', ')]
         .map(csvCell).join(','));
     }
@@ -282,16 +287,18 @@
   }
 
   // Records for Notion: sessions (Type "Activity", or "Task" for a task's timer) and tasks ticked off without a timer (Type "Task").
-  function recordsCSV(sessions, done, nodesById, tagsById) {
-    const head = ['Type', 'Activity', 'Path', 'Top level', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
+  function recordsCSV(sessions, done, nodesById, tagsById, taskNoOf) {
+    const taskNo = id => taskNoOf ? taskNoOf(id) : null;
+    const head = ['Type', 'ID', 'Task ID', 'Activity ID', 'Activity', 'Path', 'Top level', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
     const rows = [head.join(',')];
     const hm = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+    const aNo = a => (nodesById.get(a) || {}).no || '';
     const names = a => { const p = a ? pathNames(a, nodesById) : []; const name = p.length ? p[p.length - 1] : a ? 'Unknown activity' : 'No activity'; return [name, p.join(' / ') || name, p[0] || name]; };
     const items = [...sessions.map(r => ({ at: r.s, r })), ...done.map(t => ({ at: t.done, t }))].sort((x, y) => x.at - y.at);
     for (const { r, t } of items) {
-      if (r) rows.push([r.k ? 'Task' : 'Activity', ...names(r.a), r.kt || '', dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e),
+      if (r) rows.push([r.k ? 'Task' : 'Activity', r.no || '', r.k ? (taskNo(r.k) || '') : '', aNo(r.a), ...names(r.a), r.kt || '', dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e),
         ((r.e - r.s) / 60000).toFixed(2), fmtClock(r.e - r.s), r.c || '', (r.t || []).map(id => (tagsById.get(id) || {}).name || '').filter(Boolean).join(', ')].map(csvCell).join(','));
-      else rows.push(['Task', ...names(t.a), t.title || '', dayKey(t.done), '', dayKey(t.done) + ' ' + hm(t.done), '', '', t.note || '', ''].map(csvCell).join(','));
+      else rows.push(['Task', '', t.no || '', aNo(t.a), ...names(t.a), t.title || '', dayKey(t.done), '', dayKey(t.done) + ' ' + hm(t.done), '', '', t.note || '', ''].map(csvCell).join(','));
     }
     return '\ufeff' + rows.join('\n') + '\n';
   }
@@ -372,7 +379,7 @@
     return String(body || '').split('\n').map(l => l.replace(CHECK, '$3').replace(/^\s*([-*]|\d+[.)]|#{1,3})\s+/, '').trim()).filter(Boolean).join(' · ').slice(0, n || 140);
   }
 
-  const TT = { PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
+  const TT = { posInt, series, sttNo, PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, toggleCheck, notePreview, parseTime, parseDur, fmtHM, atTime, recordsCSV };
