@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -482,8 +482,9 @@ function editSession(id, preset) {
       const fail = m => { q('#sErr').textContent = m; q('#sErr').hidden = false; };
       if (!Number.isFinite(s) || !Number.isFinite(e)) return fail('Fill in both the start and the end.');
       if (e < s) return fail('The end has to be after the start.');
+      const rec = { ...cur, id: r ? r.id : T.uid('r'), a: q('#sAct').value || null, s, e, c: q('#sC').value, t: tags };
       onCloseFn = null; closeSheet();
-      Store.putSession({ ...cur, id: r ? r.id : T.uid('r'), a: q('#sAct').value || null, s, e, c: q('#sC').value, t: tags });
+      Store.putSession(rec);
     });
   });
 }
@@ -530,8 +531,9 @@ function editTag(id) {
       e.preventDefault();
       const name = q('#gName').value.trim();
       if (!name) { q('#gErr').textContent = 'Give the tag a name.'; q('#gErr').hidden = false; return; }
+      const color = T.safeColor(q('#gColor').value);
       onCloseFn = null; closeSheet();
-      Store.putTag({ id: t ? t.id : T.uid('tag'), name, color: T.safeColor(q('#gColor').value) });
+      Store.putTag({ id: t ? t.id : T.uid('tag'), name, color });
     });
   });
 }
