@@ -281,6 +281,21 @@
     return '\ufeff' + rows.join('\n') + '\n';
   }
 
+  // Records for Notion: sessions (Type "Activity", or "Task" for a task's timer) and tasks ticked off without a timer (Type "Task").
+  function recordsCSV(sessions, done, nodesById, tagsById) {
+    const head = ['Type', 'Activity', 'Path', 'Top level', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
+    const rows = [head.join(',')];
+    const hm = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+    const names = a => { const p = a ? pathNames(a, nodesById) : []; const name = p.length ? p[p.length - 1] : a ? 'Unknown activity' : 'No activity'; return [name, p.join(' / ') || name, p[0] || name]; };
+    const items = [...sessions.map(r => ({ at: r.s, r })), ...done.map(t => ({ at: t.done, t }))].sort((x, y) => x.at - y.at);
+    for (const { r, t } of items) {
+      if (r) rows.push([r.k ? 'Task' : 'Activity', ...names(r.a), r.kt || '', dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e),
+        ((r.e - r.s) / 60000).toFixed(2), fmtClock(r.e - r.s), r.c || '', (r.t || []).map(id => (tagsById.get(id) || {}).name || '').filter(Boolean).join(', ')].map(csvCell).join(','));
+      else rows.push(['Task', ...names(t.a), t.title || '', dayKey(t.done), '', dayKey(t.done) + ' ' + hm(t.done), '', '', t.note || '', ''].map(csvCell).join(','));
+    }
+    return '\ufeff' + rows.join('\n') + '\n';
+  }
+
   // Read a backup from this app (version 2) or from the earlier Time tree page (version 1).
   function readBackup(text) {
     let d;
@@ -360,6 +375,6 @@
   const TT = { PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
-    escHTML, renderNote, toggleCheck, notePreview, parseTime, parseDur, fmtHM, atTime };
+    escHTML, renderNote, toggleCheck, notePreview, parseTime, parseDur, fmtHM, atTime, recordsCSV };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

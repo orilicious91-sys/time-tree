@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -221,8 +221,8 @@ function askDeleteNode(id) {
 function chooseNew(parentId) {
   const p = parentId ? S.nodes.get(parentId) : null;
   const items = [];
-  if (!p || isGroup(p)) items.push(['A group: a permanent category', () => editNode(null, { kind: 'group', nature: 'category', parent: parentId })]);
-  if (!p || isGroup(p)) items.push(['A group: a project', () => editNode(null, { kind: 'group', nature: 'project', parent: parentId })]);
+  if (!p || isGroup(p)) items.push(['A category (a permanent group)', () => editNode(null, { kind: 'group', nature: 'category', parent: parentId })]);
+  if (!p || isGroup(p)) items.push(['A project (a group with dates)', () => editNode(null, { kind: 'group', nature: 'project', parent: parentId })]);
   items.push([p && !isGroup(p) ? 'A sub-activity' : 'An activity', () => editNode(null, { kind: 'activity', parent: parentId })]);
   menuSheet(p ? 'Add inside “' + p.name + '”' : 'Add', items);
 }
@@ -237,14 +237,15 @@ function editNode(id, preset) {
   if (a) { ex.add(a.id); for (const d of T.descendants(a.id, kidsMap())) ex.add(d); }
   const parentOk = n => group ? isGroup(n) : true;
   const iconText = cur.icon.startsWith('mi:') ? cur.icon.slice(3) : cur.icon;
-  const word = group ? 'group' : 'activity';
-  openSheet('<h3 id="sheetTitle">' + (a ? 'Edit ' + word : 'New ' + (group && cur.nature === 'project' ? 'project' : word)) + '</h3><form novalidate>' +
+  const word = !group ? 'activity' : cur.nature === 'project' ? 'project' : 'category';
+  openSheet('<h3 id="sheetTitle">' + (a ? 'Edit ' : 'New ') + word + '</h3><form novalidate>' +
     '<label class="f">Name<input type="text" id="fName" maxlength="200" value="' + esc(a ? cur.name : '') + '" autofocus></label>' +
-    (group ? '<div class="f">Kind of group<div class="radio"><label><input type="radio" name="nat" value="category"' + (cur.nature !== 'project' ? ' checked' : '') + '> Permanent category</label>' +
+    (group ? '<div class="f">This group is a<div class="radio"><label><input type="radio" name="nat" value="category"' + (cur.nature !== 'project' ? ' checked' : '') + '> Category</label>' +
       '<label><input type="radio" name="nat" value="project"' + (cur.nature === 'project' ? ' checked' : '') + '> Project</label></div></div>' : '') +
     '<label class="f">Inside<select id="fParent">' + nodeOptions(cur.parent || '', { filter: parentOk, exclude: ex, top: 'Top level' }) + '</select></label>' +
-    '<div class="two"><label class="f">Planned start<input type="date" id="fPs" value="' + esc(cur.ps) + '"></label>' +
-    '<label class="f">Planned end<input type="date" id="fPe" value="' + esc(cur.pe) + '"></label></div>' +
+    (group ? '<p class="hint" id="fCatHint">A category is permanent, so it has no dates.</p>' : '') +
+    '<div id="fPlan"><div class="two"><label class="f">Planned start<input type="date" id="fPs" value="' + esc(cur.ps) + '"></label>' +
+    '<label class="f">Planned end<input type="date" id="fPe" value="' + esc(cur.pe) + '"></label></div></div>' +
     (group ? '<div id="fProj"><div class="two"><label class="f">Started on<input type="date" id="fSt" value="' + esc(cur.started) + '"></label>' +
       '<label class="f">Finished on<input type="date" id="fFin" value="' + (cur.finished ? T.dayKey(cur.finished) : '') + '"></label></div>' +
       '<p class="hint">A project stays in your history when it’s finished, with when it started and ended.</p></div>' : '') +
@@ -258,7 +259,12 @@ function editNode(id, preset) {
       q('#fPrev').innerHTML = ico({ kind: cur.kind, name: q('#fName').value || '?', icon: iconValue(q('#fIcon').value), color: q('#fColor').value });
       for (const b of q('#fSw').children) b.setAttribute('aria-pressed', String(b.dataset.c === q('#fColor').value.toLowerCase()));
     };
-    const projVis = () => { if (q('#fProj')) q('#fProj').hidden = (sh.querySelector('input[name=nat]:checked') || {}).value !== 'project'; };
+    const projVis = () => {
+      if (!group) return;
+      const proj = (sh.querySelector('input[name=nat]:checked') || {}).value === 'project';
+      q('#fProj').hidden = !proj; q('#fPlan').hidden = !proj; q('#fCatHint').hidden = proj;
+      q('#sheetTitle').textContent = (a ? 'Edit ' : 'New ') + (proj ? 'project' : 'category');
+    };
     prev(); projVis();
     for (const s of ['#fName', '#fIcon', '#fColor']) q(s).addEventListener('input', prev);
     sh.querySelectorAll('input[name=nat]').forEach(r => r.addEventListener('change', () => { projVis(); if (r.value === 'project' && r.checked && !q('#fSt').value) q('#fSt').value = todayStr(); }));
@@ -268,10 +274,11 @@ function editNode(id, preset) {
       const name = q('#fName').value.trim();
       const err = m => { q('#fErr').textContent = m; q('#fErr').hidden = false; };
       if (!name) { err('Give it a name.'); q('#fName').focus(); return; }
-      const ps = q('#fPs').value, pe = q('#fPe').value;
-      if (ps && pe && pe < ps) return err('The planned end is before the planned start.');
       const parent = q('#fParent').value || null;
       const nature = group ? ((sh.querySelector('input[name=nat]:checked') || {}).value || 'category') : '';
+      const dated = !group || nature === 'project'; // categories have no dates
+      const ps = dated ? q('#fPs').value : '', pe = dated ? q('#fPe').value : '';
+      if (ps && pe && pe < ps) return err('The planned end is before the planned start.');
       const fin = group && nature === 'project' ? q('#fFin').value : '';
       const n = { ...cur, id: a ? a.id : T.uid(group ? 'g' : 'a'), name, parent, nature, ps, pe,
         started: group && nature === 'project' ? q('#fSt').value : '',
@@ -281,7 +288,7 @@ function editNode(id, preset) {
       if (parent) ui.open[parent] = true;
       onCloseFn = null; closeSheet();
       Store.putNode(n);
-      if (!a) toast((group ? (nature === 'project' ? 'Project' : 'Group') : 'Activity') + ' added: ' + name);
+      if (!a) toast((group ? (nature === 'project' ? 'Project' : 'Category') : 'Activity') + ' added: ' + name);
     });
   });
 }
@@ -304,7 +311,7 @@ function nodeMenu(id) {
 
 function planLine(n) {
   const bits = [];
-  if (n.ps || n.pe) bits.push('Planned ' + (n.ps ? T.fmtDate(n.ps) : '…') + ' → ' + (n.pe ? T.fmtDate(n.pe) : '…'));
+  if ((n.ps || n.pe) && (!isGroup(n) || isProject(n))) bits.push('Planned ' + (n.ps ? T.fmtDate(n.ps) : '…') + ' → ' + (n.pe ? T.fmtDate(n.pe) : '…'));
   if (isProject(n)) {
     if (n.finished) {
       bits.push('Finished ' + new Date(n.finished).toLocaleDateString());
@@ -457,12 +464,43 @@ function bindPicks(box, get, set) {
 }
 
 const DURS = [[15, '15m'], [30, '30m'], [45, '45m'], [60, '1h'], [90, '1h 30m'], [120, '2h']];
-const TIME_HELP = 'Type a time like 8:30, 830 or 8h30.';
 // A length for the duration field: "45m", "1h 30m", or with seconds when there are some.
 function durText(ms) {
   const t = Math.round(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
   return [h ? h + 'h' : '', m ? m + 'm' : '', sec ? sec + 's' : ''].filter(Boolean).join(' ') || '0m';
 }
+// The hour-and-minute picker: one panel under the time buttons, for whichever time is being changed.
+function tpHTML(label, ms) {
+  const d = new Date(ms), H = d.getHours(), M = d.getMinutes();
+  const b = (attr, v, on) => '<button type="button" ' + attr + '="' + v + '" aria-pressed="' + on + '">' + String(v).padStart(2, '0') + '</button>';
+  return '<div class="tph"><b>' + esc(label) + '</b><span>' + T.fmtHM(ms) + '</span></div>' +
+    '<div class="tpl">Hour</div><div class="tgrid">' + Array.from({ length: 24 }, (_, h) => b('data-h', h, h === H)).join('') + '</div>' +
+    '<div class="tpl">Minute</div><div class="tgrid">' + Array.from({ length: 12 }, (_, i) => b('data-m', i * 5, i * 5 === M)).join('') + '</div>' +
+    '<div class="quick tpq"><button type="button" class="btn sm" data-adj="-1" aria-label="One minute earlier">−1 min</button><button type="button" class="btn sm" data-adj="1" aria-label="One minute later">+1 min</button>' +
+    '<button type="button" class="btn sm pri" data-tpdone>Done</button></div>';
+}
+// panel: the panel element; specs: { key: { btn, label, get(), set(ms) } }; after(): redraw the rest.
+function bindTimePanel(panel, specs, after) {
+  let open = null;
+  const draw = () => {
+    for (const k in specs) { const sp = specs[k]; sp.btn.textContent = T.fmtHM(sp.get()); sp.btn.setAttribute('aria-expanded', String(open === k)); }
+    panel.hidden = !open;
+    if (open) panel.innerHTML = tpHTML(specs[open].label, specs[open].get());
+  };
+  for (const k in specs) specs[k].btn.addEventListener('click', () => { open = open === k ? null : k; draw(); if (open) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+  panel.addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if (!b || !open) return;
+    const sp = specs[open], d = new Date(sp.get());
+    if (b.dataset.h != null) sp.set(T.atTime(sp.get(), { h: +b.dataset.h, m: d.getMinutes(), s: 0 }));
+    else if (b.dataset.m != null) { sp.set(T.atTime(sp.get(), { h: d.getHours(), m: +b.dataset.m, s: 0 })); open = null; }
+    else if (b.dataset.adj) sp.set(sp.get() + (+b.dataset.adj) * 60000);
+    else if (b.hasAttribute('data-tpdone')) open = null;
+    else return;
+    draw(); after();
+  });
+  return { draw, close: () => { open = null; draw(); } };
+}
+
 function editSession(id, preset) {
   if (!guard()) return;
   const r = id ? S.sessions.get(id) : null;
@@ -477,10 +515,10 @@ function editSession(id, preset) {
       '<label class="f">End<input type="datetime-local" step="1" id="sEL" value="' + T.toLocalInput(e) + '"></label></div>'
     : '<div class="when"><label class="f">Date<input type="date" id="sD" value="' + T.dayKey(s) + '"></label>' +
       '<div class="quick"><button type="button" class="btn sm" data-day="0">Today</button><button type="button" class="btn sm" data-day="1">Yesterday</button></div></div>' +
-      '<div class="two keep"><div class="f"><label for="sS">Start</label><input type="text" id="sS" inputmode="decimal" autocomplete="off" spellcheck="false" value="' + T.fmtHM(s) + '">' +
-      '<div class="quick"><button type="button" class="btn sm" data-n="s-5" aria-label="Start 5 minutes earlier">−5 min</button><button type="button" class="btn sm" data-n="s5" aria-label="Start 5 minutes later">+5 min</button></div></div>' +
-      '<div class="f"><label for="sE">End</label><input type="text" id="sE" inputmode="decimal" autocomplete="off" spellcheck="false" value="' + T.fmtHM(e) + '">' +
-      '<div class="quick"><button type="button" class="btn sm" data-n="e-5" aria-label="End 5 minutes earlier">−5 min</button><button type="button" class="btn sm" data-n="e5" aria-label="End 5 minutes later">+5 min</button><button type="button" class="btn sm" data-n="now">Now</button></div></div></div>' +
+      '<div class="two keep"><div class="f"><span id="sSl">Start</span><button type="button" class="tbtn" id="sS" aria-labelledby="sSl sS" aria-controls="sTp" aria-expanded="false"></button></div>' +
+      '<div class="f"><span id="sEl">End</span><div class="tline"><button type="button" class="tbtn" id="sE" aria-labelledby="sEl sE" aria-controls="sTp" aria-expanded="false"></button>' +
+      '<button type="button" class="btn sm" data-n="now">Now</button></div></div></div>' +
+      '<div class="tpanel" id="sTp" hidden></div>' +
       '<div class="f"><label for="sDu">Duration</label><input type="text" id="sDu" autocomplete="off" spellcheck="false" value="' + durText(e - s) + '">' +
       '<div class="quick">' + DURS.map(([m, l]) => '<button type="button" class="btn sm" data-dur="' + m + '">' + l + '</button>').join('') + '</div></div>';
   openSheet('<h3 id="sheetTitle">' + (r ? 'Edit session' : 'Add a session') + '</h3><form novalidate>' +
@@ -502,44 +540,36 @@ function editSession(id, preset) {
       const upd = () => { const a = T.fromLocalInput(q('#sSL').value), b = T.fromLocalInput(q('#sEL').value); if (Number.isFinite(a)) s = a; if (Number.isFinite(b)) e = b; sum.textContent = Number.isFinite(a) && Number.isFinite(b) && b >= a ? 'Duration: ' + T.fmtDur(b - a) : ''; };
       upd(); q('#sSL').addEventListener('input', upd); q('#sEL').addEventListener('input', upd);
     } else {
-      const F = { S: q('#sS'), E: q('#sE'), D: q('#sDu'), date: q('#sD') };
+      const D = q('#sDu'), date = q('#sD');
+      let tp = null;
       const show = skip => {
-        if (skip !== 'S') F.S.value = T.fmtHM(s);
-        if (skip !== 'E') F.E.value = T.fmtHM(e);
-        if (skip !== 'D') F.D.value = durText(e - s);
-        if (skip !== 'date') F.date.value = T.dayKey(s);
-        for (const k in F) if (k !== skip) F[k].removeAttribute('aria-invalid');
-        if (skip) F[skip].removeAttribute('aria-invalid');
-        if (e > s) q('#sErr').hidden = true;
+        if (skip !== 'D') { D.value = durText(e - s); D.removeAttribute('aria-invalid'); }
+        if (skip !== 'date') date.value = T.dayKey(s);
+        if (tp) tp.draw();
         const next = T.dayStart(e) !== T.dayStart(s);
         sum.textContent = e > s ? dayTitle(s) + ', ' + hm(s) + ' → ' + hm(e) + (next ? ' the next day' : '') + ' · ' + durText(e - s) : 'The end has to be after the start.';
+        if (e > s && !sh.querySelector('[aria-invalid=true]')) q('#sErr').hidden = true;
       };
-      const bad = (k, msg) => { F[k].setAttribute('aria-invalid', 'true'); sum.textContent = msg; };
-      F.S.addEventListener('input', () => {
-        const t = T.parseTime(F.S.value); if (!t) return bad('S', TIME_HELP);
-        const dur = e - s; s = T.atTime(s, t);
-        if (e <= s || e - s >= T.DAY) e = s + dur;
-        show('S');
-      });
-      F.E.addEventListener('input', () => {
-        const t = T.parseTime(F.E.value); if (!t) return bad('E', TIME_HELP);
-        e = T.atTime(s, t); if (e < s) e = T.atTime(s + T.DAY, t);
-        show('E');
-      });
-      F.D.addEventListener('input', () => {
-        if (F.D.value.trim() === durText(e - s)) return;
-        const d = T.parseDur(F.D.value); if (!(d > 0) || d >= T.DAY) return bad('D', 'Type a length like 45, 45m, 1h30 or 1:30.');
+      const setStart = v => { const dur = e - s; s = v; if (e <= s || e - s >= T.DAY) e = s + dur; };
+      const setEnd = v => { const d = new Date(v); e = T.atTime(s, { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() }); if (e <= s) e = T.atTime(s + T.DAY, { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() }); };
+      tp = bindTimePanel(q('#sTp'), {
+        s: { btn: q('#sS'), label: 'Start time', get: () => s, set: setStart },
+        e: { btn: q('#sE'), label: 'End time', get: () => e, set: setEnd }
+      }, () => show());
+      D.addEventListener('input', () => {
+        if (D.value.trim() === durText(e - s)) return;
+        const d = T.parseDur(D.value);
+        if (!(d > 0) || d >= T.DAY) { D.setAttribute('aria-invalid', 'true'); sum.textContent = 'Type a length like 45, 45m, 1h30 or 1:30.'; return; }
         e = s + d; show('D');
       });
-      F.date.addEventListener('change', () => { if (!T.isDate(F.date.value)) return; const dur = e - s; s = T.atTime(T.dateMs(F.date.value), { h: new Date(s).getHours(), m: new Date(s).getMinutes(), s: new Date(s).getSeconds() }); e = s + dur; show('date'); });
-      for (const k of ['S', 'E', 'D']) F[k].addEventListener('change', () => { if (F[k].getAttribute('aria-invalid') !== 'true') show(); });
+      D.addEventListener('change', () => { if (D.getAttribute('aria-invalid') !== 'true') show(); });
+      date.addEventListener('change', () => { if (!T.isDate(date.value)) return; const dur = e - s, d0 = new Date(s); s = T.atTime(T.dateMs(date.value), { h: d0.getHours(), m: d0.getMinutes(), s: d0.getSeconds() }); e = s + dur; show('date'); });
       sh.querySelector('form').addEventListener('click', ev => {
-        const b = ev.target.closest('button'); if (!b) return;
+        const b = ev.target.closest('button'); if (!b || b.closest('.tpanel')) return;
         const dur = e - s;
-        if (b.dataset.day != null) { const d = new Date(now() - (+b.dataset.day) * T.DAY); s = T.atTime(d.getTime(), { h: new Date(s).getHours(), m: new Date(s).getMinutes(), s: new Date(s).getSeconds() }); e = s + dur; show(); }
+        if (b.dataset.day != null) { const d0 = new Date(s); s = T.atTime(now() - (+b.dataset.day) * T.DAY, { h: d0.getHours(), m: d0.getMinutes(), s: d0.getSeconds() }); e = s + dur; show(); }
         else if (b.dataset.dur) { e = s + (+b.dataset.dur) * 60000; show(); }
         else if (b.dataset.n === 'now') { if (now() > s) { e = now(); show(); } else sum.textContent = 'The start is later than now.'; }
-        else if (b.dataset.n) { const w = b.dataset.n[0], m = +b.dataset.n.slice(1) * 60000; if (w === 's') { if (e > s + m) s += m; } else if (e + m > s) e += m; show(); }
       });
       show();
     }
@@ -547,7 +577,7 @@ function editSession(id, preset) {
       ev.preventDefault();
       const fail = m => { q('#sErr').textContent = m; q('#sErr').hidden = false; };
       if (long && (!Number.isFinite(T.fromLocalInput(q('#sSL').value)) || !Number.isFinite(T.fromLocalInput(q('#sEL').value)))) return fail('Fill in both the start and the end.');
-      if (sh.querySelector('[aria-invalid=true]')) return fail('Fix the time first. ' + TIME_HELP);
+      if (sh.querySelector('[aria-invalid=true]')) return fail('Fix the duration first: type a length like 45, 1h30 or 1:30.');
       if (!(e > s)) return fail('The end has to be after the start.');
       const rec = { ...cur, id: r ? r.id : T.uid('r'), a: q('#sAct').value || null, s, e, c: q('#sC').value, t: tags };
       onCloseFn = null; closeSheet();
@@ -560,33 +590,27 @@ function editStart(tid) {
   const t = S.running.get(tid); if (!t) return;
   let v = t.s;
   openSheet('<h3 id="sheetTitle">Change the start time</h3><form novalidate>' +
-    '<div class="two"><label class="f">Date<input type="date" id="xD" value="' + T.dayKey(v) + '"></label>' +
-    '<div class="f"><label for="xS">Started at</label><input type="text" id="xS" inputmode="decimal" autocomplete="off" spellcheck="false" value="' + T.fmtHM(v) + '" autofocus>' +
-    '<div class="quick"><button type="button" class="btn sm" data-n="-5" aria-label="5 minutes earlier">−5 min</button><button type="button" class="btn sm" data-n="5" aria-label="5 minutes later">+5 min</button></div></div></div>' +
+    '<div class="two keep"><label class="f">Date<input type="date" id="xD" value="' + T.dayKey(v) + '"></label>' +
+    '<div class="f"><span id="xSl">Started at</span><button type="button" class="tbtn" id="xS" aria-labelledby="xSl xS" aria-controls="xTp" aria-expanded="false"></button></div></div>' +
+    '<div class="tpanel" id="xTp" hidden></div>' +
     '<div class="f">Or started<div class="quick">' + [5, 15, 30, 60, 120].map(m => '<button type="button" class="btn sm" data-ago="' + m + '">' + (m < 60 ? m + ' min' : m / 60 + ' h') + ' ago</button>').join('') + '</div></div>' +
     '<p class="hint" id="xSum" aria-live="polite"></p><p class="err" id="xErr" hidden></p>' +
     '<div class="btns"><button type="button" class="btn warn left" id="xDrop">Discard this timer</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
     const q = x => sh.querySelector(x);
+    let tp = null;
     const show = skip => {
-      if (skip !== 'S') q('#xS').value = T.fmtHM(v);
       if (skip !== 'D') q('#xD').value = T.dayKey(v);
-      q('#xS').removeAttribute('aria-invalid');
+      if (tp) tp.draw();
       q('#xSum').textContent = v <= now() ? 'Started ' + dayTitle(v) + ' at ' + hm(v) + ' · running for ' + T.fmtDur(now() - v) : 'That’s later than now.';
     };
-    q('#xS').addEventListener('input', () => { const p = T.parseTime(q('#xS').value); if (!p) { q('#xS').setAttribute('aria-invalid', 'true'); q('#xSum').textContent = TIME_HELP; return; } v = T.atTime(v, p); show('S'); });
-    q('#xS').addEventListener('change', () => { if (q('#xS').getAttribute('aria-invalid') !== 'true') show(); });
+    tp = bindTimePanel(q('#xTp'), { s: { btn: q('#xS'), label: 'Started at', get: () => v, set: x => { v = x; } } }, () => show());
     q('#xD').addEventListener('change', () => { if (!T.isDate(q('#xD').value)) return; const d = new Date(v); v = T.atTime(T.dateMs(q('#xD').value), { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() }); show('D'); });
-    q('form').addEventListener('click', ev => {
-      const b = ev.target.closest('button'); if (!b) return;
-      if (b.dataset.ago) { v = now() - (+b.dataset.ago) * 60000; show(); }
-      else if (b.dataset.n) { v += (+b.dataset.n) * 60000; show(); }
-    });
+    q('form').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b && b.dataset.ago) { v = now() - (+b.dataset.ago) * 60000; tp.close(); show(); } });
     show();
     q('#xDrop').addEventListener('click', () => confirmSheet('Discard this timer?', 'It stops without saving a session.', [{ label: 'Discard', cls: 'warn', fn: () => { delete runPatch[tid]; Store.delTimer(tid); } }]));
     q('form').addEventListener('submit', ev => {
       ev.preventDefault();
       const er = q('#xErr');
-      if (q('#xS').getAttribute('aria-invalid') === 'true') { er.textContent = TIME_HELP; er.hidden = false; return; }
       if (!Number.isFinite(v) || v > now()) { er.textContent = 'Pick a time that has already passed.'; er.hidden = false; return; }
       onCloseFn = null; closeSheet();
       const cur = S.running.get(tid); if (cur) Store.putTimer({ ...runView(cur), s: v });
@@ -696,6 +720,7 @@ Store.on(render);
 function draw() {
   drawSync();
   if (ui.view === 'track') { drawNow(); drawTree(); drawToday(); }
+  else if (ui.view === 'groups') drawGroups();
   else if (ui.view === 'tasks') drawTasks();
   else if (ui.view === 'notes') drawNotes();
   else if (ui.view === 'history') drawHist();
@@ -755,53 +780,136 @@ function drawNow() {
 
 const liveSessions = () => [...S.sessions.values(), ...runList().map(x => ({ a: x.a, s: x.s, e: Math.max(now(), x.s) }))];
 
+// Is a node hidden because it, or a group it's in, is archived or a finished project?
+function hiddenBy(a) {
+  let x = a; const seen = new Set();
+  while (x && !seen.has(x.id)) {
+    seen.add(x.id);
+    if (x.arch && !ui.arch) return true;
+    if (isProject(x) && x.finished && !ui.fin) return true;
+    x = x.parent ? S.nodes.get(x.parent) : null;
+  }
+  return false;
+}
+function activityRow(a, d, ch, open, tot, runAct, runUp, openTasks, sub0) {
+  const on = runAct.has(a.id), inside = !on && runUp.has(a.id) && !open;
+  const tt = tot.get(a.id) || 0;
+  const sub = sub0 ? [sub0] : [];
+  if (a.ps || a.pe) sub.push('Planned ' + (a.ps ? T.fmtDate(a.ps) : '…') + ' → ' + (a.pe ? T.fmtDate(a.pe) : '…'));
+  if (openTasks.get(a.id)) sub.push(plural(openTasks.get(a.id), 'task'));
+  return '<div class="node' + (on ? ' on' : '') + (a.arch ? ' arch' : '') + '" data-id="' + esc(a.id) + '" style="--d:' + Math.min(d, 8) + '">' +
+    (ch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
+    '<button type="button" class="hit" data-act="go" title="' + (on ? 'Stop the timer' : 'Start the timer') + '">' + ico(a) +
+    '<span class="nm">' + (on || inside ? '<span class="dot" title="' + (on ? 'Running' : 'Running inside') + '"></span>' : '') + esc(a.name) +
+    (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</span>' +
+    '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
+    '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(a.name) + '">' + dotsSVG + '</button></div>';
+}
+// Activities tab: every activity, under the group it belongs to. Tap one to start or stop its timer.
 function drawTree() {
   const box = $('tree');
   if (!S.ready) { box.innerHTML = ''; return; }
   const kids = kidsMap();
-  const t0 = T.dayStart(now());
-  const tot = T.rollup(kids, T.ownTotals(liveSessions(), t0, now() + 1));
+  const tot = T.rollup(kids, T.ownTotals(liveSessions(), T.dayStart(now()), now() + 1));
   const q = $('find').value.trim().toLowerCase();
   const runAct = new Set(runList().filter(t => !t.k).map(t => t.a));
   const runUp = new Set();
   for (const t of runList()) { let x = S.nodes.get(t.a); const seen = new Set(); while (x && !seen.has(x.id)) { seen.add(x.id); if (x.parent) runUp.add(x.parent); x = S.nodes.get(x.parent); } if (t.k) runUp.add(t.a); }
   const openTasks = new Map(); for (const k of S.tasks.values()) if (k.a) openTasks.set(k.a, (openTasks.get(k.a) || 0) + 1);
+  const isAct = n => n && !isGroup(n);
+  const match = a => !q || path(a.id).join(' ').toLowerCase().includes(q);
+  // activities to show when searching: matches, plus the activities they sit in
   let show = null;
   if (q) {
     show = new Set();
     for (const a of S.nodes.values()) {
-      if (!a.name.toLowerCase().includes(q)) continue;
+      if (!isAct(a) || !match(a)) continue;
       let x = a; const seen = new Set();
-      while (x && !seen.has(x.id)) { seen.add(x.id); show.add(x.id); x = x.parent ? S.nodes.get(x.parent) : null; }
-      for (const d of T.descendants(a.id, kids)) show.add(d);
+      while (isAct(x) && !seen.has(x.id)) { seen.add(x.id); show.add(x.id); x = S.nodes.get(x.parent); }
     }
   }
-  const visible = c => (ui.arch || !c.arch) && (ui.fin || !(isProject(c) && c.finished)) && (!show || show.has(c.id));
+  const visible = a => isAct(a) && !hiddenBy(a) && (!show || show.has(a.id));
   const out = [];
   const walk = (p, d) => {
     for (const a of kids.get(p) || []) {
       if (!visible(a)) continue;
       const ch = (kids.get(a.id) || []).filter(visible);
       const open = q ? true : !!ui.open[a.id];
-      const g = isGroup(a);
-      const on = runAct.has(a.id), inside = !on && runUp.has(a.id) && !open;
-      const tt = tot.get(a.id) || 0;
-      const sub = [];
-      if (isProject(a)) sub.push(a.finished ? 'Finished project' : 'Project' + (a.pe ? ' · due ' + T.fmtDate(a.pe) : ''));
-      else if (!g && (a.ps || a.pe)) sub.push('Planned ' + (a.ps ? T.fmtDate(a.ps) : '…') + ' → ' + (a.pe ? T.fmtDate(a.pe) : '…'));
-      if (openTasks.get(a.id)) sub.push(plural(openTasks.get(a.id), 'task'));
-      out.push('<div class="node' + (g ? ' grp' : '') + (on ? ' on' : '') + (a.arch ? ' arch' : '') + (a.finished ? ' fin' : '') + '" data-id="' + esc(a.id) + '" style="--d:' + Math.min(d, 8) + '">' +
-        (ch.length ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
-        '<button type="button" class="hit" data-act="' + (g ? 'chev' : 'go') + '" title="' + (g ? 'Open or close' : on ? 'Stop the timer' : 'Start the timer') + '">' + ico(a) +
-        '<span class="nm">' + (on || inside ? '<span class="dot" title="' + (on ? 'Running' : 'Running inside') + '"></span>' : '') + esc(a.name) +
-        (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</span>' +
-        '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
-        '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(a.name) + '">' + dotsSVG + '</button></div>');
+      out.push(activityRow(a, d, ch.length, open, tot, runAct, runUp, openTasks));
       if (open) walk(a.id, d + 1);
     }
   };
-  walk('', 0);
-  box.innerHTML = out.length ? out.join('') : '<p class="empty">' + (q ? 'Nothing matches “' + esc(q) + '”.' : 'Nothing here yet. Use Add to make a group, a project or an activity.') + '</p>';
+  // sections: activities with no group first, then each group in tree order
+  const section = (g, label) => {
+    const roots = (kids.get(g ? g.id : '') || []).filter(visible);
+    if (!roots.length) return;
+    const shut = !q && g && ui.gshut && ui.gshut[g.id];
+    out.push('<div class="ghead"' + (g ? ' data-g="' + esc(g.id) + '"' : '') + '>' +
+      (g ? '<button type="button" class="chev" data-act="gshut" aria-expanded="' + !shut + '" aria-label="' + (shut ? 'Show ' : 'Hide ') + 'the activities of ' + esc(g.name) + '">' + chevSVG + '</button>' : '<span class="sp" style="width:12px"></span>') +
+      '<button type="button" class="gname"' + (g ? ' data-act="gdet" title="Details of this group"' : ' tabindex="-1"') + '>' + (g ? ico(g, true) : '') + '<span>' + esc(label) + '</span>' +
+      (g ? (isProject(g) ? '<span class="badge proj">Project</span>' : '<span class="badge">Category</span>') : '') + '</button></div>');
+    if (!shut) walk(g ? g.id : '', 0);
+  };
+  const anyGroups = nodes().some(g => isGroup(g) && !hiddenBy(g) && (kids.get(g.id) || []).some(visible));
+  if (anyGroups) section(null, 'Not in a group'); else walk('', 0);
+  const gwalk = p => { for (const g of kids.get(p) || []) { if (!isGroup(g) || hiddenBy(g)) continue; section(g, path(g.id).join(' › ')); gwalk(g.id); } };
+  gwalk('');
+  box.innerHTML = out.length ? out.join('') : '<p class="empty">' + (q ? 'No activity matches “' + esc(q) + '”.' : 'No activities yet. Use “Add an activity”. You can sort them into categories and projects from the Groups tab.') + '</p>';
+}
+
+// Groups tab: categories and projects, with their subgroups.
+function groupInfo(g, kids) {
+  const inside = new Set(T.descendants(g.id, kids));
+  const acts = [...inside].filter(id => { const x = S.nodes.get(id); return x && !isGroup(x); }).length;
+  const bits = [];
+  if (isProject(g)) {
+    if (g.finished) bits.push('Finished ' + new Date(g.finished).toLocaleDateString());
+    else if (g.started) bits.push('Started ' + T.fmtDate(g.started));
+    else bits.push('Not started');
+    if (g.ps || g.pe) bits.push('planned ' + (g.ps ? T.fmtDate(g.ps) : '…') + ' → ' + (g.pe ? T.fmtDate(g.pe) : '…'));
+    if (g.pe && !g.finished && T.dateMs(g.pe) < T.dayStart(now())) bits.push('past its planned end');
+  }
+  bits.push(plural(acts, 'activity', 'activities'));
+  const open = [...S.tasks.values()].filter(t => t.a && (t.a === g.id || inside.has(t.a))).length;
+  if (open) bits.push(plural(open, 'open task'));
+  return bits.join(' · ');
+}
+function drawGroups() {
+  const box = $('gtree');
+  for (const b of $('gKind').children) b.setAttribute('aria-pressed', String((ui.gk || '') === b.dataset.k));
+  $('gArch').checked = !!ui.arch; $('gFin').checked = !!ui.fin;
+  if (!S.ready) { box.innerHTML = ''; return; }
+  const kids = kidsMap();
+  const tot = T.rollup(kids, T.ownTotals(liveSessions(), T.weekStart(now()), now() + 1));
+  const q = $('gfind').value.trim().toLowerCase();
+  const kind = ui.gk || '';
+  const ok = g => isGroup(g) && !hiddenBy(g) && (!kind || (kind === 'project') === isProject(g));
+  const row = (g, d, ch, open, flat) => {
+    const tt = tot.get(g.id) || 0;
+    return '<div class="node grp' + (g.arch ? ' arch' : '') + (g.finished ? ' fin' : '') + '" data-id="' + esc(g.id) + '" style="--d:' + Math.min(d, 8) + '">' +
+      (ch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(g.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
+      '<button type="button" class="hit" data-act="det" title="Details, tasks and notes">' + ico(g) +
+      '<span class="nm">' + esc(g.name) + ' ' + (isProject(g) ? '<span class="badge proj">Project</span>' + (g.finished ? ' <span class="badge fin">Finished</span>' : '') : '<span class="badge">Category</span>') +
+      '<small>' + esc((flat && g.parent ? 'In ' + path(g.parent).join(' › ') + ' · ' : '') + groupInfo(g, kids)) + '</small></span>' +
+      '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
+      '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(g.name) + '">' + dotsSVG + '</button></div>';
+  };
+  const out = [];
+  if (q || kind) { // a flat list
+    for (const g of nodes().filter(ok).filter(g => !q || g.name.toLowerCase().includes(q)).sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')))) out.push(row(g, 0, 0, false, true));
+  } else {
+    const walk = (p, d) => {
+      for (const g of kids.get(p) || []) {
+        if (!ok(g)) continue;
+        const ch = (kids.get(g.id) || []).filter(ok);
+        const open = !(ui.gclosed && ui.gclosed[g.id]);
+        out.push(row(g, d, ch.length, open, false));
+        if (open) walk(g.id, d + 1);
+      }
+    };
+    walk('', 0);
+  }
+  box.innerHTML = out.length ? out.join('') : '<p class="empty">' + (q ? 'No group matches “' + esc(q) + '”.' : kind === 'project' ? 'No projects yet.' : kind === 'category' ? 'No categories yet.' : 'No groups yet. Add a category or a project.') + '</p>';
 }
 
 function sesHTML(r, sel) {
@@ -867,76 +975,128 @@ function drawNotes() {
   }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'No note matches “' + esc(q) + '”.' : 'No notes yet. A note can stand alone, or be linked to a group, a project or an activity.') + '</p>';
 }
 
+// Records: every session (of an activity, or of a task with a timer), and every task ticked off without a timer.
+function records() {
+  const out = [], withSes = new Set();
+  for (const r of S.sessions.values()) { out.push({ key: 's:' + r.id, kind: 's', type: r.k ? 'task' : 'activity', at: r.s, a: r.a, r }); if (r.k) withSes.add(r.k); }
+  for (const t of S.done.values()) if (!withSes.has(t.id)) out.push({ key: 'd:' + t.id, kind: 'd', type: 'task', at: t.done, a: t.a, t });
+  return out.sort((x, y) => y.at - x.at);
+}
+function recHTML(x, sel) {
+  const typ = x.type === 'task' ? 'Task' : 'Activity', tcls = x.type === 'task' ? 't-task' : 't-act';
+  let name, sub, time, dur, extra, icon;
+  if (x.kind === 's') {
+    const r = x.r, p = path(r.a), a = S.nodes.get(r.a);
+    const task = r.k ? (S.tasks.get(r.k) || S.done.get(r.k)) : null;
+    name = r.k ? (task ? task.title : r.kt || 'A task') : p[p.length - 1];
+    sub = r.k ? (r.a ? p.join(' › ') : 'No activity') : p.slice(0, -1).join(' › ');
+    time = hm(r.s) + ' – ' + hm(r.e) + (T.dayStart(r.s) !== T.dayStart(r.e) ? ' (next day)' : '');
+    dur = T.fmtDur(r.e - r.s);
+    extra = ((r.t || []).length ? tagChips(r.t) + ' ' : '') + (r.c ? esc(r.c) : '');
+    icon = ico(a || { name }, true);
+  } else {
+    const t = x.t, a = S.nodes.get(t.a);
+    name = t.title; sub = t.a ? path(t.a).join(' › ') : 'No activity';
+    time = 'Done at ' + hm(t.done); dur = '—';
+    extra = t.note ? esc(T.notePreview(t.note, 120)) : '';
+    icon = ico(a || { name }, true);
+  }
+  return '<button type="button" class="rec" data-key="' + esc(x.key) + '" data-day="' + T.dayKey(x.at) + '"' + (sel ? ' aria-pressed="' + sel.has(x.key) + '"' : '') + '>' +
+    '<span class="box"></span><span class="ty ' + tcls + '">' + typ + '</span>' + icon +
+    '<span class="nm">' + esc(name) + '<small><span class="ty2 ' + tcls + '">' + typ + '</span>' + (sub ? ' ' + esc(sub) : '') + '</small></span>' +
+    '<span class="tm">' + time + '</span><span class="du">' + dur + '</span><span class="ex">' + extra + '</span></button>';
+}
 function drawHist() {
-  setOptions($('hAct'), nodeOptions(ui.hAct, { top: 'All activities' }), S.nodes.has(ui.hAct) ? ui.hAct : '');
-  let list = sessionsDesc();
-  if (ui.hAct && S.nodes.has(ui.hAct)) { const ids = new Set([ui.hAct, ...T.descendants(ui.hAct, kidsMap())]); list = list.filter(r => ids.has(r.a)); }
+  setOptions($('hAct'), nodeOptions(ui.hAct, { top: 'All activities and groups' }), S.nodes.has(ui.hAct) ? ui.hAct : '');
+  $('hType').value = ui.hType || '';
+  let list = records();
+  if (ui.hAct && S.nodes.has(ui.hAct)) { const ids = new Set([ui.hAct, ...T.descendants(ui.hAct, kidsMap())]); list = list.filter(x => ids.has(x.a)); }
+  if (ui.hType) list = list.filter(x => x.type === ui.hType);
   const days = new Map(); let more = false;
-  for (const r of list) {
-    const k = T.dayKey(r.s);
+  for (const x of list) {
+    const k = T.dayKey(x.at);
     if (!days.has(k)) { if (days.size >= ui.hDays) { more = true; break; } days.set(k, []); }
-    days.get(k).push(r);
+    days.get(k).push(x);
   }
   const sel = ui.sel;
-  if (sel) for (const id of [...sel]) if (!S.sessions.has(id)) sel.delete(id);
+  if (sel) { const keys = new Set(records().map(x => x.key)); for (const k of [...sel]) if (!keys.has(k)) sel.delete(k); }
   $('v-history').classList.toggle('selmode', !!sel);
-  $('hist').innerHTML = days.size ? [...days.values()].map(rs => {
-    const k = T.dayKey(rs[0].s), all = sel && rs.every(r => sel.has(r.id));
-    return '<div class="day"><b>' + esc(dayTitle(rs[0].s)) + '</b><span class="dr"><span>' + T.fmtDur(rs.reduce((s, r) => s + r.e - r.s, 0)) + '</span>' +
+  const head = '<div class="rec rhead" aria-hidden="true"><span class="box"></span><span class="ty">Type</span><span class="ico sm" style="visibility:hidden"></span><span class="nm">Name</span><span class="tm">Time</span><span class="du">Duration</span><span class="ex">Tags and comment</span></div>';
+  $('hist').innerHTML = days.size ? head + [...days.values()].map(xs => {
+    const k = T.dayKey(xs[0].at), all = sel && xs.every(x => sel.has(x.key));
+    const t = xs.reduce((n, x) => n + (x.kind === 's' ? x.r.e - x.r.s : 0), 0), nd = xs.filter(x => x.type === 'task').length;
+    return '<div class="day"><b>' + esc(dayTitle(xs[0].at)) + '</b><span class="dr"><span>' + [t ? T.fmtDur(t) : '', nd ? plural(nd, 'task') : ''].filter(Boolean).join(' · ') + '</span>' +
       (sel ? '<button type="button" class="btn sm" data-selday="' + k + '">' + (all ? 'Unselect day' : 'Select day') + '</button>' : '') + '</span></div>' +
-      rs.map(r => sesHTML(r, sel)).join('');
-  }).join('') : '<p class="empty">' + (S.ready ? 'No sessions yet.' : 'Loading…') + '</p>';
+      xs.map(x => recHTML(x, sel)).join('');
+  }).join('') : '<p class="empty">' + (!S.ready ? 'Loading…' : ui.hAct || ui.hType ? 'No records match these filters.' : 'No records yet. Start a timer, add a session, or tick off a task.') + '</p>';
   $('hMore').hidden = !more;
   $('hSel').hidden = !!sel; $('hSelHelp').hidden = !sel;
   const bar = $('hBar');
   bar.hidden = !sel;
   if (sel) {
-    const n = sel.size, off = n ? '' : ' disabled';
-    const h = '<b>' + (n ? plural(n, 'session') + ' selected' : 'None selected') + '</b>' +
+    const n = sel.size, off = n ? '' : ' disabled', nses = [...sel].filter(k => k[0] === 's').length;
+    const h = '<b>' + (n ? plural(n, 'record') + ' selected' : 'None selected') + '</b>' +
       '<button type="button" class="btn sm" data-bulk="all">Select all shown</button>' +
       '<button type="button" class="btn sm" data-bulk="act"' + off + '>Activity</button>' +
-      '<button type="button" class="btn sm" data-bulk="tags"' + off + '>Tags</button>' +
+      '<button type="button" class="btn sm" data-bulk="tags"' + (nses ? '' : ' disabled title="Only sessions have tags"') + '>Tags</button>' +
       '<button type="button" class="btn sm warn" data-bulk="del"' + off + '>Delete</button>' +
       '<button type="button" class="btn sm pri" data-bulk="done">Done</button>';
     if (bar.dataset.sig !== h) { bar.innerHTML = h; bar.dataset.sig = h; }
   }
 }
 
-/* ---------- selecting several sessions in History ---------- */
-const selList = () => [...(ui.sel || [])].map(id => S.sessions.get(id)).filter(Boolean);
-function toggleSel(id, range) {
-  const sel = ui.sel; if (!sel) return;
-  if (range && ui.selLast && ui.selLast !== id) {
-    const ids = [...document.querySelectorAll('#hist .ses')].map(b => b.dataset.rid);
-    const a = ids.indexOf(ui.selLast), b = ids.indexOf(id);
-    if (a >= 0 && b >= 0) { for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) sel.add(x); ui.selLast = id; drawHist(); return; }
-  }
-  if (sel.has(id)) sel.delete(id); else sel.add(id);
-  ui.selLast = id; drawHist();
+/* ---------- a task ticked off without a timer ---------- */
+function doneSheet(id) {
+  const t = S.done.get(id); if (!t) return;
+  openSheet('<h3 id="sheetTitle">Task done</h3><p style="margin:0 0 4px"><b>' + esc(t.title) + '</b> <span class="ty2 t-task">Task</span></p>' +
+    '<p class="hint">' + esc((t.a ? path(t.a).join(' › ') : 'No activity') + ' · done ' + dayTitle(t.done) + ' at ' + hm(t.done)) + '</p>' +
+    (t.note ? '<p>' + esc(t.note) + '</p>' : '') +
+    '<div class="btns"><button type="button" class="btn warn left" id="dDel">Delete</button><button type="button" class="btn" id="dUn">Mark as not done</button><button type="button" class="btn pri" data-x>Close</button></div>', sh => {
+    sh.querySelector('#dUn').addEventListener('click', () => { onCloseFn = null; closeSheet(); untick(id); toast('Back in your tasks: ' + t.title, 'Undo', () => tick(id)); });
+    sh.querySelector('#dDel').addEventListener('click', () => confirmSheet('Delete this task?', '“' + t.title + '” is removed from your records.', [{ label: 'Delete', cls: 'warn', fn: () => { Store.delDone(id); toast('Task deleted.', 'Undo', () => Store.putDone(t)); } }]));
+  }, { noFocus: true });
 }
-function bulkChange(fn, msg) {
-  const list = selList(); if (!list.length) return;
-  const before = list.map(r => ({ ...r }));
-  for (const r of list) Store.putSession(fn(r));
-  toast(msg, 'Undo', () => { for (const r of before) Store.putSession(r); toast('Changes undone.'); });
+
+/* ---------- selecting several records ---------- */
+function selItems() {
+  const out = { ses: [], done: [] };
+  for (const k of ui.sel || []) { const id = k.slice(2); if (k[0] === 's') { const r = S.sessions.get(id); if (r) out.ses.push(r); } else { const t = S.done.get(id); if (t) out.done.push(t); } }
+  return out;
+}
+function toggleSel(key, range) {
+  const sel = ui.sel; if (!sel) return;
+  if (range && ui.selLast && ui.selLast !== key) {
+    const keys = [...document.querySelectorAll('#hist .rec[data-key]')].map(b => b.dataset.key);
+    const a = keys.indexOf(ui.selLast), b = keys.indexOf(key);
+    if (a >= 0 && b >= 0) { for (const x of keys.slice(Math.min(a, b), Math.max(a, b) + 1)) sel.add(x); ui.selLast = key; drawHist(); return; }
+  }
+  if (sel.has(key)) sel.delete(key); else sel.add(key);
+  ui.selLast = key; drawHist();
+}
+function bulkChange(fnSes, fnDone, msg) {
+  const { ses, done } = selItems(); if (!ses.length && !done.length) return;
+  const bs = ses.map(r => ({ ...r })), bd = done.map(t => ({ ...t }));
+  if (fnSes) for (const r of ses) Store.putSession(fnSes(r));
+  if (fnDone) for (const t of done) Store.putDone(fnDone(t));
+  toast(msg, 'Undo', () => { for (const r of bs) Store.putSession(r); for (const t of bd) Store.putDone(t); toast('Changes undone.'); });
 }
 function bulkActivity() {
-  const n = selList().length; if (!n) return;
-  openSheet('<h3 id="sheetTitle">Change the activity</h3><form novalidate><p class="hint">For the ' + plural(n, 'selected session') + '.</p>' +
+  const { ses, done } = selItems(), n = ses.length + done.length; if (!n) return;
+  openSheet('<h3 id="sheetTitle">Change the activity</h3><form novalidate><p class="hint">For the ' + plural(n, 'selected record') + '.</p>' +
     '<label class="f">Activity<select id="bA">' + nodeOptions('', { top: 'No activity' }) + '</select></label>' +
     '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Apply</button></div></form>', sh => {
     sh.querySelector('form').addEventListener('submit', ev => {
       ev.preventDefault();
       const a = sh.querySelector('#bA').value || null;
       onCloseFn = null; closeSheet();
-      bulkChange(r => ({ ...r, a }), 'Activity changed for ' + plural(n, 'session') + '.');
+      bulkChange(r => ({ ...r, a }), t => ({ ...t, a }), 'Activity changed for ' + plural(n, 'record') + '.');
     });
   });
 }
 function bulkTags() {
-  const n = selList().length; if (!n) return;
+  const { ses, done } = selItems(), n = ses.length; if (!n) return;
   let picked = [];
-  openSheet('<h3 id="sheetTitle">Tags</h3><p class="hint">Pick tags, then add them to the ' + plural(n, 'selected session') + ' or remove them.</p>' +
+  openSheet('<h3 id="sheetTitle">Tags</h3><p class="hint">Pick tags, then add them to the ' + plural(n, 'selected session') + ' or remove them.' + (done.length ? ' Tasks ticked off without a timer have no tags, so they’re left as they are.' : '') + '</p>' +
     '<div id="bTags">' + tagPicks([]) + '</div><p class="err" id="bErr" hidden></p>' +
     '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn" id="bRem">Remove from all</button><button type="button" class="btn pri" id="bAdd">Add to all</button></div>', sh => {
     bindPicks(sh.querySelector('#bTags'), () => picked, v => { picked = v; });
@@ -944,7 +1104,7 @@ function bulkTags() {
       if (!picked.length) { const er = sh.querySelector('#bErr'); er.textContent = 'Pick at least one tag.'; er.hidden = false; return; }
       const ids = [...picked];
       onCloseFn = null; closeSheet();
-      bulkChange(r => ({ ...r, t: add ? [...new Set([...(r.t || []), ...ids])] : (r.t || []).filter(x => !ids.includes(x)) }),
+      bulkChange(r => ({ ...r, t: add ? [...new Set([...(r.t || []), ...ids])] : (r.t || []).filter(x => !ids.includes(x)) }), null,
         (add ? 'Tags added to ' : 'Tags removed from ') + plural(n, 'session') + '.');
     };
     sh.querySelector('#bAdd').addEventListener('click', () => go(true));
@@ -952,12 +1112,13 @@ function bulkTags() {
   });
 }
 function bulkDelete() {
-  const list = selList(); if (!list.length) return;
-  confirmSheet('Delete ' + plural(list.length, 'session') + '?', 'You can undo it right after.', [{ label: 'Delete', cls: 'warn', fn: () => {
-    const before = list.map(r => ({ ...r }));
-    for (const r of list) Store.delSession(r.id);
+  const { ses, done } = selItems(), n = ses.length + done.length; if (!n) return;
+  confirmSheet('Delete ' + plural(n, 'record') + '?', 'You can undo it right after.', [{ label: 'Delete', cls: 'warn', fn: () => {
+    const bs = ses.map(r => ({ ...r })), bd = done.map(t => ({ ...t }));
+    for (const r of ses) Store.delSession(r.id);
+    for (const t of done) Store.delDone(t.id);
     ui.sel.clear(); ui.selLast = null;
-    toast('Deleted ' + plural(before.length, 'session') + '.', 'Undo', () => { for (const r of before) Store.putSession(r); toast('Sessions restored.'); });
+    toast('Deleted ' + plural(n, 'record') + '.', 'Undo', () => { for (const r of bs) Store.putSession(r); for (const t of bd) Store.putDone(t); toast('Records restored.'); });
   } }]);
 }
 
@@ -1064,11 +1225,26 @@ function drawData() {
 /* ---------- events ---------- */
 $('tree').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
+  const gh = b.closest('.ghead');
+  if (gh) { const g = gh.dataset.g; if (!g) return; if (b.dataset.act === 'gshut') { ui.gshut = ui.gshut || {}; ui.gshut[g] = !ui.gshut[g]; saveUI(); render(); } else showDetails(g); return; }
   const id = b.closest('.node').dataset.id;
   if (b.dataset.act === 'chev') { ui.open[id] = !ui.open[id]; saveUI(); render(); }
   else if (b.dataset.act === 'go') toggleActivity(id);
   else nodeMenu(id);
 });
+$('gtree').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.closest('.node').dataset.id;
+  if (b.dataset.act === 'chev') { ui.gclosed = ui.gclosed || {}; ui.gclosed[id] = !ui.gclosed[id]; saveUI(); render(); }
+  else if (b.dataset.act === 'det') showDetails(id);
+  else nodeMenu(id);
+});
+$('gfind').addEventListener('input', render);
+$('gKind').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; ui.gk = b.dataset.k; saveUI(); render(); });
+$('addCat').addEventListener('click', () => { if (guard()) editNode(null, { kind: 'group', nature: 'category' }); });
+$('addProj').addEventListener('click', () => { if (guard()) editNode(null, { kind: 'group', nature: 'project' }); });
+$('gArch').addEventListener('change', e => { ui.arch = e.target.checked; $('showArch').checked = ui.arch; saveUI(); render(); });
+$('gFin').addEventListener('change', e => { ui.fin = e.target.checked; $('showFin').checked = ui.fin; saveUI(); render(); });
 $('now').addEventListener('click', e => {
   const b = e.target.closest('[data-do]'); if (!b) return;
   const id = b.closest('.run').dataset.id;
@@ -1077,14 +1253,16 @@ $('now').addEventListener('click', e => {
 $('now').addEventListener('input', e => { const run = e.target.closest('.run'); if (run && e.target.classList.contains('rc')) patchRun(run.dataset.id, { c: e.target.value }); });
 document.addEventListener('click', e => {
   const s = e.target.closest('.ses');
-  if (s && !s.closest('.sheet')) { if (ui.sel && s.closest('#hist')) toggleSel(s.dataset.rid, e.shiftKey); else editSession(s.dataset.rid); return; }
+  if (s && !s.closest('.sheet')) { editSession(s.dataset.rid); return; }
+  const rc = e.target.closest('.rec[data-key]');
+  if (rc) { const k = rc.dataset.key; if (ui.sel) toggleSel(k, e.shiftKey); else if (k[0] === 's') editSession(k.slice(2)); else doneSheet(k.slice(2)); return; }
   const sd = e.target.closest('[data-selday]');
-  if (sd && ui.sel) { const rows = [...document.querySelectorAll('#hist .ses[data-day="' + sd.dataset.selday + '"]')].map(b => b.dataset.rid); const all = rows.every(id => ui.sel.has(id)); for (const id of rows) { if (all) ui.sel.delete(id); else ui.sel.add(id); } drawHist(); return; }
+  if (sd && ui.sel) { const rows = [...document.querySelectorAll('#hist .rec[data-day="' + sd.dataset.selday + '"]')].map(b => b.dataset.key); const all = rows.every(k => ui.sel.has(k)); for (const k of rows) { if (all) ui.sel.delete(k); else ui.sel.add(k); } drawHist(); return; }
   const n = e.target.closest('[data-note]'); if (n) { openNote(n.dataset.note); return; }
   const tg = e.target.closest('[data-tagid]'); if (tg) { editTag(tg.dataset.tagid); }
 });
 $('find').addEventListener('input', render);
-$('addNode').addEventListener('click', () => { if (guard()) chooseNew(null); });
+$('addNode').addEventListener('click', () => { if (guard()) editNode(null, { kind: 'activity' }); });
 $('showArch').addEventListener('change', e => { ui.arch = e.target.checked; saveUI(); render(); });
 $('showFin').addEventListener('change', e => { ui.fin = e.target.checked; saveUI(); render(); });
 
@@ -1117,12 +1295,13 @@ $('nq').addEventListener('input', e => { ui.nq = e.target.value; render(); });
 $('addNote').addEventListener('click', () => openNote(null, null));
 
 $('hAct').addEventListener('change', e => { ui.hAct = e.target.value; ui.hDays = 14; saveUI(); render(); });
+$('hType').addEventListener('change', e => { ui.hType = e.target.value; ui.hDays = 14; saveUI(); render(); });
 $('hAdd').addEventListener('click', () => editSession(null, { a: ui.hAct || null }));
 $('hSel').addEventListener('click', () => { ui.sel = new Set(); ui.selLast = null; drawHist(); });
 $('hBar').addEventListener('click', e => {
   const b = e.target.closest('[data-bulk]'); if (!b || b.disabled) return;
   const k = b.dataset.bulk;
-  if (k === 'all') { for (const x of document.querySelectorAll('#hist .ses')) ui.sel.add(x.dataset.rid); drawHist(); }
+  if (k === 'all') { for (const x of document.querySelectorAll('#hist .rec[data-key]')) ui.sel.add(x.dataset.key); drawHist(); }
   else if (k === 'act') bulkActivity();
   else if (k === 'tags') bulkTags();
   else if (k === 'del') bulkDelete();
@@ -1257,8 +1436,10 @@ $('csvSave').addEventListener('click', () => {
   const v = $('csvRange').value, n = now();
   const from = v === 'month' ? T.monthStart(n) : v === 'last30' ? T.addDays(T.dayStart(n), -29) : v === 'year' ? T.yearStart(n) : 0;
   const list = [...S.sessions.values()].filter(r => r.s >= from);
-  if (!list.length) { toast('No sessions in that period.'); return; }
-  download('time-tree-sessions-' + todayStr() + '.csv', T.sessionsCSV(list, S.nodes, S.tags), 'text/csv');
+  const withSes = new Set([...S.sessions.values()].filter(r => r.k).map(r => r.k));
+  const done = [...S.done.values()].filter(t => t.done >= from && !withSes.has(t.id));
+  if (!list.length && !done.length) { toast('No records in that period.'); return; }
+  download('time-tree-records-' + todayStr() + '.csv', T.recordsCSV(list, done, S.nodes, S.tags), 'text/csv');
 });
 
 /* ---------- installing and updating ---------- */
@@ -1286,13 +1467,15 @@ try {
 } catch (e) { /* keep icons as they are */ }
 
 /* ---------- routing and start ---------- */
-const VIEWS = ['track', 'tasks', 'notes', 'history', 'totals', 'data'];
+const VIEWS = ['track', 'groups', 'tasks', 'history', 'notes', 'totals', 'data'];
 function route() {
   const h = location.hash.slice(1);
   ui.view = VIEWS.includes(h) ? h : 'track';
   if (ui.view !== 'history') ui.sel = null;
   for (const v of VIEWS) $('v-' + v).hidden = v !== ui.view;
   for (const a of document.querySelectorAll('.tabs a')) { if (a.dataset.v === ui.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  const curTab = document.querySelector('.tabs a[aria-current=page]');
+  if (curTab) { const nav = curTab.parentElement; const l = curTab.offsetLeft, r = l + curTab.offsetWidth; if (l < nav.scrollLeft || r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = l - 16; }
   render();
 }
 addEventListener('hashchange', route);

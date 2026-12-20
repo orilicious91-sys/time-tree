@@ -53,9 +53,9 @@ textarea{min-height:96px;resize:vertical}
 .sync::before{content:"";width:8px;height:8px;border-radius:50%;background:#9fb7c7}
 .sync.ok::before{background:#5fd08f}.sync.saving::before{background:#ffc845}.sync.off::before{background:#ff8f77}
 .tabs{display:flex;gap:2px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
-.tabs a{color:#fff;text-decoration:none;font-weight:600;padding:11px 14px;border-radius:12px 12px 0 0;opacity:.8;white-space:nowrap}
+.tabs a{flex:none;color:#fff;text-decoration:none;font-weight:600;padding:11px 14px;border-radius:12px 12px 0 0;opacity:.8;white-space:nowrap}
 .tabs a[aria-current=page]{background:var(--bg);color:var(--ink);opacity:1}
-@media(max-width:480px){.tabs a{padding:10px 10px;font-size:15px}.top h1{font-size:26px}}
+@media(max-width:480px){.tabs a{padding:10px 9px;font-size:15px}.top h1{font-size:26px}}
 .banner{background:color-mix(in srgb,var(--sea2) 14%,var(--bg));border-radius:14px;padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .banner p{margin:0;flex:1 1 260px}
 </style>
@@ -63,10 +63,11 @@ textarea{min-height:96px;resize:vertical}
   <div class="in">
     <div class="bar"><h1>Time tree</h1><span id="sync" class="sync">Loading…</span></div>
     <nav class="tabs" aria-label="Views">
-      <a href="#track" data-v="track">Track</a>
+      <a href="#track" data-v="track">Activities</a>
+      <a href="#groups" data-v="groups">Groups</a>
       <a href="#tasks" data-v="tasks">Tasks</a>
+      <a href="#history" data-v="history">Records</a>
       <a href="#notes" data-v="notes">Notes</a>
-      <a href="#history" data-v="history">History</a>
       <a href="#totals" data-v="totals">Totals</a>
       <a href="#data" data-v="data">Data</a>
     </nav>
@@ -122,13 +123,13 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
     <div>
       <div id="now" class="now" aria-live="polite"></div>
       <div class="tools">
-        <input id="find" type="search" placeholder="Find a group or activity" aria-label="Find a group or activity">
-        <button id="addNode" class="btn pri" type="button">Add</button>
+        <input id="find" type="search" placeholder="Find an activity" aria-label="Find an activity">
+        <button id="addNode" class="btn pri" type="button">Add an activity</button>
       </div>
       <div id="tree" class="tree"></div>
       <div class="opts">
         <label class="chk"><input type="checkbox" id="showArch"> Show archived</label>
-        <label class="chk"><input type="checkbox" id="showFin"> Show finished projects</label>
+        <label class="chk"><input type="checkbox" id="showFin"> Show activities of finished projects</label>
       </div>
     </div>
     <aside>
@@ -138,7 +139,29 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
   </div>
 </section>
 
+<section id="v-groups" class="view" hidden>
+  <div class="tools">
+    <input id="gfind" type="search" placeholder="Find a group" aria-label="Find a group">
+    <button id="addCat" class="btn" type="button">Add a category</button>
+    <button id="addProj" class="btn pri" type="button">Add a project</button>
+  </div>
+  <div class="seg" id="gKind" role="group" aria-label="Show">
+    <button type="button" data-k="">All groups</button><button type="button" data-k="category">Categories</button><button type="button" data-k="project">Projects</button>
+  </div>
+  <p class="hint">A category is a permanent area, like Cooking or Health. A project has a beginning and an end, and planned dates. Tap a group for its details, tasks and notes.</p>
+  <div class="thead"><span>Group</span><span>This week</span></div>
+  <div id="gtree" class="tree"></div>
+  <div class="opts">
+    <label class="chk"><input type="checkbox" id="gArch"> Show archived</label>
+    <label class="chk"><input type="checkbox" id="gFin"> Show finished projects</label>
+  </div>
+</section>
+
 <style>
+.ghead{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);background:var(--soft);padding:0 4px 0 0}
+.ghead .chev{width:40px;min-height:44px;border:0;background:none;display:grid;place-items:center;color:var(--mut);flex:none;padding:0}
+.ghead .gname{flex:1;display:flex;align-items:center;gap:8px;min-height:44px;border:0;background:none;text-align:start;font-weight:700;font-size:14px;color:var(--mut);padding:0;overflow-wrap:anywhere}
+.thead{display:flex;justify-content:space-between;font-size:13px;font-weight:700;color:var(--mut);padding:0 52px 4px 44px;text-transform:uppercase;letter-spacing:.04em}
 .qadd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:10px}
 .qadd .more{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .qadd .more select{flex:1 1 220px;width:auto}
@@ -219,20 +242,50 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
 .ses[aria-pressed=true] .box{background:var(--sea2);border-color:var(--sea2)}
 .ses[aria-pressed=true] .box::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
 .day .dr{display:flex;gap:10px;align-items:center}
+.rec{display:grid;width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:start;padding:9px 6px;gap:3px 12px;align-items:center;
+  grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"bx ic nm du" "bx ic tm tm" "bx ic ex ex"}
+button.rec:hover{background:var(--soft)}
+.rec .box{grid-area:bx;width:0;height:0;overflow:hidden}
+.rec .ico{grid-area:ic;align-self:start}
+.rec .nm{grid-area:nm;font-weight:600;overflow-wrap:anywhere}
+.rec .nm small{display:block;font-weight:500;color:var(--mut);font-size:13px}
+.rec .tm{grid-area:tm;color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
+.rec .du{grid-area:du;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:end}
+.rec .ex{grid-area:ex;font-size:14px;color:var(--mut);overflow-wrap:anywhere}
+.rec .ex:empty{display:none}
+.rec .ty{grid-area:ty;display:none}
+.ty,.ty2{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:1px 8px;line-height:1.5}
+.t-task{background:color-mix(in srgb,var(--coral) 20%,transparent);color:var(--coralink)}
+.t-act{background:color-mix(in srgb,var(--sea2) 18%,transparent);color:light-dark(var(--sea2),#9fd3f5)}
+.rhead{display:none}
+.selmode .rec .box{width:22px;height:22px;border:2px solid var(--mut);border-radius:6px;display:grid;place-items:center;align-self:start;margin-top:8px}
+.rec[aria-pressed=true]{background:color-mix(in srgb,var(--sea2) 16%,var(--bg))}
+.rec[aria-pressed=true] .box{background:var(--sea2);border-color:var(--sea2)}
+.rec[aria-pressed=true] .box::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+@media(min-width:760px){
+  .rec{grid-template-columns:auto 84px auto minmax(0,1.4fr) 150px 82px minmax(0,1.3fr);grid-template-areas:"bx ty ic nm tm du ex"}
+  .rec .ty{display:inline-block;justify-self:start}
+  .rec .ty2{display:none}
+  .rec .ex:empty{display:block}
+  .rhead{display:grid;font-size:12px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;padding-top:0;padding-bottom:6px}
+  .rhead .ty{background:none;padding:0;font-size:12px}
+  .rhead>span{font-weight:700!important;font-size:12px!important;color:var(--mut)!important}
+}
 .selbar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--bg);border-top:1px solid var(--line);padding:10px 4px calc(10px + env(safe-area-inset-bottom));margin-top:12px;box-shadow:0 -10px 24px rgba(0,0,0,.14)}
 .selbar b{margin-right:auto;font-size:16px;font-variant-numeric:tabular-nums}
 .ses .sc{grid-column:2/-1;font-size:14px;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 </style>
 <section id="v-history" class="view" hidden>
   <div class="row">
-    <select id="hAct" aria-label="Show sessions of"></select>
+    <select id="hAct" aria-label="Show records of"></select>
+    <select id="hType" aria-label="Type of records"><option value="">All types</option><option value="activity">Activities</option><option value="task">Tasks</option></select>
     <button id="hAdd" class="btn pri" type="button">Add a session</button>
     <button id="hSel" class="btn" type="button">Select</button>
   </div>
-  <p class="hint" id="hSelHelp" hidden>Tap sessions to select them. On a computer, Shift-click selects everything between two sessions.</p>
+  <p class="hint" id="hSelHelp" hidden>Tap records to select them. On a computer, Shift-click selects everything between two records.</p>
   <div id="hist"></div>
   <button id="hMore" class="btn" type="button" hidden>Show older days</button>
-  <div id="hBar" class="selbar" role="toolbar" aria-label="Selected sessions" hidden></div>
+  <div id="hBar" class="selbar" role="toolbar" aria-label="Selected records" hidden></div>
 </section>
 
 <style>
@@ -311,9 +364,9 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
     </div>
     <div class="card">
       <h2>Export for Notion</h2>
-      <p>A CSV file with one row per session: activity, its full path, task, date, start, end, duration, comment and tags. In Notion, import it as a new database or merge it into one.</p>
-      <select id="csvRange" aria-label="Sessions to export">
-        <option value="all">All sessions</option>
+      <p>A CSV file with one row per record. The Type column says whether it’s an activity or a task: sessions of activities, sessions of tasks with a timer, and tasks you ticked off. It also has the activity, its full path, the task, date, start, end, duration, comment and tags. In Notion, import it as a new database or merge it into one.</p>
+      <select id="csvRange" aria-label="Records to export">
+        <option value="all">All records</option>
         <option value="month">This month</option>
         <option value="last30">Last 30 days</option>
         <option value="year">This year</option>
@@ -349,6 +402,17 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 .sheet input[aria-invalid=true]{border-color:var(--coral);box-shadow:0 0 0 1px var(--coral)}
 .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-weight:400}
 .quick .btn.sm{padding:0 10px;font-weight:600}
+.tbtn{display:block;width:100%;min-height:48px;margin-top:4px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);font-size:20px;font-weight:700;text-align:start;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.tbtn[aria-expanded=true]{border-color:var(--focus);box-shadow:0 0 0 2px var(--focus)}
+.tline{display:flex;gap:8px;align-items:flex-end}.tline .tbtn{flex:1}.tline .btn{flex:none;min-height:48px}
+.tpanel{border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 14px;background:var(--soft);font-weight:400}
+.tph{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}.tph span{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.tpl{font-size:13px;font-weight:700;color:var(--mut);margin:8px 0 4px;text-transform:uppercase;letter-spacing:.04em}
+.tgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.tgrid button{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-weight:700;font-size:16px;font-variant-numeric:tabular-nums;padding:0}
+.tgrid button:hover{border-color:var(--sea2)}
+.tgrid button[aria-pressed=true]{background:light-dark(var(--sea),#7cc4ef);color:light-dark(#fff,#06121b);border-color:transparent}
+.tpq{margin-top:10px}.tpq [data-tpdone]{margin-left:auto}
 .when{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
 .when label.f{flex:1 1 200px}
 .when .quick{margin:0 0 12px}
