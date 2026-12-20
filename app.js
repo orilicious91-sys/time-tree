@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -301,6 +301,7 @@ function nodeMenu(id) {
   items.push(['Details, tasks and notes', () => showDetails(id)]);
   items.push(['Add a task', () => editTask(null, { a: id })]);
   items.push(['Add inside…', () => chooseNew(id)]);
+  if (isGroup(a)) items.push(['Choose its activities', () => chooseActivities(id)], ['Choose its tasks', () => chooseTasks(id)]);
   items.push(['Add a note', () => openNote(null, { link: id })]);
   items.push(['Edit', () => editNode(id)]);
   if (isProject(a)) items.push([a.finished ? 'Reopen the project' : 'Mark the project as finished', () => Store.putNode({ ...a, finished: a.finished ? null : now() })]);
@@ -323,6 +324,62 @@ function planLine(n) {
   return bits.join(' · ');
 }
 
+/* ---------- choosing a category's or project's activities and tasks ---------- */
+function pickSheet(title, hint, items, chosen, onSave, back) {
+  openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><p class="hint">' + esc(hint) + '</p>' +
+    (items.length > 6 ? '<input type="search" class="pkq" placeholder="Find" aria-label="Find in the list">' : '') +
+    '<div class="pklist">' + items.map(it => '<label class="pk" style="--d:' + Math.min(it.depth || 0, 6) + '" data-q="' + esc((it.label + ' ' + (it.sub || '')).toLowerCase()) + '">' +
+      '<input type="checkbox" value="' + esc(it.id) + '"' + (chosen.has(it.id) ? ' checked' : '') + '>' + (it.icon || '') +
+      '<span><b>' + esc(it.label) + '</b>' + (it.sub ? '<small>' + esc(it.sub) + '</small>' : '') + '</span></label>').join('') + '</div>' +
+    (items.length ? '' : '<p class="empty">Nothing to choose from yet.</p>') +
+    '<p class="hint" id="pkCount" aria-live="polite"></p>' +
+    '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="pkSave">Save</button></div>', sh => {
+    const count = () => { sh.querySelector('#pkCount').textContent = sh.querySelectorAll('.pk input:checked').length + ' chosen'; };
+    count();
+    sh.querySelector('.pklist').addEventListener('change', count);
+    const fq = sh.querySelector('.pkq');
+    if (fq) fq.addEventListener('input', () => { const t = fq.value.trim().toLowerCase(); for (const l of sh.querySelectorAll('.pk')) l.hidden = !!t && !l.dataset.q.includes(t); });
+    sh.querySelector('#pkSave').addEventListener('click', () => {
+      const set = new Set([...sh.querySelectorAll('.pk input:checked')].map(x => x.value));
+      onCloseFn = null; closeSheet(); onSave(set); if (back) back();
+    });
+  }, { noFocus: true, onClose: back ? (replaced => { if (!replaced) back(); }) : null });
+}
+const insideOf = (id, gid) => { let x = S.nodes.get(id); const seen = new Set(); while (x && !seen.has(x.id)) { seen.add(x.id); if (x.parent === gid) return true; x = x.parent ? S.nodes.get(x.parent) : null; } return false; };
+function chooseActivities(gid, back) {
+  const g = S.nodes.get(gid); if (!g || !isGroup(g)) return;
+  const acts = nodes().filter(a => !isGroup(a)).sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')));
+  const items = acts.map(a => { const p = path(a.id); p.pop(); return { id: a.id, label: a.name, icon: ico(a, true), sub: (insideOf(a.id, gid) ? 'In ' : 'Now in ') + (p.length ? p.join(' › ') : 'no group') + (a.arch ? ' · archived' : '') }; });
+  const was = new Set(acts.filter(a => insideOf(a.id, gid)).map(a => a.id));
+  pickSheet('Activities of ' + g.name, 'Tick the activities that belong to this ' + (isProject(g) ? 'project' : 'category') + '. A ticked activity moves here from wherever it is now; an unticked one moves out to “Not in a group”. Sub-activities move with their activity.', items, was, now => {
+    const before = [];
+    const willIn = id => now.has(id);
+    for (const a of acts) {
+      const p = S.nodes.get(a.parent), parentAct = p && !isGroup(p);
+      if (!was.has(a.id) && willIn(a.id)) { if (parentAct && willIn(p.id)) continue; before.push({ ...a }); Store.putNode({ ...a, parent: gid, o: nextOrder(gid) }); }
+      else if (was.has(a.id) && !willIn(a.id)) { if (parentAct && !willIn(p.id)) continue; before.push({ ...a }); Store.putNode({ ...a, parent: null, o: nextOrder(null) }); }
+    }
+    if (before.length) toast(plural(before.length, 'activity', 'activities') + ' moved.', 'Undo', () => { for (const a of before) Store.putNode(a); toast('Moves undone.'); });
+  }, back);
+}
+function chooseTasks(gid, back) {
+  const g = S.nodes.get(gid); if (!g || !isGroup(g)) return;
+  const kids = taskKids(), out = [];
+  const walk = (p, d) => { for (const t of kids.get(p) || []) { out.push([t, d]); walk(t.id, d + 1); } };
+  walk('', 0);
+  const linked = t => t.a && (t.a === gid || insideOf(t.a, gid));
+  const items = out.map(([t, d]) => ({ id: t.id, label: t.title, depth: d, sub: (linked(t) ? 'In ' : 'Now in ') + (t.a ? path(t.a).join(' › ') : 'nothing') + (t.timed ? ' · ⏱ timed' : '') }));
+  const was = new Set(out.filter(([t]) => linked(t)).map(([t]) => t.id));
+  pickSheet('Tasks of ' + g.name, 'Tick the tasks that belong to this ' + (isProject(g) ? 'project' : 'category') + '. A ticked task is attached here (tasks already attached to one of its activities stay there); an unticked one no longer belongs to anything.', items, was, now => {
+    const before = [];
+    for (const [t] of out) {
+      if (!was.has(t.id) && now.has(t.id)) { before.push({ ...t }); Store.putTask({ ...t, a: gid }); }
+      else if (was.has(t.id) && !now.has(t.id)) { before.push({ ...t }); Store.putTask({ ...t, a: null }); }
+    }
+    if (before.length) toast(plural(before.length, 'task') + ' changed.', 'Undo', () => { for (const t of before) Store.putTask(t); toast('Changes undone.'); });
+  }, back);
+}
+
 function showDetails(id) {
   const a = S.nodes.get(id); if (!a) return;
   openSheet(detailsHTML(id), sh => {
@@ -340,9 +397,21 @@ function showDetails(id) {
       else if (d === 'play') toggleTaskTimer(x);
       else if (d === 'task') editTask(x, null, back);
       else if (d === 'menu') nodeMenu(id);
+      else if (d === 'pickacts') chooseActivities(id, back);
+      else if (d === 'picktasks') chooseTasks(id, back);
+      else if (d === 'actgo') toggleActivity(x);
     });
   }, { noFocus: true });
   detailsId = id;
+}
+function groupActs(gid, kids) {
+  const run = new Set(runList().filter(t => !t.k).map(t => t.a));
+  const list = [...T.descendants(gid, kids)].map(x => S.nodes.get(x)).filter(a => a && !isGroup(a) && !a.arch)
+    .sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')));
+  if (!list.length) return '<p class="hint">No activities in it yet.</p>';
+  return list.map(a => { const sub = []; let x = S.nodes.get(a.parent); const seen = new Set(); while (x && x.id !== gid && !seen.has(x.id)) { seen.add(x.id); sub.unshift(x.name); x = S.nodes.get(x.parent); }
+    return '<button type="button" class="nlink dact" data-do="actgo" data-id="' + esc(a.id) + '">' + ico(a, true) + '<span><b>' + esc(a.name) + '</b>' + (sub.length ? '<small>' + esc(sub.join(' › ')) + '</small>' : '') + '</span>' +
+      '<span class="go' + (run.has(a.id) ? ' on' : '') + '">' + (run.has(a.id) ? '■ Stop' : '▶ Start') + '</span></button>'; }).join('');
 }
 function detailsHTML(id) {
   const a = S.nodes.get(id);
@@ -366,7 +435,8 @@ function detailsHTML(id) {
     '<div class="btns" style="justify-content:flex-start;margin-top:0">' + (isGroup(a) ? '' : '<button type="button" class="btn ' + (running ? 'hot' : 'pri') + '" data-do="timer">' + (running ? 'Stop the timer' : 'Start the timer') + '</button>') +
     (isProject(a) ? '<button type="button" class="btn" data-do="finish">' + (a.finished ? 'Reopen' : 'Mark as finished') + '</button>' : '') +
     '<button type="button" class="btn" data-do="edit">Edit</button><button type="button" class="btn" data-do="menu" aria-label="More options">' + dotsSVG + '</button></div>' +
-    '<div class="dsec">Tasks <button type="button" class="btn sm" data-do="addtask">Add a task</button></div>' +
+    (isGroup(a) ? '<div class="dsec">Activities <button type="button" class="btn sm" data-do="pickacts">Choose activities</button></div>' + groupActs(id, kids) : '') +
+    '<div class="dsec">Tasks <span class="dbtns">' + (isGroup(a) ? '<button type="button" class="btn sm" data-do="picktasks">Choose tasks</button>' : '') + '<button type="button" class="btn sm" data-do="addtask">Add a task</button></span></div>' +
     (open.length ? open.sort((x, y) => (x.o || 0) - (y.o || 0)).map(t => taskRow(t, 0, tt, false)).join('') : '<p class="hint">No open tasks.</p>') +
     '<div class="dsec">Notes <button type="button" class="btn sm" data-do="addnote">Add a note</button></div>' +
     (notes.length ? notes.map(x => '<button type="button" class="nlink" data-do="note" data-id="' + esc(x.id) + '"><b>' + esc(x.title || 'Untitled note') + '</b><small>' + esc(T.notePreview(x.body, 90)) + '</small></button>').join('') : '<p class="hint">No notes linked here yet.</p>') +

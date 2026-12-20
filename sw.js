@@ -1,7 +1,7 @@
 /* Time tree service worker: keeps the app on the device so it opens without internet.
    Change VERSION whenever you upload new app files, so devices pick up the update.
    Requests to GitHub (your data) are never stored here: they always go to GitHub. */
-const VERSION = 'time-tree-1.4.0';
+const VERSION = 'time-tree-1.5.0';
 const CDN = 'time-tree-cdn-1';
 const SHELL = ['./', 'index.html', 'app.js', 'store.js', 'logic.js', 'qr.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
