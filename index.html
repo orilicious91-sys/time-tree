@@ -63,8 +63,8 @@ textarea{min-height:96px;resize:vertical}
   <div class="in">
     <div class="bar"><h1>Time tree</h1><span id="sync" class="sync">Loading…</span></div>
     <nav class="tabs" aria-label="Views">
-      <a href="#track" data-v="track">Activities</a>
       <a href="#groups" data-v="groups">Groups</a>
+      <a href="#track" data-v="track">Activities</a>
       <a href="#tasks" data-v="tasks">Tasks</a>
       <a href="#history" data-v="history">Records</a>
       <a href="#notes" data-v="notes">Notes</a>
@@ -125,8 +125,11 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
       <div class="tools">
         <input id="find" type="search" placeholder="Find an activity" aria-label="Find an activity">
         <button id="addNode" class="btn pri" type="button">Add an activity</button>
+        <button id="aSelBtn" class="btn" type="button">Select</button>
       </div>
+      <p class="hint" id="aSelHelp" hidden>Tap activities to select them. On a computer, Shift-click selects everything between two activities.</p>
       <div id="tree" class="tree"></div>
+      <div id="aBar" class="selbar" role="toolbar" aria-label="Selected activities" hidden></div>
       <div class="opts">
         <label class="chk"><input type="checkbox" id="showArch"> Show archived</label>
         <label class="chk"><input type="checkbox" id="showFin"> Show activities of finished projects</label>
@@ -194,8 +197,11 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
   <div class="tools">
     <select id="tFilter" aria-label="Show tasks of" style="flex:1 1 220px;width:auto"></select>
     <label class="chk"><input type="checkbox" id="showDone"> Show finished tasks</label>
+    <button id="kSelBtn" class="btn" type="button">Select</button>
   </div>
+  <p class="hint" id="kSelHelp" hidden>Tap tasks to select them. On a computer, Shift-click selects everything between two tasks.</p>
   <div id="tlist"></div>
+  <div id="kBar" class="selbar" role="toolbar" aria-label="Selected tasks" hidden></div>
   <div id="tdone"></div>
 </section>
 
@@ -507,6 +513,33 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 .pk span{min-width:0}.pk b{display:block;overflow-wrap:anywhere}.pk small{display:block;color:var(--mut);font-size:13px}
 .pk:has(input:checked){background:color-mix(in srgb,var(--sea2) 12%,transparent)}
 .pkq{margin-top:4px}
+.icbtn{border:0;background:none;padding:0;border-radius:14px;cursor:pointer;flex:none}
+.icbtn:hover .ico{box-shadow:0 0 0 3px var(--focus)}
+.icbox{width:min(440px,100%)}
+.ichead{display:flex;gap:8px;padding:12px 14px 4px}.ichead input{flex:1}
+.iccol{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 14px 0;font-size:13px;font-weight:700;color:var(--mut)}
+.iccol span{margin-right:4px}
+.iccol button{width:24px;height:24px;border-radius:50%;border:2px solid transparent;padding:0}
+.iccol button[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ink)}
+.iccats{display:flex;gap:6px;overflow-x:auto;padding:8px 14px;scrollbar-width:thin}
+.iccats .btn.sm{flex:none;min-height:34px;padding:0 10px;font-size:13px}
+.iclist{height:min(44vh,380px);overflow:auto;padding:0 14px 8px;position:relative;border-top:1px solid var(--line)}
+.iclist h4{position:sticky;top:0;z-index:1;background:var(--bg);margin:0;padding:10px 0 4px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.icgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:2px}
+.icgrid button{aspect-ratio:1;min-height:44px;border:0;border-radius:10px;background:none;font-size:26px;line-height:1;display:grid;place-items:center;padding:0}
+.icgrid button:hover,.icgrid button:focus-visible{background:var(--soft)}
+.icgrid button[aria-pressed=true]{background:color-mix(in srgb,var(--sea2) 24%,transparent)}
+.icgrid .mi{font-size:26px;max-width:none;color:var(--icc)}
+.icgrid .mif{display:none;font-size:15px;font-weight:800;color:var(--icc)}
+.nomi .icgrid .mif{display:inline}
+.pkall{display:flex;gap:6px;margin-top:8px}
+.node .hit .box,.task .ksel .box{width:22px;height:22px;flex:none;border:2px solid var(--mut);border-radius:6px;display:grid;place-items:center}
+.node .hit[aria-pressed=true]{background:color-mix(in srgb,var(--sea2) 16%,transparent)}
+.node .hit[aria-pressed=true] .box,.task .ksel[aria-pressed=true] .box{background:var(--sea2);border-color:var(--sea2)}
+.node .hit[aria-pressed=true] .box::after,.task .ksel[aria-pressed=true] .box::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+.aselmode .node .more{visibility:hidden}
+.task[aria-selected=true]{background:color-mix(in srgb,var(--sea2) 14%,transparent)}
+.ghead .btn.sm{margin-left:auto;flex:none}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;max-width:min(560px,calc(100% - 32px));z-index:20;font-weight:600;display:flex;gap:12px;align-items:center}
 .toast button{background:var(--bg);color:var(--ink);border:0;border-radius:10px;min-height:36px;padding:0 12px;font-weight:700;flex:none}
 </style>
@@ -515,6 +548,7 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 
 <script src="qr.js"></script>
 <script src="logic.js"></script>
+<script src="icons.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>
 </body>
