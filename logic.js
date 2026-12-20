@@ -66,6 +66,38 @@
     const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
     return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime() : NaN;
   }
+  // A typed time of day: "8", "8:30", "830", "0830", "8h30", "8.30", "20:15:05", "8:30 pm". Returns {h, m, s} or null.
+  function parseTime(v) {
+    let t = String(v || '').trim().toLowerCase();
+    if (!t) return null;
+    let pm = null;
+    const ap = t.match(/\s*([ap])\.?\s*m?\.?$/);
+    if (ap && /\d/.test(t.slice(0, ap.index))) { pm = ap[1] === 'p'; t = t.slice(0, ap.index).trim(); }
+    let h, m = 0, sec = 0, x;
+    if ((x = t.match(/^(\d{1,2})(?:\s*[:h.,]\s*(\d{1,2})(?:\s*[:.,m]\s*(\d{1,2})\s*s?)?\s*(?:m|min)?)?\s*h?$/))) { h = +x[1]; m = x[2] != null ? +x[2] : 0; sec = x[3] != null ? +x[3] : 0; }
+    else if ((x = t.match(/^(\d{1,2})\s+(\d{2})$/))) { h = +x[1]; m = +x[2]; }
+    else if ((x = t.match(/^\d{3,4}$/))) { const d = x[0].padStart(4, '0'); h = +d.slice(0, 2); m = +d.slice(2); }
+    else if ((x = t.match(/^\d{5,6}$/))) { const d = x[0].padStart(6, '0'); h = +d.slice(0, 2); m = +d.slice(2, 4); sec = +d.slice(4); }
+    else return null;
+    if (pm !== null) { if (h < 1 || h > 12) return null; h = h % 12 + (pm ? 12 : 0); }
+    if (h > 23 || m > 59 || sec > 59) return null;
+    return { h, m, s: sec };
+  }
+  // A typed length of time: "45" (minutes), "1h30", "1h 30m", "1.5h", "1:30", "45m", "30m 00s". Returns milliseconds, or NaN.
+  function parseDur(v) {
+    const t = String(v || '').trim().toLowerCase().replace(/,/g, '.');
+    if (!t) return NaN;
+    let x;
+    if ((x = t.match(/^\d+(?:\.\d+)?$/))) return Math.round(+x[0] * 60000);
+    if ((x = t.match(/^(\d{1,3}):(\d{1,2})(?::(\d{1,2}))?$/))) return ((+x[1] * 60 + +x[2]) * 60 + +(x[3] || 0)) * 1000;
+    x = t.match(/^(?:(\d+(?:\.\d+)?)\s*h[a-z]*)?\s*(?:(\d+)\s*(?:m(?:in[a-z]*)?)?)?\s*(?:(\d+)\s*s[a-z]*)?$/);
+    if (!x || (x[1] == null && x[2] == null && x[3] == null)) return NaN;
+    return Math.round(((+(x[1] || 0) * 60 + +(x[2] || 0)) * 60 + +(x[3] || 0)) * 1000);
+  }
+  const fmtHM = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  // The same day as `ms`, at the time `t` ({h, m, s}).
+  function atTime(ms, t) { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), t.h, t.m, t.s || 0).getTime(); }
+
   // Dates without a time are kept as "YYYY-MM-DD" text, read as local days.
   const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
   const dateMs = v => { if (!isDate(v)) return NaN; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
@@ -328,6 +360,6 @@
   const TT = { PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
-    escHTML, renderNote, toggleCheck, notePreview };
+    escHTML, renderNote, toggleCheck, notePreview, parseTime, parseDur, fmtHM, atTime };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

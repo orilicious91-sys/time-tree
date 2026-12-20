@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -18,9 +18,10 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'))
 const ui = { view: 'track', open: {}, topen: {}, tclosed: {}, arch: false, fin: false, hAct: '', hDays: 14, range: 'today', from: '', to: '',
   tFilter: '', showDone: false, doneN: 40, nq: '', qAct: '', qTimed: false };
 try { Object.assign(ui, JSON.parse(localStorage.getItem('time-tree.ui') || '{}')); } catch (e) { /* defaults */ }
+ui.sel = null; ui.selLast = null;
 ui.view = 'track'; ui.hDays = 14; ui.doneN = 40;
 let uiT = 0;
-const saveUI = () => { clearTimeout(uiT); uiT = setTimeout(() => { try { localStorage.setItem('time-tree.ui', JSON.stringify(ui)); } catch (e) { /* ignore */ } }, 400); };
+const saveUI = () => { clearTimeout(uiT); uiT = setTimeout(() => { try { const { sel, selLast, ...keep } = ui; localStorage.setItem('time-tree.ui', JSON.stringify(keep)); } catch (e) { /* ignore */ } }, 400); };
 
 /* ---------- small helpers ---------- */
 let toastT = 0, toastFn = null;
@@ -101,7 +102,11 @@ function closeSheet() {
   if ($('modal').hidden && lastFocus && lastFocus.isConnected && lastFocus.focus) lastFocus.focus();
 }
 $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeSheet(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('modal').hidden) closeSheet(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('modal').hidden) closeSheet();
+  else if (ui.sel) { ui.sel = null; drawHist(); }
+});
 
 function confirmSheet(title, text, buttons, back) {
   openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><p>' + esc(text) + '</p><div class="btns"><button type="button" class="btn" data-x>Cancel</button>' +
@@ -451,6 +456,13 @@ function bindPicks(box, get, set) {
   });
 }
 
+const DURS = [[15, '15m'], [30, '30m'], [45, '45m'], [60, '1h'], [90, '1h 30m'], [120, '2h']];
+const TIME_HELP = 'Type a time like 8:30, 830 or 8h30.';
+// A length for the duration field: "45m", "1h 30m", or with seconds when there are some.
+function durText(ms) {
+  const t = Math.round(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
+  return [h ? h + 'h' : '', m ? m + 'm' : '', sec ? sec + 's' : ''].filter(Boolean).join(' ') || '0m';
+}
 function editSession(id, preset) {
   if (!guard()) return;
   const r = id ? S.sessions.get(id) : null;
@@ -458,30 +470,85 @@ function editSession(id, preset) {
   const n = now();
   const cur = r ? { ...r } : { a: (preset && preset.a) || null, k: null, kt: '', s: n - 30 * 60000, e: n, c: '', t: [] };
   let tags = [...(cur.t || [])];
+  let s = cur.s, e = cur.e;
+  const long = e - s >= T.DAY; // a session of a day or more keeps full date-and-time fields
+  const timeHTML = long
+    ? '<div class="two"><label class="f">Start<input type="datetime-local" step="1" id="sSL" value="' + T.toLocalInput(s) + '"></label>' +
+      '<label class="f">End<input type="datetime-local" step="1" id="sEL" value="' + T.toLocalInput(e) + '"></label></div>'
+    : '<div class="when"><label class="f">Date<input type="date" id="sD" value="' + T.dayKey(s) + '"></label>' +
+      '<div class="quick"><button type="button" class="btn sm" data-day="0">Today</button><button type="button" class="btn sm" data-day="1">Yesterday</button></div></div>' +
+      '<div class="two keep"><div class="f"><label for="sS">Start</label><input type="text" id="sS" inputmode="decimal" autocomplete="off" spellcheck="false" value="' + T.fmtHM(s) + '">' +
+      '<div class="quick"><button type="button" class="btn sm" data-n="s-5" aria-label="Start 5 minutes earlier">−5 min</button><button type="button" class="btn sm" data-n="s5" aria-label="Start 5 minutes later">+5 min</button></div></div>' +
+      '<div class="f"><label for="sE">End</label><input type="text" id="sE" inputmode="decimal" autocomplete="off" spellcheck="false" value="' + T.fmtHM(e) + '">' +
+      '<div class="quick"><button type="button" class="btn sm" data-n="e-5" aria-label="End 5 minutes earlier">−5 min</button><button type="button" class="btn sm" data-n="e5" aria-label="End 5 minutes later">+5 min</button><button type="button" class="btn sm" data-n="now">Now</button></div></div></div>' +
+      '<div class="f"><label for="sDu">Duration</label><input type="text" id="sDu" autocomplete="off" spellcheck="false" value="' + durText(e - s) + '">' +
+      '<div class="quick">' + DURS.map(([m, l]) => '<button type="button" class="btn sm" data-dur="' + m + '">' + l + '</button>').join('') + '</div></div>';
   openSheet('<h3 id="sheetTitle">' + (r ? 'Edit session' : 'Add a session') + '</h3><form novalidate>' +
     '<label class="f">Activity<select id="sAct">' + nodeOptions(cur.a || '', { top: 'No activity' }) + '</select></label>' +
     (cur.k ? '<p class="hint">Task: ' + esc(cur.kt || 'a task') + '</p>' : '') +
-    '<div class="two"><label class="f">Start<input type="datetime-local" step="1" id="sS" value="' + T.toLocalInput(cur.s) + '"></label>' +
-    '<label class="f">End<input type="datetime-local" step="1" id="sE" value="' + T.toLocalInput(cur.e) + '"></label></div>' +
-    '<p class="hint" id="sDur"></p>' +
+    timeHTML + '<p class="hint" id="sSum" aria-live="polite"></p>' +
     '<label class="f">Comment<textarea id="sC"></textarea></label>' +
     '<div class="f">Tags<div id="sTags">' + tagPicks(tags) + '</div></div>' +
     '<p class="err" id="sErr" hidden></p>' +
     '<div class="btns">' + (r ? '<button type="button" class="btn warn left" id="sDel">Delete</button>' : '') +
     '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (r ? 'Save' : 'Add') + '</button></div></form>', sh => {
-    const q = s => sh.querySelector(s);
+    const q = x => sh.querySelector(x);
     q('#sC').value = cur.c || '';
     bindPicks(q('#sTags'), () => tags, v => { tags = v; });
-    const upd = () => { const s = T.fromLocalInput(q('#sS').value), e = T.fromLocalInput(q('#sE').value); q('#sDur').textContent = Number.isFinite(s) && Number.isFinite(e) && e >= s ? 'Duration: ' + T.fmtDur(e - s) : ''; };
-    upd(); q('#sS').addEventListener('input', upd); q('#sE').addEventListener('input', upd);
     if (r) q('#sDel').addEventListener('click', () => confirmSheet('Delete this session?', path(r.a).join(' › ') + ', ' + hm(r.s) + ' – ' + hm(r.e) + ' on ' + dayTitle(r.s) + '.',
       [{ label: 'Delete', cls: 'warn', fn: () => Store.delSession(r.id) }]));
+    const sum = q('#sSum');
+    if (long) {
+      const upd = () => { const a = T.fromLocalInput(q('#sSL').value), b = T.fromLocalInput(q('#sEL').value); if (Number.isFinite(a)) s = a; if (Number.isFinite(b)) e = b; sum.textContent = Number.isFinite(a) && Number.isFinite(b) && b >= a ? 'Duration: ' + T.fmtDur(b - a) : ''; };
+      upd(); q('#sSL').addEventListener('input', upd); q('#sEL').addEventListener('input', upd);
+    } else {
+      const F = { S: q('#sS'), E: q('#sE'), D: q('#sDu'), date: q('#sD') };
+      const show = skip => {
+        if (skip !== 'S') F.S.value = T.fmtHM(s);
+        if (skip !== 'E') F.E.value = T.fmtHM(e);
+        if (skip !== 'D') F.D.value = durText(e - s);
+        if (skip !== 'date') F.date.value = T.dayKey(s);
+        for (const k in F) if (k !== skip) F[k].removeAttribute('aria-invalid');
+        if (skip) F[skip].removeAttribute('aria-invalid');
+        if (e > s) q('#sErr').hidden = true;
+        const next = T.dayStart(e) !== T.dayStart(s);
+        sum.textContent = e > s ? dayTitle(s) + ', ' + hm(s) + ' → ' + hm(e) + (next ? ' the next day' : '') + ' · ' + durText(e - s) : 'The end has to be after the start.';
+      };
+      const bad = (k, msg) => { F[k].setAttribute('aria-invalid', 'true'); sum.textContent = msg; };
+      F.S.addEventListener('input', () => {
+        const t = T.parseTime(F.S.value); if (!t) return bad('S', TIME_HELP);
+        const dur = e - s; s = T.atTime(s, t);
+        if (e <= s || e - s >= T.DAY) e = s + dur;
+        show('S');
+      });
+      F.E.addEventListener('input', () => {
+        const t = T.parseTime(F.E.value); if (!t) return bad('E', TIME_HELP);
+        e = T.atTime(s, t); if (e < s) e = T.atTime(s + T.DAY, t);
+        show('E');
+      });
+      F.D.addEventListener('input', () => {
+        if (F.D.value.trim() === durText(e - s)) return;
+        const d = T.parseDur(F.D.value); if (!(d > 0) || d >= T.DAY) return bad('D', 'Type a length like 45, 45m, 1h30 or 1:30.');
+        e = s + d; show('D');
+      });
+      F.date.addEventListener('change', () => { if (!T.isDate(F.date.value)) return; const dur = e - s; s = T.atTime(T.dateMs(F.date.value), { h: new Date(s).getHours(), m: new Date(s).getMinutes(), s: new Date(s).getSeconds() }); e = s + dur; show('date'); });
+      for (const k of ['S', 'E', 'D']) F[k].addEventListener('change', () => { if (F[k].getAttribute('aria-invalid') !== 'true') show(); });
+      sh.querySelector('form').addEventListener('click', ev => {
+        const b = ev.target.closest('button'); if (!b) return;
+        const dur = e - s;
+        if (b.dataset.day != null) { const d = new Date(now() - (+b.dataset.day) * T.DAY); s = T.atTime(d.getTime(), { h: new Date(s).getHours(), m: new Date(s).getMinutes(), s: new Date(s).getSeconds() }); e = s + dur; show(); }
+        else if (b.dataset.dur) { e = s + (+b.dataset.dur) * 60000; show(); }
+        else if (b.dataset.n === 'now') { if (now() > s) { e = now(); show(); } else sum.textContent = 'The start is later than now.'; }
+        else if (b.dataset.n) { const w = b.dataset.n[0], m = +b.dataset.n.slice(1) * 60000; if (w === 's') { if (e > s + m) s += m; } else if (e + m > s) e += m; show(); }
+      });
+      show();
+    }
     q('form').addEventListener('submit', ev => {
       ev.preventDefault();
-      const s = T.fromLocalInput(q('#sS').value), e = T.fromLocalInput(q('#sE').value);
       const fail = m => { q('#sErr').textContent = m; q('#sErr').hidden = false; };
-      if (!Number.isFinite(s) || !Number.isFinite(e)) return fail('Fill in both the start and the end.');
-      if (e < s) return fail('The end has to be after the start.');
+      if (long && (!Number.isFinite(T.fromLocalInput(q('#sSL').value)) || !Number.isFinite(T.fromLocalInput(q('#sEL').value)))) return fail('Fill in both the start and the end.');
+      if (sh.querySelector('[aria-invalid=true]')) return fail('Fix the time first. ' + TIME_HELP);
+      if (!(e > s)) return fail('The end has to be after the start.');
       const rec = { ...cur, id: r ? r.id : T.uid('r'), a: q('#sAct').value || null, s, e, c: q('#sC').value, t: tags };
       onCloseFn = null; closeSheet();
       Store.putSession(rec);
@@ -491,13 +558,36 @@ function editSession(id, preset) {
 
 function editStart(tid) {
   const t = S.running.get(tid); if (!t) return;
-  openSheet('<h3 id="sheetTitle">Change the start time</h3><form novalidate><label class="f">Started at<input type="datetime-local" step="1" id="xS" value="' + T.toLocalInput(t.s) + '" autofocus></label>' +
-    '<p class="err" id="xErr" hidden></p><div class="btns"><button type="button" class="btn warn left" id="xDrop">Discard this timer</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
-    sh.querySelector('#xDrop').addEventListener('click', () => confirmSheet('Discard this timer?', 'It stops without saving a session.', [{ label: 'Discard', cls: 'warn', fn: () => { delete runPatch[tid]; Store.delTimer(tid); } }]));
-    sh.querySelector('form').addEventListener('submit', e => {
-      e.preventDefault();
-      const v = T.fromLocalInput(sh.querySelector('#xS').value);
-      if (!Number.isFinite(v) || v > now()) { const er = sh.querySelector('#xErr'); er.textContent = 'Pick a time that has already passed.'; er.hidden = false; return; }
+  let v = t.s;
+  openSheet('<h3 id="sheetTitle">Change the start time</h3><form novalidate>' +
+    '<div class="two"><label class="f">Date<input type="date" id="xD" value="' + T.dayKey(v) + '"></label>' +
+    '<div class="f"><label for="xS">Started at</label><input type="text" id="xS" inputmode="decimal" autocomplete="off" spellcheck="false" value="' + T.fmtHM(v) + '" autofocus>' +
+    '<div class="quick"><button type="button" class="btn sm" data-n="-5" aria-label="5 minutes earlier">−5 min</button><button type="button" class="btn sm" data-n="5" aria-label="5 minutes later">+5 min</button></div></div></div>' +
+    '<div class="f">Or started<div class="quick">' + [5, 15, 30, 60, 120].map(m => '<button type="button" class="btn sm" data-ago="' + m + '">' + (m < 60 ? m + ' min' : m / 60 + ' h') + ' ago</button>').join('') + '</div></div>' +
+    '<p class="hint" id="xSum" aria-live="polite"></p><p class="err" id="xErr" hidden></p>' +
+    '<div class="btns"><button type="button" class="btn warn left" id="xDrop">Discard this timer</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
+    const q = x => sh.querySelector(x);
+    const show = skip => {
+      if (skip !== 'S') q('#xS').value = T.fmtHM(v);
+      if (skip !== 'D') q('#xD').value = T.dayKey(v);
+      q('#xS').removeAttribute('aria-invalid');
+      q('#xSum').textContent = v <= now() ? 'Started ' + dayTitle(v) + ' at ' + hm(v) + ' · running for ' + T.fmtDur(now() - v) : 'That’s later than now.';
+    };
+    q('#xS').addEventListener('input', () => { const p = T.parseTime(q('#xS').value); if (!p) { q('#xS').setAttribute('aria-invalid', 'true'); q('#xSum').textContent = TIME_HELP; return; } v = T.atTime(v, p); show('S'); });
+    q('#xS').addEventListener('change', () => { if (q('#xS').getAttribute('aria-invalid') !== 'true') show(); });
+    q('#xD').addEventListener('change', () => { if (!T.isDate(q('#xD').value)) return; const d = new Date(v); v = T.atTime(T.dateMs(q('#xD').value), { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() }); show('D'); });
+    q('form').addEventListener('click', ev => {
+      const b = ev.target.closest('button'); if (!b) return;
+      if (b.dataset.ago) { v = now() - (+b.dataset.ago) * 60000; show(); }
+      else if (b.dataset.n) { v += (+b.dataset.n) * 60000; show(); }
+    });
+    show();
+    q('#xDrop').addEventListener('click', () => confirmSheet('Discard this timer?', 'It stops without saving a session.', [{ label: 'Discard', cls: 'warn', fn: () => { delete runPatch[tid]; Store.delTimer(tid); } }]));
+    q('form').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const er = q('#xErr');
+      if (q('#xS').getAttribute('aria-invalid') === 'true') { er.textContent = TIME_HELP; er.hidden = false; return; }
+      if (!Number.isFinite(v) || v > now()) { er.textContent = 'Pick a time that has already passed.'; er.hidden = false; return; }
       onCloseFn = null; closeSheet();
       const cur = S.running.get(tid); if (cur) Store.putTimer({ ...runView(cur), s: v });
     });
@@ -714,9 +804,9 @@ function drawTree() {
   box.innerHTML = out.length ? out.join('') : '<p class="empty">' + (q ? 'Nothing matches “' + esc(q) + '”.' : 'Nothing here yet. Use Add to make a group, a project or an activity.') + '</p>';
 }
 
-function sesHTML(r) {
+function sesHTML(r, sel) {
   const a = S.nodes.get(r.a);
-  return '<button type="button" class="ses" data-rid="' + esc(r.id) + '">' + ico(a || { name: r.kt || '?' }, true) +
+  return '<button type="button" class="ses" data-rid="' + esc(r.id) + '"' + (sel ? ' data-day="' + T.dayKey(r.s) + '" aria-pressed="' + sel.has(r.id) + '"><span class="box"></span>' : '>') + ico(a || { name: r.kt || '?' }, true) +
     '<span class="sp1">' + esc(path(r.a).join(' › ')) + (r.kt ? ' · ' + esc(r.kt) : '') + '</span><span class="sd">' + T.fmtDur(r.e - r.s) + '</span>' +
     '<span class="st">' + hm(r.s) + ' – ' + hm(r.e) + (T.dayStart(r.s) !== T.dayStart(r.e) ? ' (next day)' : '') + '</span>' +
     (r.c ? '<span class="sc">' + esc(r.c) + '</span>' : '') + ((r.t || []).length ? '<span class="st">' + tagChips(r.t) + '</span>' : '') + '</button>';
@@ -728,7 +818,7 @@ function drawToday() {
   const list = sessionsDesc().filter(r => r.e > t0);
   const total = list.reduce((s, r) => s + (r.e - Math.max(r.s, t0)), 0) + runList().reduce((s, t) => s + Math.max(0, now() - Math.max(t.s, t0)), 0);
   const doneToday = [...S.done.values()].filter(t => t.done >= t0).length;
-  $('today').innerHTML = '<p class="hint">' + (total ? T.fmtDur(total) + ' tracked so far today' : 'Nothing tracked yet today') + (doneToday ? ' · ' + plural(doneToday, 'task') + ' done' : '') + '.</p>' + list.map(sesHTML).join('');
+  $('today').innerHTML = '<p class="hint">' + (total ? T.fmtDur(total) + ' tracked so far today' : 'Nothing tracked yet today') + (doneToday ? ' · ' + plural(doneToday, 'task') + ' done' : '') + '.</p>' + list.map(r => sesHTML(r)).join('');
 }
 
 function drawTasks() {
@@ -787,9 +877,88 @@ function drawHist() {
     if (!days.has(k)) { if (days.size >= ui.hDays) { more = true; break; } days.set(k, []); }
     days.get(k).push(r);
   }
-  $('hist').innerHTML = days.size ? [...days.values()].map(rs => '<div class="day"><b>' + esc(dayTitle(rs[0].s)) + '</b><span>' + T.fmtDur(rs.reduce((s, r) => s + r.e - r.s, 0)) + '</span></div>' + rs.map(sesHTML).join('')).join('')
-    : '<p class="empty">' + (S.ready ? 'No sessions yet.' : 'Loading…') + '</p>';
+  const sel = ui.sel;
+  if (sel) for (const id of [...sel]) if (!S.sessions.has(id)) sel.delete(id);
+  $('v-history').classList.toggle('selmode', !!sel);
+  $('hist').innerHTML = days.size ? [...days.values()].map(rs => {
+    const k = T.dayKey(rs[0].s), all = sel && rs.every(r => sel.has(r.id));
+    return '<div class="day"><b>' + esc(dayTitle(rs[0].s)) + '</b><span class="dr"><span>' + T.fmtDur(rs.reduce((s, r) => s + r.e - r.s, 0)) + '</span>' +
+      (sel ? '<button type="button" class="btn sm" data-selday="' + k + '">' + (all ? 'Unselect day' : 'Select day') + '</button>' : '') + '</span></div>' +
+      rs.map(r => sesHTML(r, sel)).join('');
+  }).join('') : '<p class="empty">' + (S.ready ? 'No sessions yet.' : 'Loading…') + '</p>';
   $('hMore').hidden = !more;
+  $('hSel').hidden = !!sel; $('hSelHelp').hidden = !sel;
+  const bar = $('hBar');
+  bar.hidden = !sel;
+  if (sel) {
+    const n = sel.size, off = n ? '' : ' disabled';
+    const h = '<b>' + (n ? plural(n, 'session') + ' selected' : 'None selected') + '</b>' +
+      '<button type="button" class="btn sm" data-bulk="all">Select all shown</button>' +
+      '<button type="button" class="btn sm" data-bulk="act"' + off + '>Activity</button>' +
+      '<button type="button" class="btn sm" data-bulk="tags"' + off + '>Tags</button>' +
+      '<button type="button" class="btn sm warn" data-bulk="del"' + off + '>Delete</button>' +
+      '<button type="button" class="btn sm pri" data-bulk="done">Done</button>';
+    if (bar.dataset.sig !== h) { bar.innerHTML = h; bar.dataset.sig = h; }
+  }
+}
+
+/* ---------- selecting several sessions in History ---------- */
+const selList = () => [...(ui.sel || [])].map(id => S.sessions.get(id)).filter(Boolean);
+function toggleSel(id, range) {
+  const sel = ui.sel; if (!sel) return;
+  if (range && ui.selLast && ui.selLast !== id) {
+    const ids = [...document.querySelectorAll('#hist .ses')].map(b => b.dataset.rid);
+    const a = ids.indexOf(ui.selLast), b = ids.indexOf(id);
+    if (a >= 0 && b >= 0) { for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) sel.add(x); ui.selLast = id; drawHist(); return; }
+  }
+  if (sel.has(id)) sel.delete(id); else sel.add(id);
+  ui.selLast = id; drawHist();
+}
+function bulkChange(fn, msg) {
+  const list = selList(); if (!list.length) return;
+  const before = list.map(r => ({ ...r }));
+  for (const r of list) Store.putSession(fn(r));
+  toast(msg, 'Undo', () => { for (const r of before) Store.putSession(r); toast('Changes undone.'); });
+}
+function bulkActivity() {
+  const n = selList().length; if (!n) return;
+  openSheet('<h3 id="sheetTitle">Change the activity</h3><form novalidate><p class="hint">For the ' + plural(n, 'selected session') + '.</p>' +
+    '<label class="f">Activity<select id="bA">' + nodeOptions('', { top: 'No activity' }) + '</select></label>' +
+    '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Apply</button></div></form>', sh => {
+    sh.querySelector('form').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const a = sh.querySelector('#bA').value || null;
+      onCloseFn = null; closeSheet();
+      bulkChange(r => ({ ...r, a }), 'Activity changed for ' + plural(n, 'session') + '.');
+    });
+  });
+}
+function bulkTags() {
+  const n = selList().length; if (!n) return;
+  let picked = [];
+  openSheet('<h3 id="sheetTitle">Tags</h3><p class="hint">Pick tags, then add them to the ' + plural(n, 'selected session') + ' or remove them.</p>' +
+    '<div id="bTags">' + tagPicks([]) + '</div><p class="err" id="bErr" hidden></p>' +
+    '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn" id="bRem">Remove from all</button><button type="button" class="btn pri" id="bAdd">Add to all</button></div>', sh => {
+    bindPicks(sh.querySelector('#bTags'), () => picked, v => { picked = v; });
+    const go = add => {
+      if (!picked.length) { const er = sh.querySelector('#bErr'); er.textContent = 'Pick at least one tag.'; er.hidden = false; return; }
+      const ids = [...picked];
+      onCloseFn = null; closeSheet();
+      bulkChange(r => ({ ...r, t: add ? [...new Set([...(r.t || []), ...ids])] : (r.t || []).filter(x => !ids.includes(x)) }),
+        (add ? 'Tags added to ' : 'Tags removed from ') + plural(n, 'session') + '.');
+    };
+    sh.querySelector('#bAdd').addEventListener('click', () => go(true));
+    sh.querySelector('#bRem').addEventListener('click', () => go(false));
+  });
+}
+function bulkDelete() {
+  const list = selList(); if (!list.length) return;
+  confirmSheet('Delete ' + plural(list.length, 'session') + '?', 'You can undo it right after.', [{ label: 'Delete', cls: 'warn', fn: () => {
+    const before = list.map(r => ({ ...r }));
+    for (const r of list) Store.delSession(r.id);
+    ui.sel.clear(); ui.selLast = null;
+    toast('Deleted ' + plural(before.length, 'session') + '.', 'Undo', () => { for (const r of before) Store.putSession(r); toast('Sessions restored.'); });
+  } }]);
 }
 
 const RANGES = [['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time'], ['custom', 'Pick dates']];
@@ -907,7 +1076,10 @@ $('now').addEventListener('click', e => {
 });
 $('now').addEventListener('input', e => { const run = e.target.closest('.run'); if (run && e.target.classList.contains('rc')) patchRun(run.dataset.id, { c: e.target.value }); });
 document.addEventListener('click', e => {
-  const s = e.target.closest('.ses'); if (s && !s.closest('.sheet')) { editSession(s.dataset.rid); return; }
+  const s = e.target.closest('.ses');
+  if (s && !s.closest('.sheet')) { if (ui.sel && s.closest('#hist')) toggleSel(s.dataset.rid, e.shiftKey); else editSession(s.dataset.rid); return; }
+  const sd = e.target.closest('[data-selday]');
+  if (sd && ui.sel) { const rows = [...document.querySelectorAll('#hist .ses[data-day="' + sd.dataset.selday + '"]')].map(b => b.dataset.rid); const all = rows.every(id => ui.sel.has(id)); for (const id of rows) { if (all) ui.sel.delete(id); else ui.sel.add(id); } drawHist(); return; }
   const n = e.target.closest('[data-note]'); if (n) { openNote(n.dataset.note); return; }
   const tg = e.target.closest('[data-tagid]'); if (tg) { editTag(tg.dataset.tagid); }
 });
@@ -946,6 +1118,16 @@ $('addNote').addEventListener('click', () => openNote(null, null));
 
 $('hAct').addEventListener('change', e => { ui.hAct = e.target.value; ui.hDays = 14; saveUI(); render(); });
 $('hAdd').addEventListener('click', () => editSession(null, { a: ui.hAct || null }));
+$('hSel').addEventListener('click', () => { ui.sel = new Set(); ui.selLast = null; drawHist(); });
+$('hBar').addEventListener('click', e => {
+  const b = e.target.closest('[data-bulk]'); if (!b || b.disabled) return;
+  const k = b.dataset.bulk;
+  if (k === 'all') { for (const x of document.querySelectorAll('#hist .ses')) ui.sel.add(x.dataset.rid); drawHist(); }
+  else if (k === 'act') bulkActivity();
+  else if (k === 'tags') bulkTags();
+  else if (k === 'del') bulkDelete();
+  else { ui.sel = null; drawHist(); }
+});
 $('hMore').addEventListener('click', () => { ui.hDays += 14; render(); });
 
 $('tRange').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return; ui.range = b.dataset.r; saveUI(); render(); });
@@ -1108,6 +1290,7 @@ const VIEWS = ['track', 'tasks', 'notes', 'history', 'totals', 'data'];
 function route() {
   const h = location.hash.slice(1);
   ui.view = VIEWS.includes(h) ? h : 'track';
+  if (ui.view !== 'history') ui.sel = null;
   for (const v of VIEWS) $('v-' + v).hidden = v !== ui.view;
   for (const a of document.querySelectorAll('.tabs a')) { if (a.dataset.v === ui.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   render();

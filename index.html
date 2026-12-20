@@ -212,15 +212,27 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
 .ses .sp1{font-weight:600;overflow-wrap:anywhere}
 .ses .sd{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
 .ses .st{grid-column:2/-1;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
+.selmode .ses{grid-template-columns:auto auto minmax(0,1fr) auto}
+.selmode .ses .st,.selmode .ses .sc{grid-column:3/-1}
+.ses .box{grid-row:span 3;width:22px;height:22px;margin-top:8px;border:2px solid var(--mut);border-radius:6px;display:grid;place-items:center}
+.ses[aria-pressed=true]{background:color-mix(in srgb,var(--sea2) 16%,var(--bg))}
+.ses[aria-pressed=true] .box{background:var(--sea2);border-color:var(--sea2)}
+.ses[aria-pressed=true] .box::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+.day .dr{display:flex;gap:10px;align-items:center}
+.selbar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--bg);border-top:1px solid var(--line);padding:10px 4px calc(10px + env(safe-area-inset-bottom));margin-top:12px;box-shadow:0 -10px 24px rgba(0,0,0,.14)}
+.selbar b{margin-right:auto;font-size:16px;font-variant-numeric:tabular-nums}
 .ses .sc{grid-column:2/-1;font-size:14px;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 </style>
 <section id="v-history" class="view" hidden>
   <div class="row">
     <select id="hAct" aria-label="Show sessions of"></select>
     <button id="hAdd" class="btn pri" type="button">Add a session</button>
+    <button id="hSel" class="btn" type="button">Select</button>
   </div>
+  <p class="hint" id="hSelHelp" hidden>Tap sessions to select them. On a computer, Shift-click selects everything between two sessions.</p>
   <div id="hist"></div>
   <button id="hMore" class="btn" type="button" hidden>Show older days</button>
+  <div id="hBar" class="selbar" role="toolbar" aria-label="Selected sessions" hidden></div>
 </section>
 
 <style>
@@ -331,7 +343,15 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 .sheet label.f,.sheet .f{display:block;margin:0 0 12px;font-weight:600;font-size:15px}
 .sheet label.f input,.sheet label.f select,.sheet label.f textarea{margin-top:4px;font-weight:400}
 .sheet .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
-@media(max-width:480px){.sheet .two{grid-template-columns:minmax(0,1fr)}.sheet{padding:18px}}
+@media(max-width:480px){.sheet .two:not(.keep){grid-template-columns:minmax(0,1fr)}.sheet{padding:18px}}
+.day .dr span,.day .dr .btn{white-space:nowrap}
+.sheet div.f input{margin-top:4px;font-weight:400}
+.sheet input[aria-invalid=true]{border-color:var(--coral);box-shadow:0 0 0 1px var(--coral)}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-weight:400}
+.quick .btn.sm{padding:0 10px;font-weight:600}
+.when{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.when label.f{flex:1 1 200px}
+.when .quick{margin:0 0 12px}
 .sheet .btns{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px}
 .sheet .btns .left{margin-right:auto}
 .menu{display:grid;gap:4px}
