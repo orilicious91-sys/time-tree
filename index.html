@@ -7,7 +7,7 @@
 <meta name="description" content="Time tracker with nested groups, projects, activities, tasks and notes.">
 <meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<script>try{var L=(JSON.parse(localStorage.getItem('time-tree.ui')||'{}').look)||{},D=document.documentElement;['mode','theme','font','size','density','icons','width','nav'].forEach(function(k){if(typeof L[k]==='string')D.setAttribute('data-'+k,L[k]);});if(/^#[0-9a-f]{6}$/i.test(L.accent||''))D.style.setProperty('--accent',L.accent);}catch(e){}</script>
+<script>try{var L=(JSON.parse(localStorage.getItem('time-tree.ui')||'{}').look)||{},D=document.documentElement;['mode','theme','font','size','density','icons','width','nav','pnav'].forEach(function(k){if(typeof L[k]==='string')D.setAttribute('data-'+k,L[k]);});if(/^#[0-9a-f]{6}$/i.test(L.accent||''))D.style.setProperty('--accent',L.accent);}catch(e){}</script>
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -622,17 +622,23 @@ h2{font-size:17px;font-weight:600;letter-spacing:-.005em}
   html[data-nav=top] .lookbtn span{display:none}
 }
 @media (max-width:899px){
+  /* phone: the tabs sit at the top, under the title, and stay there while scrolling (Appearance → Menu on a phone) */
+  .top{flex-wrap:wrap;row-gap:2px;padding:6px 10px 0}
   .top .sync{margin-left:auto}
   .lookbtn{padding:6px;min-height:36px}.lookbtn span{display:none}
-  .top .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;margin:0;gap:0;background:var(--side);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom));overflow:visible}
-  .top .tabs a{flex:1 1 0;min-width:0;flex-direction:column;gap:2px;padding:6px 0 4px;font-size:11px;color:var(--mut);background:none!important}
+  .top .tabs{order:5;flex:1 0 100%;display:flex;margin:0 -4px;gap:0;overflow:visible}
+  .top .tabs a{flex:1 1 0;min-width:0;flex-direction:column;gap:1px;padding:4px 0 6px;font-size:11px;color:var(--mut);background:none!important;border-radius:0;border-bottom:2px solid transparent}
   .top .tabs a span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .top .tabs svg{width:23px;height:23px}
-  .top .tabs a[aria-current=page]{color:var(--acc-t);font-weight:600}
-  main{padding-bottom:calc(var(--navh) + 40px)}
-  .ptitle{font-size:27px;margin:20px 0 12px}
-  .toast{bottom:calc(var(--navh) + 14px)}
-  .selbar{bottom:var(--navh)}
+  .top .tabs svg{width:22px;height:22px}
+  .top .tabs a[aria-current=page]{color:var(--acc-t);font-weight:600;border-bottom-color:var(--accent)}
+  .ptitle{font-size:27px;margin:18px 0 12px}
+  html[data-pnav=bottom] .top{padding-bottom:6px}
+  html[data-pnav=bottom] .top .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;margin:0;background:var(--side);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  html[data-pnav=bottom] .top .tabs a{border-bottom:0;padding:6px 0 4px}
+  html[data-pnav=bottom] main{padding-bottom:calc(var(--navh) + 40px)}
+  html[data-pnav=bottom] .toast{bottom:calc(var(--navh) + 14px)}
+  html[data-pnav=bottom] .selbar{bottom:var(--navh)}
+}
 }
 
 /* controls */
