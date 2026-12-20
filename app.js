@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -51,6 +51,7 @@ function icoInner(a) {
   const i = (a && a.icon) || '';
   const n = Array.from(((a && a.name) || '?').trim())[0] || '?';
   if (i.startsWith('mi:')) return '<span class="mi" aria-hidden="true">' + esc(i.slice(3)) + '</span><span class="mif" aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
+  if (i.startsWith('ms:')) return '<span class="ms" aria-hidden="true">' + esc(i.slice(3)) + '</span><span class="mif" aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
   if (i) return '<span class="em" aria-hidden="true">' + esc(i) + '</span>';
   return '<span aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
 }
@@ -231,10 +232,33 @@ function askDeleteNode(id) {
 }
 
 /* ---------- icon picker: Emoji and Icons tabs, by category, with search ---------- */
+// Which names the icon font really has: a drawn icon is exactly 1em wide, a missing one shows as wider text.
+let msAvail = null, msProm = null;
+function msCheck() {
+  if (msProm) return msProm;
+  msProm = (async () => {
+    try {
+      if (!document.fonts || !document.fonts.load) return null;
+      const f = await document.fonts.load('24px "Material Symbols Rounded"', 'home');
+      if (!f.length) return null;
+      const names = [...new Set(((window.ICONS || {}).icons || []).flatMap(c => c[1]))];
+      const box = document.createElement('div');
+      box.setAttribute('aria-hidden', 'true');
+      box.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap';
+      box.innerHTML = names.map(n => '<span class="msm">' + n + '</span>').join('');
+      document.body.append(box);
+      const ok = new Set();
+      [...box.children].forEach((x, i) => { const w = x.getBoundingClientRect().width; if (w > 16 && w < 32) ok.add(names[i]); });
+      box.remove();
+      return ok.size > 50 ? ok : null;
+    } catch (e) { return null; }
+  })().then(v => (msAvail = v));
+  return msProm;
+}
 function pickIcon(current, color) {
   return new Promise(resolve => {
     const IC = window.ICONS || { emoji: [], icons: [] };
-    let tab = current ? (current.startsWith('mi:') ? 'icons' : 'emoji') : (ui.iconTab || 'emoji');
+    let tab = current ? (/^m[is]:/.test(current) ? 'icons' : 'emoji') : (ui.iconTab || 'emoji');
     let col = T.safeColor(color), done = false;
     const back = document.activeElement;
     const ov = document.createElement('div');
@@ -257,7 +281,7 @@ function pickIcon(current, color) {
     document.addEventListener('keydown', onEsc, true);
     const btn = (val, inner, title) => '<button type="button" data-icon="' + esc(val) + '" title="' + esc(title) + '" aria-label="' + esc(title) + '" aria-pressed="' + (val === current) + '">' + inner + '</button>';
     const emojiBtn = ([e, kw]) => btn(e, e, kw || e);
-    const iconBtn = n => btn('mi:' + n, '<span class="mi" aria-hidden="true">' + esc(n) + '</span><span class="mif" aria-hidden="true">' + esc(n[0].toUpperCase()) + '</span>', n.replace(/_/g, ' '));
+    const iconBtn = v => { const k = v.slice(0, 2), n = v.slice(3); return btn(v, '<span class="' + k + '" aria-hidden="true">' + esc(n) + '</span><span class="mif" aria-hidden="true">' + esc(n[0].toUpperCase()) + '</span>', n.replace(/_/g, ' ')); };
     const draw = () => {
       for (const b of ov.querySelectorAll('[data-itab]')) b.setAttribute('aria-selected', String(b.dataset.itab === tab));
       ov.querySelector('.iccol').hidden = tab !== 'icons';
@@ -265,13 +289,17 @@ function pickIcon(current, color) {
       list.style.setProperty('--icc', col);
       const t = qIn.value.trim().toLowerCase();
       const sections = [];
-      const recent = (ui.recentIcons || []).filter(v => tab === 'icons' ? v.startsWith('mi:') : !v.startsWith('mi:'));
+      const recent = (ui.recentIcons || []).filter(v => tab === 'icons' ? /^m[is]:/.test(v) : !/^m[is]:/.test(v));
       if (tab === 'emoji') {
         if (!t && recent.length) sections.push(['Recent', recent.map(e => { const f = IC.emoji.flatMap(c => c[1]).find(x => x[0] === e); return emojiBtn(f || [e, '']); })]);
         for (const [c, items] of IC.emoji) { const m = t ? items.filter(([e, kw]) => kw.includes(t) || c.toLowerCase().includes(t)) : items; if (m.length) sections.push([c, m.map(emojiBtn)]); }
       } else {
-        if (!t && recent.length) sections.push(['Recent', recent.map(v => iconBtn(v.slice(3)))]);
-        for (const [c, items] of IC.icons) { const m = t ? items.filter(n => n.replace(/_/g, ' ').includes(t) || c.toLowerCase().includes(t)) : items; if (m.length) sections.push([c, m.map(iconBtn)]); }
+        if (!t && recent.length) sections.push(['Recent', recent.map(iconBtn)]);
+        for (const [c, all] of IC.icons) {
+          const items = msAvail ? all.filter(n => msAvail.has(n)) : all;
+          const m = t ? items.filter(n => n.replace(/_/g, ' ').includes(t) || c.toLowerCase().includes(t)) : items;
+          if (m.length) sections.push([c, m.map(n => iconBtn('ms:' + n))]);
+        }
       }
       cats.hidden = !!t;
       cats.innerHTML = sections.map(([c], i) => '<button type="button" class="btn sm" data-jump="' + i + '">' + esc(c) + '</button>').join('');
@@ -280,6 +308,7 @@ function pickIcon(current, color) {
       list.scrollTop = 0;
     };
     qIn.addEventListener('input', draw);
+    if (!msAvail) msCheck().then(v => { if (v && !done && tab === 'icons') draw(); });
     ov.addEventListener('click', e => {
       if (e.target === ov) return finish(null);
       const b = e.target.closest('button'); if (!b) return;
@@ -313,7 +342,8 @@ function editNode(id, preset) {
   const group = cur.kind === 'group';
   const ex = new Set();
   if (a) { ex.add(a.id); for (const d of T.descendants(a.id, kidsMap())) ex.add(d); }
-  const iconText = cur.icon.startsWith('mi:') ? cur.icon.slice(3) : cur.icon;
+  let iconVal = cur.icon || '';
+  const iconText = /^m[is]:/.test(iconVal) ? '' : iconVal;
   const word = !group ? 'activity' : cur.nature === 'project' ? 'project' : 'category';
   openSheet('<h3 id="sheetTitle">' + (a ? 'Edit ' : 'New ') + word + '</h3><form novalidate>' +
     '<label class="f">Name<input type="text" id="fName" maxlength="200" value="' + esc(a ? cur.name : '') + '" autofocus></label>' +
@@ -335,7 +365,7 @@ function editNode(id, preset) {
     '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (a ? 'Save' : 'Add') + '</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     const prev = () => {
-      q('#fPrev').innerHTML = ico({ kind: cur.kind, name: q('#fName').value || '?', icon: iconValue(q('#fIcon').value), color: q('#fColor').value });
+      q('#fPrev').innerHTML = ico({ kind: cur.kind, name: q('#fName').value || '?', icon: iconVal, color: q('#fColor').value });
       for (const b of q('#fSw').children) b.setAttribute('aria-pressed', String(b.dataset.c === q('#fColor').value.toLowerCase()));
     };
     const projVis = () => {
@@ -345,11 +375,13 @@ function editNode(id, preset) {
       q('#sheetTitle').textContent = (a ? 'Edit ' : 'New ') + (proj ? 'project' : 'category');
     };
     prev(); projVis();
-    for (const s of ['#fName', '#fIcon', '#fColor']) q(s).addEventListener('input', prev);
+    for (const s of ['#fName', '#fColor']) q(s).addEventListener('input', prev);
+    q('#fIcon').addEventListener('input', () => { iconVal = iconValue(q('#fIcon').value); prev(); });
     const choose = async () => {
-      const r = await pickIcon(iconValue(q('#fIcon').value), q('#fColor').value);
+      const r = await pickIcon(iconVal, q('#fColor').value);
       if (!r || !sh.isConnected) return;
-      q('#fIcon').value = r.icon.startsWith('mi:') ? r.icon.slice(3) : r.icon;
+      iconVal = r.icon;
+      q('#fIcon').value = /^m[is]:/.test(r.icon) ? '' : r.icon;
       if (r.color) q('#fColor').value = r.color;
       prev();
     };
@@ -371,7 +403,7 @@ function editNode(id, preset) {
       const n = { ...cur, id: a ? a.id : T.uid(group ? 'g' : 'a'), name, parent, nature, ps, pe,
         started: group && nature === 'project' ? q('#fSt').value : '',
         finished: fin ? (a && a.finished && T.dayKey(a.finished) === fin ? a.finished : T.dateMs(fin) + 12 * 3600000) : null,
-        icon: iconValue(q('#fIcon').value), color: T.safeColor(q('#fColor').value),
+        icon: iconVal, color: T.safeColor(q('#fColor').value),
         o: a && (a.parent || null) === parent ? a.o : nextOrder(parent) };
       if (parent) ui.open[parent] = true;
       onCloseFn = null; closeSheet();
@@ -1853,6 +1885,8 @@ try {
   if (fs && fs.load) {
     fs.load('20px "Material Icons"', 'brush').then(f => { if (!f.length) document.body.classList.add('nomi'); }, () => document.body.classList.add('nomi'));
     setTimeout(() => { if (!fs.check('20px "Material Icons"', 'brush')) document.body.classList.add('nomi'); }, 6000);
+    fs.load('24px "Material Symbols Rounded"', 'home').then(f => { if (!f.length) document.body.classList.add('noms'); }, () => document.body.classList.add('noms'));
+    setTimeout(() => { if (!fs.check('24px "Material Symbols Rounded"', 'home')) document.body.classList.add('noms'); }, 6000);
   }
 } catch (e) { /* keep icons as they are */ }
 
