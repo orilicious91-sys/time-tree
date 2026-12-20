@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '2.0.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -104,6 +104,7 @@ function openSheet(html, onMount, opts) {
   sh.innerHTML = html;
   sh.addEventListener('click', e => { if (e.target.closest('[data-x]')) closeSheet(); });
   onCloseFn = (opts && opts.onClose) || null;
+  $('modal').className = 'modal' + (opts && opts.cls ? ' ' + opts.cls : '');
   $('modal').hidden = false;
   if (onMount) onMount(sh);
   const f = sh.querySelector('[autofocus]') || sh.querySelector('input:not([type=checkbox]),select,textarea,button');
@@ -1909,9 +1910,14 @@ try {
 
 /* ---------- routing and start ---------- */
 const VIEWS = ['groups', 'track', 'tasks', 'history', 'notes', 'totals', 'data'];
+let routed = false;
 function route() {
-  const h = location.hash.slice(1);
-  ui.view = VIEWS.includes(h) ? h : VIEWS.includes(ui.lastView) ? ui.lastView : 'groups';
+  const h = location.hash.slice(1), start = look().start;
+  ui.view = VIEWS.includes(h) ? h : !routed && VIEWS.includes(start) ? start : VIEWS.includes(ui.lastView) ? ui.lastView : 'groups';
+  routed = true;
+  const tab = document.querySelector('.tabs a[data-v="' + ui.view + '"] span');
+  $('ptitle').textContent = tab ? tab.textContent : '';
+  document.title = (tab ? tab.textContent + ' · ' : '') + 'Time tree';
   if (ui.lastView !== ui.view) { ui.lastView = ui.view; saveUI(); }
   if (ui.view !== 'history') ui.sel = null;
   if (ui.view !== 'track') ui.asel = null;
@@ -1923,6 +1929,69 @@ function route() {
   render();
 }
 addEventListener('hashchange', route);
+
+/* ---------- appearance (Data → Appearance; kept on this device) ---------- */
+const LOOK0 = { mode: 'auto', theme: 'default', accent: '#2383e2', font: 'default', size: 'm', density: 'cozy', icons: 'soft', width: 'normal', nav: 'side', hide: [], start: 'last' };
+const ACCENTS = [['#2383e2', 'Blue'], ['#0a6aa1', 'Sea'], ['#0f7b6c', 'Teal'], ['#448361', 'Green'], ['#9065b0', 'Purple'], ['#c14c8a', 'Pink'],
+  ['#d44c47', 'Red'], ['#e0603a', 'Coral'], ['#d9730d', 'Orange'], ['#9f6b53', 'Brown'], ['#55534e', 'Graphite']];
+const THEMES = [['default', 'Default', '#ffffff,#191919', '#f7f7f5,#202020', '#37352f,#e6e5e3'], ['warm', 'Warm', '#fbf9f5,#1c1a17', '#f3efe7,#23201c', '#3d3731,#ece6dc'],
+  ['sea', 'Sea', '#f8fbfd,#0b141c', '#e8f1f7,#0f1d29', '#0b1a24,#e6f0f6'], ['rose', 'Rose', '#fffafa,#1b1517', '#faedf0,#241b1e', '#3b2e32,#f1e4e7'],
+  ['forest', 'Forest', '#f9fbf8,#121814', '#ebf2e8,#18201a', '#26332a,#e2ece4'], ['lavender', 'Lavender', '#fbfaff,#16141d', '#efedfa,#1d1a28', '#2f2b3d,#e8e5f3']];
+const look = () => { const L = { ...LOOK0, ...(ui.look || {}) }; if (!Array.isArray(L.hide)) L.hide = []; return L; };
+function applyLook() {
+  const L = look(), d = document.documentElement;
+  for (const k of ['mode', 'theme', 'font', 'size', 'density', 'icons', 'width', 'nav']) d.setAttribute('data-' + k, L[k]);
+  d.style.setProperty('--accent', T.safeColor(L.accent));
+  for (const a of document.querySelectorAll('.tabs a')) a.hidden = a.dataset.v !== 'data' && L.hide.includes(a.dataset.v);
+  requestAnimationFrame(() => {
+    const m = document.querySelector('meta[name=theme-color]');
+    if (m) m.content = getComputedStyle(document.body).backgroundColor;
+  });
+}
+function setLook(k, v) { ui.look = { ...look(), [k]: v }; applyLook(); saveUI(); }
+function openLook() {
+  const seg = (k, opts, cls) => '<div class="lseg' + (cls ? ' ' + cls : '') + '" role="group">' + opts.map(([v, label, style]) =>
+    '<button type="button" data-lk="' + k + '" data-v="' + v + '"' + (style ? ' style="' + style + '"' : '') + '>' + label + '</button>').join('') + '</div>';
+  const tabs = [...document.querySelectorAll('.tabs a')].map(a => [a.dataset.v, a.querySelector('span').textContent]);
+  openSheet('<h3 id="sheetTitle">Appearance</h3><p class="hint" style="margin:-6px 0 16px">Changes show right away. They’re kept on this device, so your phone and computer can each look their own way.</p>' +
+    '<div class="lk"><span class="lkl">Mode</span>' + seg('mode', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['black', 'Black']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Theme</span><div class="lthemes">' + THEMES.map(([v, name, bg, side, ink]) =>
+      '<button type="button" data-lk="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div></div>' +
+    '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw">' + ACCENTS.map(([c, name]) =>
+      '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + name + '" title="' + name + '"></button>').join('') + '</div></div>' +
+    '<div class="lk"><span class="lkl">Font</span>' + seg('font', [['default', 'Aa<small>Default</small>', 'font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,sans-serif'],
+      ['rounded', 'Aa<small>Rounded</small>', 'font-family:Figtree,sans-serif'], ['serif', 'Aa<small>Serif</small>', 'font-family:Georgia,ui-serif,serif'],
+      ['mono', 'Aa<small>Mono</small>', 'font-family:ui-monospace,Consolas,monospace']], 'fonts') + '</div>' +
+    '<div class="lk"><span class="lkl">Size</span>' + seg('size', [['s', 'Small'], ['m', 'Default'], ['l', 'Large'], ['xl', 'Extra large']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Spacing</span>' + seg('density', [['cozy', 'Comfortable'], ['compact', 'Compact']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Icons</span>' + seg('icons', [['soft', 'Soft'], ['filled', 'Filled']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Page width</span>' + seg('width', [['normal', 'Normal'], ['full', 'Full width']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Menu on a computer</span>' + seg('nav', [['side', 'Sidebar'], ['top', 'Top bar']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Tabs to show</span><div class="ltabs">' + tabs.map(([v, name]) =>
+      '<label class="chk"><input type="checkbox" data-tab="' + v + '"' + (v === 'data' ? ' checked disabled' : '') + '> ' + esc(name) + '</label>').join('') + '</div>' +
+      '<p class="hint">Data always shows: Appearance and your sync settings live there.</p></div>' +
+    '<div class="lk"><label><span class="lkl">Open the app on</span><select id="lkStart"><option value="last">The last tab I used</option>' +
+      tabs.map(([v, name]) => '<option value="' + v + '">' + esc(name) + '</option>').join('') + '</select></label></div>' +
+    '<div class="btns"><button type="button" class="btn left" id="lkReset">Back to the default look</button><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
+    const sync = () => {
+      const L = look();
+      for (const b of sh.querySelectorAll('[data-lk]')) b.setAttribute('aria-pressed', String(String(L[b.dataset.lk]).toLowerCase() === b.dataset.v.toLowerCase()));
+      for (const c of sh.querySelectorAll('[data-tab]')) if (c.dataset.tab !== 'data') c.checked = !L.hide.includes(c.dataset.tab);
+      sh.querySelector('#lkStart').value = L.start;
+    };
+    sh.addEventListener('click', e => { const b = e.target.closest('[data-lk]'); if (b) { setLook(b.dataset.lk, b.dataset.v); sync(); } });
+    sh.addEventListener('change', e => {
+      const c = e.target.closest('[data-tab]');
+      if (c) { const hide = new Set(look().hide); if (c.checked) hide.delete(c.dataset.tab); else hide.add(c.dataset.tab); setLook('hide', [...hide]); }
+      if (e.target.id === 'lkStart') setLook('start', e.target.value);
+    });
+    sh.querySelector('#lkReset').addEventListener('click', () => { ui.look = { ...LOOK0 }; applyLook(); saveUI(); sync(); toast('Back to the default look.'); });
+    sync();
+  }, { cls: 'lookm', noFocus: true });
+}
+$('lookBtn').addEventListener('click', openLook);
+$('lookOpen').addEventListener('click', openLook);
+applyLook();
 setInterval(() => {
   for (const el of document.querySelectorAll('#now .run')) { const t = S.running.get(el.dataset.id); if (t) el.querySelector('.rt').textContent = T.fmtClock(now() - t.s); }
   for (const el of document.querySelectorAll('.play.on')) { const t = S.running.get(el.dataset.run); if (t) el.textContent = '■ ' + T.fmtClock(now() - t.s); }
