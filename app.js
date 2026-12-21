@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.1.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -182,14 +182,14 @@ function addTask(f) {
   const sib = [...S.tasks.values()].filter(x => (x.parent || null) === (f.parent || null));
   return Store.putTask({ id: T.uid('k'), created: now(), o: Math.max(-1, ...sib.map(x => x.o || 0)) + 1, ...f });
 }
-function tick(id) {
+function tick(id, when) {
   if (!guard()) return;
   const k = S.tasks.get(id); if (!k) return;
   const ids = [id, ...T.descendants(id, taskKids())];
-  const at = now();
+  const at = Number.isFinite(when) ? when : now();
   for (const x of ids) {
     const t = S.tasks.get(x); if (!t) continue;
-    const r = runList().find(q => q.k === x); if (r) stopTimer(r.id, at);
+    const r = runList().find(q => q.k === x); if (r) stopTimer(r.id, at > r.s ? at : now());
     Store.putDone({ ...t, done: at }); Store.delTask(x);
   }
   toast('Done: ' + k.title + (ids.length > 1 ? ' (and ' + plural(ids.length - 1, 'subtask') + ')' : ''), 'Undo', () => ids.forEach(untick));
@@ -589,12 +589,23 @@ function editTask(id, preset, back) {
     '<label class="f">Inside another task<select id="kPar"><option value="">No, it’s a main task</option>' +
     parents.map(t => '<option value="' + esc(t.id) + '"' + (t.id === cur.parent ? ' selected' : '') + '>' + esc(t.title) + '</option>').join('') + '</select></label>' +
     '<label class="f">Details<textarea id="kNote" placeholder="Anything to remember about it"></textarea></label>' +
+    '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kDone"> It’s done</label>' +
+    '<div id="kDoneBox" hidden>' + dtField('kAt', 'Finished at') + '<p class="hint" style="margin-top:-4px">Saving ticks the task' + (k && T.descendants(k.id, taskKids()).size ? ' and its subtasks' : '') + ' at this time.</p></div>' +
     '<p class="err" id="kErr" hidden></p>' +
     '<div class="btns">' + (k ? '<button type="button" class="btn warn left" id="kDel">Delete</button><button type="button" class="btn" id="kSub">Add a subtask</button>' : '') +
     '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (k ? 'Save' : 'Add') + '</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     q('#kNote').value = cur.note || '';
     const read = () => ({ title: q('#kTitle').value.trim(), a: q('#kAct').value || null, timed: q('#kTimed').checked, ps: q('#kPs').value, pe: q('#kPe').value, parent: q('#kPar').value || null, note: q('#kNote').value });
+    let at = now();
+    const showAt = () => setDT(q('#kAt'), at);
+    q('#kDone').addEventListener('change', () => { q('#kDoneBox').hidden = !q('#kDone').checked; if (q('#kDone').checked) { at = now(); showAt(); } });
+    q('#kAt').addEventListener('click', async () => { const v = await pickDateTime(at, 'Finished at'); if (v == null || !sh.isConnected) return; at = v; showAt(); });
+    q('#kDoneBox').addEventListener('click', ev => {
+      const b = ev.target.closest('.qrow button'); if (!b) return;
+      if (b.dataset.qm) at += (+b.dataset.qm) * 60000; else if (b.hasAttribute('data-qnow')) at = now();
+      showAt();
+    });
     if (k) {
       q('#kDel').addEventListener('click', () => {
         const n = T.descendants(k.id, taskKids()).size;
@@ -608,8 +619,11 @@ function editTask(id, preset, back) {
       const v = read();
       if (!v.title) { q('#kErr').textContent = 'Write the task first.'; q('#kErr').hidden = false; return; }
       if (v.ps && v.pe && v.pe < v.ps) { q('#kErr').textContent = 'The due date is before the planned start.'; q('#kErr').hidden = false; return; }
+      const done = q('#kDone').checked;
+      if (done && at > now() + 60000) { q('#kErr').textContent = 'The finish time is in the future.'; q('#kErr').hidden = false; return; }
       onCloseFn = null; closeSheet();
-      if (k) Store.putTask({ ...k, ...v }); else addTask(v);
+      const saved = k ? Store.putTask({ ...k, ...v }) : addTask(v);
+      if (done && saved) tick(saved.id, at);
       if (back) back();
     });
   }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
@@ -1378,8 +1392,8 @@ function drawTasks() {
     const done = [...S.done.values()].filter(pass).sort((a, b) => b.done - a.done);
     $('tdone').innerHTML = '<div class="sec">Finished <span>' + done.length + '</span></div>' + (done.length ? done.slice(0, ui.doneN).map(t =>
       '<div class="task done"><button type="button" class="tick" data-do="untick" data-id="' + esc(t.id) + '" aria-label="Mark “' + esc(t.title) + '” as not done"><i></i></button>' +
-      '<div class="tb"><span class="tt">' + esc(t.title) + '</span><span class="tm">Done ' + esc(shortDay(t.done)) + (t.a ? ' · ' + esc(path(t.a).join(' › ')) : '') +
-      (tt.get(t.id) ? ' · ⏱ ' + T.fmtDur(tt.get(t.id)) : '') + '</span></div></div>').join('') +
+      '<button type="button" class="tb" data-do="donesheet" data-id="' + esc(t.id) + '"><span class="tt">' + esc(t.title) + listNo(t) + '</span><span class="tm">Done ' + esc(shortDay(t.done)) + ' at ' + esc(hm(t.done)) + (t.a ? ' · ' + esc(path(t.a).join(' › ')) : '') +
+      (tt.get(t.id) ? ' · ⏱ ' + T.fmtDur(tt.get(t.id)) : '') + '</span></button></div>').join('') +
       (done.length > ui.doneN ? '<button type="button" class="btn" data-do="moredone" style="margin-top:10px">Show more</button>' : '') : '<p class="hint">None yet.</p>');
   } else $('tdone').innerHTML = '';
   drawSelBar('k');
@@ -1469,10 +1483,32 @@ function drawHist() {
 /* ---------- a task ticked off without a timer ---------- */
 function doneSheet(id) {
   const t = S.done.get(id); if (!t) return;
-  openSheet('<h3 id="sheetTitle">Task done</h3><p style="margin:0 0 4px"><b>' + esc(t.title) + '</b> <span class="ty2 t-task">Task</span></p>' +
-    '<p class="hint">' + esc((t.a ? path(t.a).join(' › ') : 'No activity') + ' · done ' + dayTitle(t.done) + ' at ' + hm(t.done)) + '</p>' +
+  let at = t.done;
+  openSheet('<h3 id="sheetTitle">Finished task' + (t.no ? ' ' + idNo(t) : '') + '</h3><form novalidate><p style="margin:0 0 4px"><b>' + esc(t.title) + '</b> <span class="ty2 t-task">Task</span></p>' +
+    '<p class="hint">' + esc(t.a ? path(t.a).join(' › ') : 'No activity') + '</p>' +
+    dtField('dAt', 'Finished at') +
+    '<p class="hint" style="margin-top:-4px">It’s the moment you ticked the task, unless you change it here.</p>' +
     (t.note ? '<p>' + esc(t.note) + '</p>' : '') +
-    '<div class="btns"><button type="button" class="btn warn left" id="dDel">Delete</button><button type="button" class="btn" id="dUn">Mark as not done</button><button type="button" class="btn pri" data-x>Close</button></div>', sh => {
+    '<p class="err" id="dErr" hidden></p>' +
+    '<div class="btns"><button type="button" class="btn warn left" id="dDel">Delete</button><button type="button" class="btn" id="dUn">Mark as not done</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
+    const q = x => sh.querySelector(x);
+    const late = () => at > now() + 60000;
+    const show = () => { setDT(q('#dAt'), at); q('#dErr').textContent = 'That time is in the future.'; q('#dErr').hidden = !late(); };
+    q('#dAt').addEventListener('click', async () => { const v = await pickDateTime(at, 'Finished at'); if (v == null || !sh.isConnected) return; at = v; show(); });
+    q('form').addEventListener('click', ev => {
+      const b = ev.target.closest('.qrow button'); if (!b) return;
+      if (b.dataset.qm) at += (+b.dataset.qm) * 60000; else if (b.hasAttribute('data-qnow')) at = now();
+      show();
+    });
+    q('form').addEventListener('submit', ev => {
+      ev.preventDefault();
+      if (late()) { show(); return; }
+      onCloseFn = null; closeSheet();
+      const cur = S.done.get(id); if (!cur || at === cur.done) return;
+      Store.putDone({ ...cur, done: at });
+      toast('Finished time changed to ' + dayTitle(at) + ' at ' + hm(at) + '.', 'Undo', () => Store.putDone(cur));
+    });
+    show();
     sh.querySelector('#dUn').addEventListener('click', () => { onCloseFn = null; closeSheet(); untick(id); toast('Back in your tasks: ' + t.title, 'Undo', () => tick(id)); });
     sh.querySelector('#dDel').addEventListener('click', () => confirmSheet('Delete this task?', '“' + t.title + '” is removed from your records.', [{ label: 'Delete', cls: 'warn', fn: () => { Store.delDone(id); toast('Task deleted.', 'Undo', () => Store.putDone(t)); } }]));
   }, { noFocus: true });
@@ -1709,6 +1745,7 @@ const taskClicks = e => {
   if (d === 'ksel') { toggleSel2('k', id, e.shiftKey); return; }
   if (d === 'tick') tick(id);
   else if (d === 'untick') { untick(id); toast('Back in your open tasks.'); }
+  else if (d === 'donesheet') doneSheet(id);
   else if (d === 'play') toggleTaskTimer(id);
   else if (d === 'task') editTask(id);
   else if (d === 'tchev') { ui.tclosed[id] = !ui.tclosed[id]; saveUI(); render(); }
