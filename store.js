@@ -212,7 +212,7 @@
 
   /* ---------- GitHub connection ---------- */
   let cfg = null;      // { owner, repo, branch, token }
-  let meta = { head: null, tree: null, shas: {}, old: [] };
+  let meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] };
   const dirty = new Map(); // file path -> change number
   let gen = 0;
   function markDirty(p) { if (p) dirty.set(p, ++gen); }
@@ -221,7 +221,8 @@
   async function loadLink() {
     const r = await kvGet('sync');
     cfg = r && r.cfg && r.cfg.token ? r.cfg : null;
-    meta = (r && r.meta) || { head: null, tree: null, shas: {}, old: [] };
+    meta = (r && r.meta) || { head: null, tree: null, shas: {}, imgs: {}, old: [] };
+    if (!meta.imgs) meta.imgs = {};
     dirty.clear();
     for (const [p, g] of (r && r.dirty) || []) { dirty.set(p, g); gen = Math.max(gen, g); }
     S.link = cfg ? { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch } : null;
@@ -300,6 +301,80 @@
     'The app reads and writes these files by itself. Editing them by hand can break the sync.\n' +
     'Every sync is a commit, so the history of this repository keeps every earlier version of your data.\n';
 
+  /* ---------- pictures in notes ----------
+     Each picture is kept on this device (IndexedDB, key "img:ID"), and in the repository as time-tree/images/ID.webp
+     (or .jpg, .png, .gif). A picture never changes: a new one gets a new ID. Notes point to them as ![caption](img:ID). */
+  const IMG = new Set(), imgURL = new Map(), imgWait = new Map(), imgSubs = new Set();
+  const EXT = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif' };
+  const MIME = { webp: 'image/webp', jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif' };
+  async function idb(mode, fn) {
+    const d = await db();
+    return new Promise((res, rej) => { const tx = d.transaction(DB_STORE, mode); const q = fn(tx.objectStore(DB_STORE)); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+  }
+  const imgBlob = id => idb('readonly', st => st.get('img:' + id)).catch(() => null);
+  const imgPut = (id, blob) => idb('readwrite', st => st.put(blob, 'img:' + id));
+  const usedImages = () => { const u = new Set(); for (const n of S.notes.values()) for (const id of T.noteImages(n.body)) u.add(id); return u; };
+  const toUpload = () => [...usedImages()].filter(id => IMG.has(id) && !meta.imgs[id]);
+  function blobToB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); }); }
+  function b64ToBytes(b64) { const bin = atob(String(b64 || '').replace(/\s/g, '')); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+  async function addImage(blob) {
+    if (!blob || !EXT[blob.type]) return null;
+    const id = T.uid('img');
+    try { await imgPut(id, blob); } catch (e) { return null; }
+    IMG.add(id); imgURL.set(id, URL.createObjectURL(blob));
+    return id;
+  }
+  // Brings a picture from the repository when this device doesn't have it yet.
+  function fetchImage(id) {
+    if (IMG.has(id)) return Promise.resolve(true);
+    const r = meta.imgs && meta.imgs[id];
+    if (!cfg || !r || !navigator.onLine) return Promise.resolve(false);
+    if (imgWait.has(id)) return imgWait.get(id);
+    const p = (async () => {
+      try {
+        const b = await gh('GET', repoPath() + '/git/blobs/' + r.sha);
+        const blob = new Blob([b64ToBytes(b.content)], { type: MIME[r.p.split('.').pop()] || 'application/octet-stream' });
+        await imgPut(id, blob); IMG.add(id);
+        imgSubs.forEach(f => { try { f(id); } catch (e) { /* ignore */ } });
+        return true;
+      } catch (e) { return false; } finally { imgWait.delete(id); }
+    })();
+    imgWait.set(id, p);
+    return p;
+  }
+  async function imageURL(id) {
+    if (imgURL.has(id)) return imgURL.get(id);
+    let blob = IMG.has(id) ? await imgBlob(id) : null;
+    if (!blob && await fetchImage(id)) blob = await imgBlob(id);
+    if (!blob) return null;
+    if (!imgURL.has(id)) imgURL.set(id, URL.createObjectURL(blob));
+    return imgURL.get(id);
+  }
+  // After a sync: bring the pictures that notes use and this device doesn't have, two at a time.
+  let prefetching = false;
+  async function prefetchImages() {
+    if (prefetching || !cfg) return; prefetching = true;
+    try { await pool([...usedImages()].filter(id => !IMG.has(id) && meta.imgs[id]), 2, id => fetchImage(id)); } finally { prefetching = false; }
+  }
+  // Backups: the pictures that notes use, as data URLs.
+  async function exportImages() {
+    const out = {};
+    for (const id of usedImages()) {
+      const blob = IMG.has(id) ? await imgBlob(id) : (await fetchImage(id)) ? await imgBlob(id) : null;
+      if (blob) out[id] = 'data:' + blob.type + ';base64,' + await blobToB64(blob);
+    }
+    return out;
+  }
+  async function importImages(map) {
+    let n = 0;
+    for (const [id, url] of Object.entries(map || {})) {
+      if (IMG.has(id) || id !== T.safeId(id)) continue;
+      const m = /^data:(image\/(?:webp|jpeg|png|gif));base64,(.+)$/.exec(url); if (!m) continue;
+      try { await imgPut(id, new Blob([b64ToBytes(m[2])], { type: m[1] })); IMG.add(id); n++; } catch (e) { /* skip */ }
+    }
+    return n;
+  }
+
   async function syncRound() {
     const base = repoPath();
     let head;
@@ -307,7 +382,7 @@
     catch (e) {
       if (e.status === 404) {
         const info = await gh('GET', base); // throws 404 if the repository itself is gone
-        if (info.default_branch && info.default_branch !== cfg.branch) { cfg.branch = info.default_branch; S.link = { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch }; meta = { head: null, tree: null, shas: {}, old: [] }; return 'retry'; }
+        if (info.default_branch && info.default_branch !== cfg.branch) { cfg.branch = info.default_branch; S.link = { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch }; meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] }; return 'retry'; }
       }
       if (e.status === 409 || e.status === 404) { // the repository is still empty: add a first file
         try { await gh('PUT', base + '/contents/' + DIR + 'README.md', { message: 'Start Time tree data', content: textToB64(README) }); }
@@ -318,7 +393,7 @@
     }
     if (meta.old.includes(head)) head = meta.head; // GitHub sometimes shows an older state for a few seconds after an upload
     const snap = new Map(dirty);
-    if (head === meta.head && !snap.size) return 'done';
+    if (head === meta.head && !snap.size && !toUpload().length) return 'done';
 
     let shas = meta.shas, treeSha = meta.tree;
     const texts = new Map(), cand = new Set(snap.keys());
@@ -328,7 +403,14 @@
       treeSha = commit.tree.sha;
       const tree = await gh('GET', base + '/git/trees/' + treeSha + '?recursive=1');
       shas = {};
-      for (const t of tree.tree || []) if (t.type === 'blob' && t.path.startsWith(DIR) && t.path.endsWith('.json')) shas[t.path] = t.sha;
+      const imgs = {};
+      for (const t of tree.tree || []) {
+        if (t.type !== 'blob' || !t.path.startsWith(DIR)) continue;
+        const im = /^time-tree\/images\/([A-Za-z0-9_-]{1,64})\.(webp|jpg|png|gif)$/.exec(t.path);
+        if (im) imgs[im[1]] = { p: t.path, sha: t.sha };
+        else if (t.path.endsWith('.json')) shas[t.path] = t.sha;
+      }
+      meta.imgs = imgs;
       const changedPaths = Object.keys(shas).filter(p => shas[p] !== meta.shas[p]);
       await pool(changedPaths, 4, async p => { const b = await gh('GET', base + '/git/blobs/' + shas[p]); texts.set(p, b.encoding === 'base64' ? b64ToText(b.content) : String(b.content || '')); });
       for (const p of changedPaths) {
@@ -349,21 +431,28 @@
       if (texts.has(p) && texts.get(p) === text) continue;
       writes.push({ p, text, sha });
     }
+    // pictures used by notes and not in the repository yet
+    const ups = [];
+    for (const id of toUpload()) {
+      const blob = await imgBlob(id); if (!blob || !EXT[blob.type]) continue;
+      const r = await gh('POST', base + '/git/blobs', { content: await blobToB64(blob), encoding: 'base64' });
+      ups.push({ id, p: DIR + 'images/' + id + '.' + EXT[blob.type], sha: r.sha });
+    }
     const finish = (h, tr, sh) => {
-      meta = { head: h, tree: tr, shas: sh, old: meta.old };
+      meta = { head: h, tree: tr, shas: sh, imgs: meta.imgs, old: meta.old };
       for (const [p, g] of snap) if (dirty.get(p) === g) dirty.delete(p);
     };
-    if (!writes.length) { finish(head, treeSha, shas); return 'done'; }
+    if (!writes.length && !ups.length) { finish(head, treeSha, shas); return 'done'; }
 
     let tr = treeSha, part = [], size = 0;
-    const flush = async () => { tr = (await gh('POST', base + '/git/trees', { base_tree: tr, tree: part.map(w => ({ path: w.p, mode: '100644', type: 'blob', content: w.text })) })).sha; part = []; size = 0; };
-    for (const w of writes) { if (part.length && size + w.text.length > 1500000) await flush(); part.push(w); size += w.text.length; }
+    const flush = async () => { tr = (await gh('POST', base + '/git/trees', { base_tree: tr, tree: part.map(w => w.text != null ? { path: w.p, mode: '100644', type: 'blob', content: w.text } : { path: w.p, mode: '100644', type: 'blob', sha: w.sha }) })).sha; part = []; size = 0; };
+    for (const w of [...writes, ...ups]) { const n = w.text != null ? w.text.length : 100; if (part.length && size + n > 1500000) await flush(); part.push(w); size += n; }
     if (part.length) await flush();
     const cm = await gh('POST', base + '/git/commits', { message: 'Sync from ' + deviceName(), tree: tr, parents: [head] });
     try { await gh('PATCH', base + '/git/refs/heads/' + branchPath(), { sha: cm.sha, force: false }); }
     catch (e) {
       if (e.status === 422 || e.status === 409) { // another device uploaded first: merge its changes, then try again
-        meta = { head, tree: treeSha, shas, old: meta.old };
+        meta = { head, tree: treeSha, shas, imgs: meta.imgs, old: meta.old };
         for (const w of writes) markDirty(w.p);
         return 'retry';
       }
@@ -371,6 +460,7 @@
     }
     const newShas = { ...shas };
     for (const w of writes) newShas[w.p] = w.sha || '';
+    for (const u of ups) meta.imgs[u.id] = { p: u.p, sha: u.sha };
     meta.old = [head, ...meta.old].slice(0, 8);
     finish(cm.sha, tr, newShas);
     pushedAt = Date.now();
@@ -441,6 +531,7 @@
       // number items after the first sync (so both devices number the same, merged data), and after merging
       // changes from another device, in case both added items while offline
       if (cfg && (!numbered || mergedNew)) { mergedNew = false; ensureNumbers(); }
+      if (cfg && !problem) prefetchImages();
       saveNow(); status();
       if (again || dirty.size) { again = false; if (dirty.size && cfg && (!problem || problem.kind === 'error' || problem.kind === 'wait')) syncSoon(); }
     });
@@ -476,7 +567,7 @@
     if (!info.private) return { ok: false, error: r.owner + '/' + r.repo + ' is public, so anyone could read your data. Use a private repository (see the setup guide).' };
     if (syncing) { try { await syncing; } catch (e) { /* ignore */ } }
     cfg = { owner: info.owner.login, repo: info.name, branch: info.default_branch || 'main', token };
-    meta = { head: null, tree: null, shas: {}, old: [] };
+    meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] };
     problem = null; waitUntil = 0;
     S.link = { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch };
     markAllDirty();
@@ -487,7 +578,7 @@
     return { ok: true, synced: ok, message: ok ? '' : S.syncMsg };
   }
   async function disconnect() {
-    cfg = null; meta = { head: null, tree: null, shas: {}, old: [] }; dirty.clear(); problem = null;
+    cfg = null; meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] }; dirty.clear(); problem = null;
     clearTimeout(syncT); S.link = null; S.lastSync = 0;
     await saveNow();
     if (bc) bc.postMessage({ t: 'link' });
@@ -530,6 +621,7 @@
 
   // Many changes at once: Simple Time Tracker import and backup restore. replace = remove what the backup doesn't have.
   async function bulk(d, replace, progress) {
+    if (d.images) await importImages(d.images);
     if (replace) {
       for (const kind of MAPS) {
         const keep = new Set((d[kind] || []).filter(x => x && x.id).map(x => T.safeId(x.id)));
@@ -563,6 +655,7 @@
       for (const [k, n] of Array.isArray(d.N) ? d.N : []) if (typeof k === 'string' && T.posInt(n)) NOS.set(k, n);
     }
     await loadLink();
+    try { for (const k of await idb('readonly', st => st.getAllKeys())) if (typeof k === 'string' && k.startsWith('img:')) IMG.add(k.slice(4)); } catch (e) { /* no pictures */ }
     S.ready = true;
     if (migrated) { await saveNow(); try { localStorage.removeItem(LS_OLD); } catch (e) { /* ignore */ } }
     status(); changed();
@@ -575,6 +668,7 @@
     putTag: put('tags'), delTag: del('tags'), putNote: put('notes'), delNote: del('notes'),
     putSession: put('sessions'), delSession: del('sessions'), putDone: put('done'), delDone: del('done'),
     putTimer, delTimer, setSettings, bulk, dump,
-    connect, disconnect, syncNow: () => syncNow(true), pairLink, readPairLink, parseRepo
+    connect, disconnect, syncNow: () => syncNow(true), pairLink, readPairLink, parseRepo,
+    addImage, imageURL, hasImage: id => IMG.has(id), onImage: f => imgSubs.add(f), exportImages
   };
 })();

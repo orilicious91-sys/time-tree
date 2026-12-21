@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -958,12 +958,54 @@ function editTag(id) {
 }
 
 /* ---------- notes ---------- */
+/* ---------- pictures in notes ---------- */
+// Makes a picture lighter before keeping it: at most 1600 pixels on its longest side, saved as WebP (or JPEG).
+async function shrinkImage(file) {
+  if (file.type === 'image/gif' && file.size < 3e6) return file;
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) { try { bmp = await createImageBitmap(file); } catch (e2) { return null; } }
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, w, h); if (bmp.close) bmp.close();
+  const enc = (type, q) => new Promise(r => c.toBlob(r, type, q));
+  let out = await enc('image/webp', 0.82);
+  if (!out || out.type !== 'image/webp') { g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); out = await enc('image/jpeg', 0.85); }
+  if (out && k === 1 && ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && file.size <= out.size) return file;
+  return out;
+}
+function fillImages(root) {
+  for (const im of root.querySelectorAll('img[data-img]:not([src])')) {
+    if (im.dataset.loading) continue;
+    im.dataset.loading = '1';
+    Store.imageURL(im.dataset.img).then(u => {
+      delete im.dataset.loading;
+      const ph = im.nextElementSibling && im.nextElementSibling.classList.contains('nmiss') ? im.nextElementSibling : null;
+      if (u) { im.src = u; im.hidden = false; if (ph) ph.remove(); return; }
+      im.hidden = true;
+      if (!ph && !im.closest('.ncard,.nthumb')) im.insertAdjacentHTML('afterend', '<div class="nmiss">' + (S.link ? 'This picture is on its way from your other device.' : 'This picture isn’t on this device.') + '</div>');
+    });
+  }
+}
+Store.onImage(() => fillImages(document));
+function viewImage(src, alt) {
+  const ov = document.createElement('div');
+  ov.className = 'imgview'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Picture');
+  ov.innerHTML = '<img alt=""><button type="button" class="btn" aria-label="Close">✕</button>';
+  ov.querySelector('img').src = src; ov.querySelector('img').alt = alt || 'Picture';
+  const close = () => { ov.remove(); document.removeEventListener('keydown', key, true); };
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  ov.addEventListener('click', close); document.addEventListener('keydown', key, true);
+  document.body.append(ov); ov.querySelector('button').focus();
+}
+
 function openNote(id, preset, back) {
   if (!guard()) return;
   const existing = id ? S.notes.get(id) : null;
   if (id && !existing) return;
   let cur = existing ? { ...existing } : T.note({ id: T.uid('n'), title: '', body: '', link: (preset && preset.link) || null, created: now(), updated: now() });
-  let saved = !!existing, mode = existing && existing.body ? 'view' : 'edit', saveT = 0;
+  let saved = !!existing, mode = 'edit', saveT = 0; // notes open ready to write; Read is one tap away
   const save = () => {
     clearTimeout(saveT); saveT = 0;
     if (!saved && !cur.title.trim() && !cur.body.trim()) return;
@@ -972,8 +1014,10 @@ function openNote(id, preset, back) {
   };
   const later = () => { clearTimeout(saveT); saveT = setTimeout(save, 600); };
   const area = () => mode === 'edit'
-    ? '<div class="ntools"><button type="button" class="btn sm" data-ins="- ">• List</button><button type="button" class="btn sm" data-ins="- [ ] ">☐ Checkbox</button><button type="button" class="btn sm" data-ins="# ">Heading</button></div>' +
-      '<textarea id="nBody" aria-label="Note text" placeholder="Write here. Start a line with “- ” for a list, or “- [ ] ” for a checkbox."></textarea>'
+    ? '<div class="ntools"><button type="button" class="btn sm" data-ins="- ">• List</button><button type="button" class="btn sm" data-ins="- [ ] ">☐ Checkbox</button><button type="button" class="btn sm" data-ins="# ">Heading</button>' +
+      '<button type="button" class="btn sm" data-pic>🖼 Picture</button><input type="file" id="nPic" accept="image/*" multiple hidden></div>' +
+      '<textarea id="nBody" aria-label="Note text" placeholder="Write here. Start a line with “- ” for a list, or “- [ ] ” for a checkbox. Web addresses become links in Read."></textarea>' +
+      '<div class="nthumbs" id="nThumbs"></div>'
     : '<div class="nview" id="nView">' + (cur.body.trim() ? T.renderNote(cur.body) : '<p class="hint">This note is empty.</p>') + '</div>';
   openSheet('<form novalidate onsubmit="return false"><input type="text" id="nTitle" maxlength="300" placeholder="Title" aria-label="Note title" style="font-size:20px;font-weight:700;border:0;padding-left:0" value="' + esc(cur.title) + '">' +
     '<span id="sheetTitle" hidden>Note</span>' +
@@ -982,22 +1026,69 @@ function openNote(id, preset, back) {
     '<div id="nArea">' + area() + '</div>' +
     '<div class="btns"><button type="button" class="btn warn left" id="nDel"' + (saved ? '' : ' hidden') + '>Delete</button><button type="button" class="btn pri" data-x>Done</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
+    let thumbIds = '';
+    const drawThumbs = () => {
+      const box = q('#nThumbs'); if (!box) return;
+      const ids = T.noteImages(cur.body);
+      if (ids.join() === thumbIds) return;
+      thumbIds = ids.join();
+      box.innerHTML = ids.map(x => '<div class="nthumb"><img data-img="' + esc(x) + '" alt="Picture in this note"><button type="button" data-rmimg="' + esc(x) + '" aria-label="Remove this picture">×</button></div>').join('');
+      fillImages(box);
+    };
+    const addPics = async files => {
+      const b = q('#nBody'); if (!b) return;
+      files = [...files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|bmp|avif)$/i.test(f.name || ''));
+      if (!files.length) return;
+      if (files.length > 1 || files[0].size > 1e6) toast('Adding ' + plural(files.length, 'picture') + '…');
+      let pos = b.selectionStart != null ? b.selectionStart : b.value.length, failed = 0;
+      for (const f of files) {
+        const blob = await shrinkImage(f).catch(() => null);
+        const pid = blob && await Store.addImage(blob);
+        if (!pid || !sh.isConnected) { failed++; continue; }
+        const before = b.value.slice(0, pos), after = b.value.slice(pos);
+        const ins = (before && !before.endsWith('\n') ? '\n' : '') + '![](img:' + pid + ')\n';
+        b.value = before + ins + after; pos += ins.length;
+      }
+      if (!sh.isConnected) return;
+      b.focus(); b.selectionStart = b.selectionEnd = pos;
+      cur.body = b.value; save(); drawThumbs();
+      if (failed) toast(failed === files.length ? 'This picture couldn’t be added. Try a JPEG or PNG.' : plural(failed, 'picture') + ' couldn’t be added.');
+      else if (files.length > 1 || files[0].size > 1e6) toast(plural(files.length, 'picture') + ' added.');
+    };
     const bindArea = () => {
       const b = q('#nBody');
-      if (b) { b.value = cur.body; b.addEventListener('input', () => { cur.body = b.value; later(); }); }
+      if (b) {
+        b.value = cur.body; thumbIds = ''; drawThumbs();
+        b.addEventListener('input', () => { cur.body = b.value; later(); drawThumbs(); });
+        b.addEventListener('paste', e => { const f = e.clipboardData ? [...e.clipboardData.files].filter(x => /^image\//.test(x.type)) : []; if (f.length) { e.preventDefault(); addPics(f); } });
+        b.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+        b.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addPics(e.dataTransfer.files); } });
+        q('#nPic').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addPics(f); });
+      }
+      const v = q('#nView'); if (v) fillImages(v);
     };
     bindArea();
     q('#nTitle').addEventListener('input', e => { cur.title = e.target.value; later(); });
     q('#nLink').addEventListener('change', e => { cur.link = e.target.value || null; save(); });
     sh.addEventListener('click', e => {
-      const m = e.target.closest('[data-mode]');
-      if (m) {
+      const m = e.target.closest('button[data-mode]');
+      if (m && sh.contains(m)) {
         mode = m.dataset.mode; save();
         sh.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === mode)));
         q('#nArea').innerHTML = area(); bindArea();
         if (mode === 'edit') q('#nBody').focus();
         return;
       }
+      if (e.target.closest('[data-pic]')) { q('#nPic').click(); return; }
+      const rm = e.target.closest('[data-rmimg]');
+      if (rm) {
+        const tag = '(img:' + rm.dataset.rmimg + ')';
+        cur.body = cur.body.split('\n').filter(l => !l.includes(tag)).join('\n');
+        const b = q('#nBody'); if (b) b.value = cur.body;
+        save(); drawThumbs(); return;
+      }
+      const pic = e.target.closest('.nimg img[src], .nthumb img[src]');
+      if (pic) { viewImage(pic.src, pic.alt); return; }
       const ins = e.target.closest('[data-ins]');
       if (ins) {
         const b = q('#nBody'); const pos = b.selectionStart; const start = b.value.lastIndexOf('\n', pos - 1) + 1;
@@ -1008,13 +1099,13 @@ function openNote(id, preset, back) {
     });
     sh.addEventListener('change', e => {
       const c = e.target.closest('input[data-line]');
-      if (c) { cur.body = T.toggleCheck(cur.body, +c.dataset.line); save(); q('#nView').innerHTML = T.renderNote(cur.body); }
+      if (c) { cur.body = T.toggleCheck(cur.body, +c.dataset.line); save(); q('#nView').innerHTML = T.renderNote(cur.body); fillImages(q('#nView')); }
     });
     q('#nDel').addEventListener('click', () => {
       clearTimeout(saveT);
       confirmSheet('Delete this note?', (cur.title || 'This note') + ' will be deleted.', [{ label: 'Delete', cls: 'warn', fn: () => { saved = false; Store.delNote(cur.id); } }], back);
     });
-    if (mode === 'edit' && !existing) q('#nTitle').focus();
+    if (!existing) q('#nTitle').focus();
   }, { noFocus: true, onClose: replaced => { if (saveT) save(); if (!replaced && back) back(); } });
 }
 
@@ -1404,9 +1495,11 @@ function drawNotes() {
   const list = [...S.notes.values()].filter(n => !q || (n.title + '\n' + n.body).toLowerCase().includes(q)).sort((a, b) => b.updated - a.updated);
   $('nlist').innerHTML = list.length ? '<div class="ncards">' + list.map(n => {
     const l = n.link ? S.nodes.get(n.link) : null;
-    return '<button type="button" class="ncard" data-note="' + esc(n.id) + '"><b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' +
+    const cover = T.noteImages(n.body)[0];
+    return '<button type="button" class="ncard" data-note="' + esc(n.id) + '">' + (cover ? '<img class="ncover" data-img="' + esc(cover) + '" alt="">' : '') + '<b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' +
       '<small>' + (l ? '<span class="tag" style="--c:' + T.safeColor(l.color) + '">' + esc(l.name) + '</span> ' : '') + esc(shortDay(n.updated)) + '</small></button>';
   }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'No note matches “' + esc(q) + '”.' : 'No notes yet. A note can stand alone, or be linked to a group, a project or an activity.') + '</p>';
+  fillImages($('nlist'));
 }
 
 // Records: every session (of an activity, or of a task with a timer), and every task ticked off without a timer.
@@ -1882,9 +1975,10 @@ $('sttFile').addEventListener('change', async e => {
     '<div class="acts"><button type="button" class="btn pri" id="sttGo">Import</button></div><div class="meter" hidden><i></i></div></div>';
   $('sttGo').addEventListener('click', () => runBulk(out, { nodes: r.nodes, tags: r.tags, sessions: r.sessions }, false, 'Done: your Simple Time Tracker data is in Time tree.'));
 });
-$('bkSave').addEventListener('click', () => {
+$('bkSave').addEventListener('click', async () => {
   if (!guard()) return;
   const d = Store.dump();
+  d.images = await Store.exportImages();
   download('time-tree-backup-' + todayStr() + '.json', JSON.stringify({ app: 'Time tree', version: 2, exported: new Date().toISOString(), ...d }, null, 1), 'application/json');
 });
 $('bkFile').addEventListener('change', async e => {
@@ -1893,9 +1987,9 @@ $('bkFile').addEventListener('change', async e => {
   const b = T.readBackup(await f.text());
   if (b.error) { out.innerHTML = '<div class="out"><p class="err">' + esc(b.error) + '</p></div>'; return; }
   out.innerHTML = '<div class="out"><b>' + esc(f.name) + '</b> holds ' + [plural(b.nodes.length, 'group or activity', 'groups and activities'), plural(b.sessions.length, 'session'),
-    plural(b.tasks.length + b.done.length, 'task'), plural(b.notes.length, 'note')].join(', ') + '.' +
+    plural(b.tasks.length + b.done.length, 'task'), plural(b.notes.length, 'note')].concat(Object.keys(b.images || {}).length ? [plural(Object.keys(b.images).length, 'picture')] : []).join(', ') + '.' +
     '<p class="hint">Add it to what you have, or replace everything with it.</p><div class="acts"><button type="button" class="btn pri" id="bkAdd">Add to my data</button><button type="button" class="btn warn" id="bkRep">Replace everything</button></div><div class="meter" hidden><i></i></div></div>';
-  const data = { nodes: b.nodes, tasks: b.tasks, tags: b.tags, notes: b.notes, sessions: b.sessions, done: b.done, running: b.running, settings: b.settings };
+  const data = { nodes: b.nodes, tasks: b.tasks, tags: b.tags, notes: b.notes, sessions: b.sessions, done: b.done, running: b.running, settings: b.settings, images: b.images || {} };
   $('bkAdd').addEventListener('click', () => runBulk(out, { ...data, running: [], settings: null }, false, 'Done: the backup was added.'));
   $('bkRep').addEventListener('click', () => confirmSheet('Replace everything?', 'Everything you have now (groups, activities, tasks, notes, tags and sessions) is deleted and replaced by this backup. Save a backup first if you might want it back.',
     [{ label: 'Replace everything', cls: 'warn', fn: () => runBulk(out, data, true, 'Done: your data now matches the backup.') }]));
@@ -1977,7 +2071,8 @@ const THEMES = [['default', 'Default', '#ffffff,#191919', '#f7f7f5,#202020', '#3
 const look = () => { const L = { ...LOOK0, ...(ui.look || {}) }; if (!Array.isArray(L.hide)) L.hide = []; return L; };
 function applyLook() {
   const L = look(), d = document.documentElement;
-  for (const k of ['mode', 'theme', 'font', 'size', 'density', 'icons', 'width', 'nav', 'pnav']) d.setAttribute('data-' + k, L[k]);
+  // "data-lk-…" so these never clash with buttons inside the app that carry data-mode and the like
+  for (const k of ['mode', 'theme', 'font', 'size', 'density', 'icons', 'width', 'nav', 'pnav']) { d.removeAttribute('data-' + k); d.setAttribute('data-lk-' + k, L[k]); }
   d.style.setProperty('--accent', T.safeColor(L.accent));
   for (const a of document.querySelectorAll('.tabs a')) a.hidden = a.dataset.v !== 'data' && L.hide.includes(a.dataset.v);
   requestAnimationFrame(() => {

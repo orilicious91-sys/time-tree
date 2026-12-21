@@ -316,7 +316,8 @@
         notes: arr(d.notes).map(note), sessions: arr(d.sessions).filter(okSpan).map(session),
         done: arr(d.done).filter(t => Number.isFinite(t.done)).map(task),
         running: arr(d.running).filter(t => Number.isFinite(t.s)).map(timer),
-        settings: d.settings && typeof d.settings === 'object' ? { stop: d.settings.stop !== false } : null
+        settings: d.settings && typeof d.settings === 'object' ? { stop: d.settings.stop !== false } : null,
+        images: d.images && typeof d.images === 'object' ? Object.fromEntries(Object.entries(d.images).filter(([k, v]) => k === safeId(k) && typeof v === 'string' && /^data:image\/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$/.test(v))) : {}
       };
     }
     if (Array.isArray(d.activities) && Array.isArray(d.sessions)) {
@@ -337,6 +338,27 @@
   /* ---------- notes: text with headings, lists and checkboxes ---------- */
   const escHTML = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const CHECK = /^(\s*)(?:[-*]\s+)?\[( |x|X)\]\s?(.*)$/;
+  // Web addresses become links: "https://…", "www.…" and [label](https://…). Only http and https.
+  const URLRE = /\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)|\b((?:https?:\/\/|www\.)[^\s<>"']*[^\s<>"'.,;:!?)\]}])/gi;
+  function inline(t) {
+    t = String(t); let out = '', last = 0;
+    t.replace(URLRE, (m, label, href, bare, off) => {
+      if (off < last) return m;
+      if (bare) { // keep a closing bracket that belongs to the address, as in …/wiki/Time_(unit)
+        let k = off + m.length;
+        while (t[k] === ')' && (bare.split('(').length > bare.split(')').length)) { bare += ')'; m += ')'; k++; }
+      }
+      out += escHTML(t.slice(last, off));
+      const url = href || (/^www\./i.test(bare) ? 'https://' + bare : bare);
+      out += '<a href="' + escHTML(url) + '" target="_blank" rel="noopener noreferrer">' + escHTML(label || bare) + '</a>';
+      last = off + m.length; return m;
+    });
+    return out + escHTML(t.slice(last));
+  }
+  // A picture is a line of its own: ![caption](img:ID) for a picture stored by Time tree, or ![caption](https://…).
+  const IMGLINE = /^\s*!\[([^\]\n]{0,300})\]\((img:[A-Za-z0-9_-]{1,64}|https:\/\/[^\s)]+)\)\s*$/;
+  const IMGREF = /!\[[^\]\n]{0,300}\]\(img:([A-Za-z0-9_-]{1,64})\)/g;
+  const noteImages = body => [...new Set([...String(body || '').matchAll(IMGREF)].map(m => m[1]))];
   function renderNote(body) {
     const lines = String(body || '').replace(/\r/g, '').split('\n');
     const out = [];
@@ -344,24 +366,29 @@
     const close = () => { if (list) { out.push('</' + list + '>'); list = null; } };
     lines.forEach((line, i) => {
       let m;
-      if ((m = line.match(CHECK))) {
+      if ((m = line.match(IMGLINE))) {
+        close();
+        const src = m[2], cap = m[1].trim();
+        out.push('<figure class="nimg">' + (src.startsWith('img:') ? '<img data-img="' + escHTML(src.slice(4)) + '" alt="' + escHTML(cap || 'Picture') + '">'
+          : '<img src="' + escHTML(src) + '" alt="' + escHTML(cap || 'Picture') + '" loading="lazy" referrerpolicy="no-referrer">') + (cap ? '<figcaption>' + inline(cap) + '</figcaption>' : '') + '</figure>');
+      } else if ((m = line.match(CHECK))) {
         close();
         const on = m[2].toLowerCase() === 'x';
-        out.push('<label class="nchk' + (on ? ' on' : '') + '" style="margin-left:' + Math.min(6, Math.floor(m[1].length / 2)) * 18 + 'px"><input type="checkbox" data-line="' + i + '"' + (on ? ' checked' : '') + '> <span>' + escHTML(m[3]) + '</span></label>');
+        out.push('<label class="nchk' + (on ? ' on' : '') + '" style="margin-left:' + Math.min(6, Math.floor(m[1].length / 2)) * 18 + 'px"><input type="checkbox" data-line="' + i + '"' + (on ? ' checked' : '') + '> <span>' + inline(m[3]) + '</span></label>');
       } else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) {
         if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; }
-        out.push('<li>' + escHTML(m[1]) + '</li>');
+        out.push('<li>' + inline(m[1]) + '</li>');
       } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
         if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; }
-        out.push('<li>' + escHTML(m[1]) + '</li>');
+        out.push('<li>' + inline(m[1]) + '</li>');
       } else if ((m = line.match(/^(#{1,3})\s+(.*)$/))) {
         close();
         const h = m[1].length + 2;
-        out.push('<h' + h + '>' + escHTML(m[2]) + '</h' + h + '>');
+        out.push('<h' + h + '>' + inline(m[2]) + '</h' + h + '>');
       } else if (!line.trim()) {
         close(); out.push('<div class="nsp"></div>');
       } else {
-        close(); out.push('<p>' + escHTML(line) + '</p>');
+        close(); out.push('<p>' + inline(line) + '</p>');
       }
     });
     close();
@@ -376,12 +403,12 @@
   }
   // First non-empty text of a note, without list markers.
   function notePreview(body, n) {
-    return String(body || '').split('\n').map(l => l.replace(CHECK, '$3').replace(/^\s*([-*]|\d+[.)]|#{1,3})\s+/, '').trim()).filter(Boolean).join(' · ').slice(0, n || 140);
+    return String(body || '').split('\n').map(l => l.replace(IMGLINE, '').replace(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)/g, '$1').replace(CHECK, '$3').replace(/^\s*([-*]|\d+[.)]|#{1,3})\s+/, '').trim()).filter(Boolean).join(' · ').slice(0, n || 140);
   }
 
   const TT = { posInt, series, sttNo, PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
-    escHTML, renderNote, toggleCheck, notePreview, parseTime, parseDur, fmtHM, atTime, recordsCSV };
+    escHTML, renderNote, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);
