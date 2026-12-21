@@ -72,6 +72,7 @@ textarea{min-height:96px;resize:vertical}
     <a href="#tasks" data-v="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.3 12.3l2.6 2.6 4.8-5.6"/></svg><span>Tasks</span></a>
     <a href="#history" data-v="history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Records</span></a>
     <a href="#notes" data-v="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h6.8l4.7 4.7V19a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M13.5 3.8v4.7h4.7M8.8 13h6.4M8.8 16.5h6.4"/></svg><span>Notes</span></a>
+    <a href="#dbs" data-v="dbs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10M3.5 14.5h17"/></svg><span>Databases</span></a>
     <a href="#totals" data-v="totals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19.5V11M10 19.5V5M15 19.5v-6M20 19.5V8.5"/></svg><span>Totals</span></a>
     <a href="#data" data-v="data"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></svg><span>Data</span></a>
   </nav>
@@ -355,6 +356,16 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
     <nav class="pgcrumbs" id="pgCrumbs" aria-label="Where this page is"></nav>
     <button type="button" class="pgmenu" data-pg="menu" aria-label="Page options"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button></div>
   <div id="pg"></div>
+</section>
+<section id="v-dbs" class="view" hidden>
+  <div class="gtop dbstop"><button type="button" class="btn pri" id="dbNew">+ New database</button><button type="button" class="btn" id="dbImport">Import a CSV file</button><input type="file" id="dbCsv" accept=".csv,text/csv,.tsv,text/tab-separated-values" hidden></div>
+  <div id="dbsList"></div>
+</section>
+<section id="v-db" class="view" hidden>
+  <div class="pgtop" id="dbTop"><button type="button" class="pgback" data-db="back" aria-label="Back"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <nav class="pgcrumbs" id="dbCrumbs" aria-label="Where you are"></nav>
+    <button type="button" class="pgmenu" data-db="menu" aria-label="Database options"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button></div>
+  <div id="dbv"></div>
 </section>
 <section id="v-data" class="view" hidden>
   <div class="cards">
@@ -1009,6 +1020,131 @@ span.pkck{width:12px}
 .pgses small{grid-column:1/-1;color:var(--mut);font-size:13px}
 .pgdone{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 6px;color:var(--mut);text-decoration:line-through;font:inherit}
 .pgsec .task{border-radius:8px}
+
+/* 2.9: folding page parts */
+.pgsh .pgst{flex:1;display:flex;align-items:center;gap:6px;border:0;background:none;padding:4px 2px;margin:-4px 0;text-align:left;color:var(--ink);font:inherit;border-radius:8px;min-width:0}
+.pgsh .pgst:hover{background:var(--hover,var(--soft))}
+.pgsh .pgst svg{width:18px;height:18px;flex:none;color:var(--mut);transition:transform .15s;transform:rotate(90deg)}
+.pgsec.shut .pgst svg{transform:none}
+.pgsec.shut .pgsh{margin-bottom:0}
+.pgl{display:flex;flex-direction:column}
+.pgl>[data-p]{position:relative}
+.pgblh{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:10px 6px 2px}
+.pgbl{width:100%}
+.pgnote{display:block;width:100%}
+@media (hover:hover) and (pointer:fine){ .pgl>[data-p]::before{content:"";position:absolute;left:-14px;top:50%;width:8px;height:14px;margin-top:-7px;opacity:0;transition:opacity .12s;pointer-events:none;background:radial-gradient(circle,var(--mut) 1.3px,transparent 1.7px) 0 0/4px 4.67px}
+  .pgl>[data-p]:hover::before{opacity:.55} }
+/* 2.9: your own properties on pages */
+.pgpk{border:0;background:none;padding:4px 6px;margin:-4px -6px;border-radius:6px;color:var(--mut);font:inherit;font-size:14px;text-align:left;display:inline-flex;gap:6px;align-items:center;max-width:100%}
+.pgpk:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.pti{display:inline-block;min-width:16px;text-align:center;font-size:12px;color:var(--mut);font-weight:600}
+.pgcell{min-height:34px;padding:5px 8px;margin-left:-8px;border-radius:8px;cursor:pointer}
+.pgcell:hover{background:var(--hover,var(--soft))}
+.pgcell.ro{cursor:default}.pgcell.ro:hover{background:none}
+.pgempty{color:color-mix(in srgb,var(--mut) 70%,transparent);font-size:14px}
+.pgaddp .pgv{gap:6px}
+.pgaddprop{color:var(--mut)}
+.nprops{margin:6px 0 4px}
+.nprops .pgprop{grid-template-columns:130px minmax(0,1fr)}
+/* option colours (select, multi-select) */
+.opt{display:inline-flex;align-items:center;max-width:100%;padding:1px 8px;border-radius:6px;font-size:13.5px;line-height:1.45;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;--oc:#888;background:color-mix(in srgb,var(--oc) 20%,var(--bg));color:color-mix(in srgb,var(--oc) 70%,var(--ink));margin:1px 4px 1px 0}
+.o-gray{--oc:#8c8c8c}.o-brown{--oc:#a0705a}.o-orange{--oc:#e07b24}.o-yellow{--oc:#d5a413}.o-green{--oc:#3f9a5c}.o-blue{--oc:#3a7fd2}.o-purple{--oc:#8e5cc5}.o-pink{--oc:#d0569c}.o-red{--oc:#d8504a}
+button.opt{border:0;min-width:28px;min-height:28px;cursor:pointer}
+button.opt.on{box-shadow:0 0 0 2px var(--ink)}
+.optcols{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+.pkedit{flex-direction:column;align-items:stretch;padding:8px 10px;gap:4px;background:var(--hover,var(--soft))}
+.pkedit .dbin{width:100%}
+.optbtns{display:flex;gap:6px;justify-content:flex-end}
+.pkcreate{gap:8px;color:var(--mut)}
+.pkcreate svg{flex:none}
+.dbck{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:5px;box-shadow:inset 0 0 0 1.8px color-mix(in srgb,var(--mut) 70%,transparent);color:#fff;vertical-align:middle}
+.dbck svg{width:15px;height:15px}
+.dbck.on{background:var(--accent,var(--sea));box-shadow:none}
+.dbrel{display:inline-flex;align-items:center;gap:5px;max-width:100%;border:0;background:var(--hover,var(--soft));border-radius:6px;padding:1px 7px 1px 3px;margin:1px 4px 1px 0;font:inherit;font-size:13.5px;color:var(--ink);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--mut) 50%,transparent);text-underline-offset:2px}
+.dbrel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dbrel .ico{width:18px;height:18px;font-size:10px}
+.dburl{color:var(--acc-t,var(--sea2));word-break:break-all}
+.dbc.t-url .dburl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal;max-width:100%}
+@media (max-width:760px){.top .tabs a[data-v=dbs] span{font-size:10px;letter-spacing:-.25px}}
+.dberr{color:var(--coral,#d8504a);font-size:13px}
+.dbin{width:100%;font:inherit;padding:6px 8px;border-radius:7px;border:1px solid var(--accent,var(--sea));background:var(--bg);color:var(--ink);resize:none;min-height:0;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent,var(--sea)) 18%,transparent)}
+.dbtxt{white-space:pre-wrap;word-break:break-word}
+/* 2.9: databases */
+.dbstop{flex-wrap:wrap}
+.dbsrow{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;text-align:left;padding:10px 8px;border-radius:10px;color:var(--ink);font:inherit}
+.dbsrow:hover{background:var(--hover,var(--soft))}
+.dbsrow>svg{width:18px;height:18px;color:var(--mut);flex:none}
+.dbsn{flex:1;display:flex;flex-direction:column;min-width:0}
+.dbsn small{color:var(--mut);font-size:13px}
+.dbbi{display:grid;place-items:center;color:var(--acc-t,var(--sea2));background:color-mix(in srgb,var(--accent,var(--sea)) 12%,transparent)}
+.dbbi svg{width:62%;height:62%;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dbhead{display:flex;align-items:center;gap:14px;margin:10px 0 4px}
+.dbhead .pgicon .ico{width:52px;height:52px;font-size:24px;border-radius:14px}
+.dbhead .pgicon[disabled]{cursor:default;opacity:1}
+.dbname{flex:1;min-width:0;font:inherit;font-size:clamp(24px,4.6vw,32px);font-weight:700;margin:0;border:0!important;background:none!important;box-shadow:none!important;padding:2px 0!important;color:var(--ink);outline:none}
+.dbnote{margin:2px 0 8px}
+.dbbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 6px}
+.dbbar .findbox{flex:1 1 180px;min-height:38px}
+.dbbar .findbox input{min-height:36px}
+.dbbar .btn{min-height:38px}
+.dbbar .nb{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:9px;background:var(--accent,var(--sea));color:#fff;font-size:11px;padding:0 4px;margin-left:4px}
+.dbrules{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+.dbrules:empty{display:none}
+.rchip{display:inline-flex;align-items:center;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent,var(--sea)) 40%,var(--line));background:color-mix(in srgb,var(--accent,var(--sea)) 7%,transparent);font-size:13px;overflow:hidden}
+.rchip button{border:0;background:none;padding:4px 6px 4px 10px;color:var(--ink);font:inherit;font-size:13px}
+.rchip button+button{padding:4px 9px 4px 4px;color:var(--mut)}
+.dbwrap{overflow-x:auto;margin:0 -4px;padding:0 4px 6px;border-top:1px solid var(--line)}
+.dbtable{min-width:max-content}
+.dbhr,.dbr{display:grid}
+.dbh{display:flex;align-items:center;gap:6px;border:0;border-bottom:1px solid var(--line);background:var(--bg);padding:8px 10px;font:inherit;font-size:13.5px;color:var(--mut);text-align:left;white-space:nowrap;overflow:hidden;position:sticky;top:0;z-index:1}
+.dbh:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.dbh+.dbh{border-left:1px solid var(--line)}
+.dbh .sorted{color:var(--acc-t,var(--sea2));font-weight:700}
+.dbplus{justify-content:center;color:var(--mut)}
+.dbrows{display:block}
+.dbc{padding:7px 10px;border-bottom:1px solid var(--line);min-height:40px;display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:2px 0;font-size:14.5px;overflow:hidden;cursor:pointer;background:var(--bg)}
+.dbc+.dbc{border-left:1px solid var(--line)}
+.dbc:hover{background:var(--hover,var(--soft))}
+.dbc.ro{cursor:default;color:var(--mut)}
+.dbc.ro:hover{background:var(--bg)}
+.dbc.t-number,.dbc.t-dur,.dbc.t-rollup{justify-content:flex-end;font-variant-numeric:tabular-nums}
+.dbc.t-check{justify-content:center}
+.dbc.t-text .dbtxt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal}
+.dbc.editing{overflow:visible;padding:4px;position:relative;z-index:2}
+.dbc.dbend{cursor:default}.dbc.dbend:hover{background:var(--bg)}
+.dbt{display:flex;align-items:center;gap:8px;min-width:0;font-weight:600}
+.dbt .ico{flex:none}
+.dbtn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--mut) 40%,transparent);text-underline-offset:3px}
+.dbc.t-title{position:sticky;left:0;z-index:1}
+.dbr.done .dbtn{text-decoration:line-through;color:var(--mut)}
+.dbadd{display:flex;align-items:center;gap:6px;grid-column:1/-1;border:0;background:none;padding:10px;color:var(--mut);font:inherit;font-size:14px;text-align:left}
+.dbadd:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.dbcount{color:var(--mut);font-size:13px;margin:6px 2px}
+.dbr.dragsrc>.dbc{opacity:.25}
+.dragghost .dbr{display:grid}
+.frules{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.frule{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.frule select,.frule input{flex:1 1 120px;min-width:0}
+.pslist{display:flex;flex-direction:column;gap:2px;margin:4px 0 10px}
+.psrow{display:flex;align-items:center;gap:6px;padding:6px 4px;border-radius:8px}
+.psrow:hover{background:var(--hover,var(--soft))}
+.psn{flex:1;min-width:0}
+.psn small{color:var(--mut)}
+.peopts{display:flex;flex-direction:column;gap:6px;margin:6px 0}
+.peopt{display:flex;align-items:center;gap:6px}
+.peopt input{flex:1;min-width:0}
+.peopt select{flex:0 0 100px}
+.pechips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+.pepre{font-size:14px;color:var(--mut);margin:6px 0;min-height:1.2em}
+.pehelp{font-size:13.5px;color:var(--mut);margin:6px 0}
+.pehelp code{font-size:12.5px;background:var(--hover,var(--soft));padding:0 4px;border-radius:4px}
+#peExpr{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+.fic{display:flex;gap:12px;align-items:flex-end}
+.icbtn{width:56px;height:56px;padding:0;display:grid;place-items:center}
+.icbtn .ico{width:44px;height:44px;font-size:20px}
+.imcols{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto;margin:6px 0}
+.imcol{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px;align-items:center}
+.imcol span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 <div id="modal" class="modal" hidden><div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></div></div>
 <div id="toast" class="toast" role="status" hidden><span id="toastMsg"></span><button id="toastBtn" type="button" hidden></button></div>

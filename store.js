@@ -8,7 +8,7 @@
   const API = 'https://api.github.com';
   const DIR = 'time-tree/';
   const DB_NAME = 'time-tree', DB_STORE = 'kv', LS_FALLBACK = 'time-tree.v3', LS_OLD = 'time-tree.v2';
-  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer };
+  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry };
   const MAPS = Object.keys(CLEAN);
   const KEEP_DEAD = 400 * 86400000;   // how long a deletion is remembered
   const PUSH_GAP = 30000;              // at most one upload every 30 seconds
@@ -17,6 +17,7 @@
   const S = {
     nodes: new Map(), tasks: new Map(), tags: new Map(), notes: new Map(),
     sessions: new Map(), done: new Map(), running: new Map(), settings: { stop: true },
+    dbs: new Map(), entries: new Map(),   // your own databases (and the properties you added to each type), their entries
     ready: false,
     link: null,      // { repo: 'owner/name', branch } once a repository is connected
     sync: 'local',   // 'local' | 'synced' | 'pending' | 'saving' | 'offline' | 'error' | 'blocked' | 'wait'
@@ -40,6 +41,7 @@
     if (kind === 'sessions') return Number.isFinite(v.s) && Number.isFinite(v.e);
     if (kind === 'done') return Number.isFinite(v.done);
     if (kind === 'running') return Number.isFinite(v.s);
+    if (kind === 'entries') return typeof v.db === 'string' && !!v.db;
     return true;
   }
   function clean(kind, id, v) {
@@ -94,6 +96,8 @@
     if (kind === 'nodes') return DIR + 'groups-and-activities.json';
     if (kind === 'tasks') return DIR + 'tasks.json';
     if (kind === 'tags') return DIR + 'tags.json';
+    if (kind === 'dbs') return DIR + 'databases.json';
+    if (kind === 'entries') return DIR + 'entries/' + id + '.json';
     return DIR + 'state.json'; // running timers and settings
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -189,6 +193,7 @@
   const dataRecord = () => ({
     v: 3, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()],
     U: [...U], D: [...D], N: [...NOS], clock
   });
   const syncRecord = () => ({ cfg, meta, dirty: [...dirty] });
@@ -297,7 +302,7 @@
     let i = 0;
     await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const x = list[i++]; await fn(x); } }));
   }
-  const README = '# Time tree data\n\nThis private repository holds the data of your Time tree app: groups, activities, sessions, tasks, notes and tags.\n' +
+  const README = '# Time tree data\n\nThis private repository holds the data of your Time tree app: groups, activities, sessions, tasks, notes, tags and your own databases.\n' +
     'The app reads and writes these files by itself. Editing them by hand can break the sync.\n' +
     'Every sync is a commit, so the history of this repository keeps every earlier version of your data.\n';
 
@@ -319,6 +324,7 @@
     for (const n of S.notes.values()) for (const id of T.noteImages(n.body)) u.add(id);
     for (const n of S.nodes.values()) if (n.body) for (const id of T.noteImages(n.body)) u.add(id);
     for (const m of [S.tasks, S.done]) for (const t of m.values()) if (t.note) for (const id of T.noteImages(t.note)) u.add(id);
+    for (const e of S.entries.values()) if (e.body) for (const id of T.noteImages(e.body)) u.add(id);
     return u;
   };
   const toUpload = () => [...usedImages()].filter(id => IMG.has(id) && !meta.imgs[id]);
@@ -645,7 +651,8 @@
   }
   const dump = () => ({
     v: 2, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
-    sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings
+    sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()]
   });
 
   async function init() {
@@ -675,6 +682,7 @@
     putTag: put('tags'), delTag: del('tags'), putNote: put('notes'), delNote: del('notes'),
     putSession: put('sessions'), delSession: del('sessions'), putDone: put('done'), delDone: del('done'),
     putTimer, delTimer, setSettings, bulk, dump,
+    putDb: put('dbs'), delDb: del('dbs'), putEntry: put('entries'), delEntry: del('entries'),
     connect, disconnect, syncNow: () => syncNow(true), pairLink, readPairLink, parseRepo,
     addImage, imageURL, hasImage: id => IMG.has(id), onImage: f => imgSubs.add(f), exportImages
   };
