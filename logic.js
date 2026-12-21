@@ -314,12 +314,12 @@
     return first({ no: posInt(n.no), id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
       name: str(n.name, 200) || 'Untitled', parent: null, parents: idList(n.parents, n.parent, safeId(n.id)), icon: str(n.icon, 60), color: safeColor(n.color),
       arch: !!n.arch, o: Number.isFinite(n.o) ? n.o : 0, ord: ordMap(n.ord), ps: dateOr(n.ps), pe: dateOr(n.pe), started: dateOr(n.started),
-      finished: num(n.finished), created: num(n.created) ?? 0 }, 'parent', 'parents');
+      finished: num(n.finished), created: num(n.created) ?? 0, body: str(n.body, 100000) }, 'parent', 'parents');
   }
   function first(o, k, l) { o[k] = o[l][0] || null; return o; }
   function task(t) {
     return first(first({ no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: null, acts: idList(t.acts, t.a), parent: null, parents: idList(t.parents, t.parent, safeId(t.id)), timed: !!t.timed,
-      ps: dateOr(t.ps), pe: dateOr(t.pe), pst: isDate(t.ps) && isHM(t.pst) ? t.pst : '', pet: isDate(t.pe) && isHM(t.pet) ? t.pet : '', note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0, ord: ordMap(t.ord),
+      ps: dateOr(t.ps), pe: dateOr(t.pe), pst: isDate(t.ps) && isHM(t.pst) ? t.pst : '', pet: isDate(t.pe) && isHM(t.pet) ? t.pet : '', note: str(t.note, 100000), o: Number.isFinite(t.o) ? t.o : 0, ord: ordMap(t.ord),
       created: num(t.created) ?? 0, done: num(t.done) }, 'a', 'acts'), 'parent', 'parents');
   }
   const strIds = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(safeId))] : [];

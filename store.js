@@ -313,7 +313,14 @@
   }
   const imgBlob = id => idb('readonly', st => st.get('img:' + id)).catch(() => null);
   const imgPut = (id, blob) => idb('readwrite', st => st.put(blob, 'img:' + id));
-  const usedImages = () => { const u = new Set(); for (const n of S.notes.values()) for (const id of T.noteImages(n.body)) u.add(id); return u; };
+  // pictures in notes, and on the pages of groups, activities and tasks
+  const usedImages = () => {
+    const u = new Set();
+    for (const n of S.notes.values()) for (const id of T.noteImages(n.body)) u.add(id);
+    for (const n of S.nodes.values()) if (n.body) for (const id of T.noteImages(n.body)) u.add(id);
+    for (const m of [S.tasks, S.done]) for (const t of m.values()) if (t.note) for (const id of T.noteImages(t.note)) u.add(id);
+    return u;
+  };
   const toUpload = () => [...usedImages()].filter(id => IMG.has(id) && !meta.imgs[id]);
   function blobToB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); }); }
   function b64ToBytes(b64) { const bin = atob(String(b64 || '').replace(/\s/g, '')); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }

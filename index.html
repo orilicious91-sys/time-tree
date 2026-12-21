@@ -350,6 +350,12 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 .taglist button{border:0;background:none;padding:0}
 .taglist .tag{font-size:14px;padding:4px 12px}
 </style>
+<section id="v-page" class="view" hidden>
+  <div class="pgtop" id="pgTop"><button type="button" class="pgback" data-pg="back" aria-label="Back"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <nav class="pgcrumbs" id="pgCrumbs" aria-label="Where this page is"></nav>
+    <button type="button" class="pgmenu" data-pg="menu" aria-label="Page options"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button></div>
+  <div id="pg"></div>
+</section>
 <section id="v-data" class="view" hidden>
   <div class="cards">
     <div class="card" id="account"></div>
@@ -941,6 +947,68 @@ span.pkck{width:12px}
 .dwtb.on{color:var(--ink);font-variant-numeric:tabular-nums;border-color:color-mix(in srgb,var(--accent,var(--sea)) 45%,var(--line))}
 .dwtx{width:34px;height:34px;border:0;border-radius:50%;background:none;color:var(--mut);font-size:20px;line-height:1;padding:0}
 .dwtx:hover{background:var(--hover,var(--soft));color:var(--ink)}
+
+/* 2.8: pages, like in Notion */
+#v-page{max-width:860px;margin:0 auto}
+.pgtop{display:flex;align-items:center;gap:4px;margin:0 0 2px;min-height:44px}
+.pgback,.pgmenu{width:40px;height:40px;flex:none;display:grid;place-items:center;border:0;border-radius:10px;background:none;color:var(--ink);padding:0}
+.pgback:hover,.pgmenu:hover{background:var(--hover,var(--soft))}
+.pgcrumbs{flex:1;min-width:0;display:flex;align-items:center;gap:1px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;font-size:14px}
+.pgcrumbs::-webkit-scrollbar{display:none}
+.pgcrumbs button{border:0;background:none;padding:6px 7px;border-radius:7px;color:var(--mut);font:inherit;font-size:14px;flex:none;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.pgcrumbs button:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.pgcrumbs .sep{color:var(--mut);opacity:.5;flex:none}
+.pgcrumbs .cur{color:var(--ink);font-weight:600;padding:6px 7px}
+.pgw{padding:4px 0 70px}
+.pghead{display:flex;flex-direction:column;align-items:flex-start;gap:14px;margin:16px 0 10px}
+.pgicon{border:0;background:none;padding:0;border-radius:20px;cursor:pointer}
+.pgicon .ico{width:76px;height:76px;font-size:34px;border-radius:20px}
+.pgicon .ico .mi,.pgicon .ico .ms,.pgicon .ico .em{font-size:42px}
+.pgicon:hover .ico{filter:brightness(.96)}
+.pgtick{width:56px;height:56px;border-radius:50%;border:2.5px solid color-mix(in srgb,var(--mut) 70%,transparent);background:none;display:grid;place-items:center;color:transparent;padding:0;transition:background .15s}
+.pgtick svg{width:30px;height:30px}
+.pgtick:hover{color:color-mix(in srgb,var(--mut) 60%,transparent)}
+.pgtick.on{background:var(--accent,var(--sea));border-color:transparent;color:#fff}
+.pgtitle{display:block;width:100%;border:0!important;background:none!important;box-shadow:none!important;padding:0!important;margin:0;font:inherit;font-size:clamp(28px,5.2vw,40px);font-weight:700;line-height:1.2;letter-spacing:-.015em;resize:none;overflow:hidden;color:var(--ink);outline:none;min-height:0;border-radius:0}
+.pgtitle::placeholder{color:color-mix(in srgb,var(--mut) 60%,transparent)}
+.pgprops{display:flex;flex-direction:column;margin:6px 0 20px}
+.pgprop{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:center;min-height:44px;padding:3px 0}
+.pgk{color:var(--mut);font-size:14px}
+.pgv{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.pgdim .pgv{color:var(--mut);font-size:14px}
+.pgchips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mpadd.sm{min-height:32px;font-size:13px;padding:0 12px 0 8px}
+.pgnone{color:var(--mut);font-size:14px}
+.pgdates{flex:1;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;color:var(--mut);max-width:440px}
+.pgdate{width:auto;min-width:0;flex:1 1 0}
+.pgprop .btn{display:inline-flex;align-items:center;gap:6px}
+.pgprop .btn .ico.sm{width:20px;height:20px;font-size:10px}
+.pgtime{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--mut)}
+.pgtime b{color:var(--ink);font-variant-numeric:tabular-nums}
+.pgseg{display:inline-flex}
+.pgtog{margin:0;font-weight:500}
+.pgprop .dwt{flex:1;max-width:420px}
+@media (max-width:600px){.pgprop{grid-template-columns:108px minmax(0,1fr);gap:8px}.pgk{font-size:13px}.pgdates{flex-wrap:wrap}.pgdate{flex:1 1 130px}}
+.pgbody{border-top:1px solid var(--line);padding-top:14px;margin-bottom:8px}
+.pgbody .ned{min-height:140px}
+.pgsec{margin:28px 0 0}
+.pgsh{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:6px}
+.pgsh h2{margin:0;flex:1;font-size:16px;font-weight:700}
+.pgsh h2 span{color:var(--mut);font-weight:500;margin-left:4px}
+.pgsh .btn svg{vertical-align:-3px}
+.pgitem{display:flex;align-items:center;gap:8px;border-radius:10px;padding-right:4px}
+.pgitem:hover{background:var(--hover,var(--soft))}
+.pgopen{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:none;text-align:left;padding:8px 6px;color:var(--ink);font:inherit}
+.pgopen>span{display:flex;flex-direction:column;min-width:0}
+.pgopen small{color:var(--mut);font-size:13px}
+.pgadd{width:100%;margin:4px 0 6px;border-style:dashed!important;background:none!important}
+.pgses{display:grid;grid-template-columns:1fr auto;gap:2px 12px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 6px;color:var(--ink);font:inherit}
+.pgses:hover{background:var(--hover,var(--soft))}
+.pgses span{color:var(--mut);font-size:14px}
+.pgses b{font-variant-numeric:tabular-nums}
+.pgses small{grid-column:1/-1;color:var(--mut);font-size:13px}
+.pgdone{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 6px;color:var(--mut);text-decoration:line-through;font:inherit}
+.pgsec .task{border-radius:8px}
 </style>
 <div id="modal" class="modal" hidden><div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></div></div>
 <div id="toast" class="toast" role="status" hidden><span id="toastMsg"></span><button id="toastBtn" type="button" hidden></button></div>

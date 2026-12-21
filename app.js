@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -896,7 +896,7 @@ function nodeMenu(id, row) {
   const mv = row && row.dataset.p !== undefined && dragOK(row.parentNode) ? rowMoves(row) : null, kind = row && row.dataset.k, p = row && row.dataset.p;
   const items = [];
   if (!isGroup(a)) items.push([runList().some(t => t.a === id && !t.k) ? 'Stop the timer' : 'Start the timer', () => toggleActivity(id)]);
-  items.push(['Details, tasks and notes', () => showDetails(id)]);
+  if (!(ui.view === 'page' && pg.id === id)) items.unshift(['Open page', () => openPage(id)]);
   items.push(['Add a task', () => editTask(null, { a: id })]);
   items.push(['Add inside…', () => chooseNew(id)]);
   if (isGroup(a)) items.push(['Choose its activities', () => chooseActivities(id)], ['Choose its tasks', () => chooseTasks(id)]);
@@ -982,7 +982,8 @@ function chooseTasks(gid, back) {
   }, back);
 }
 
-function showDetails(id) {
+function showDetails(id) { openPage(id); }
+function showDetailsSheet(id) {
   const a = S.nodes.get(id); if (!a) return;
   openSheet(detailsHTML(id), sh => {
     sh.addEventListener('click', e => {
@@ -1113,7 +1114,7 @@ function planField(id, label, d, hm) {
     '<span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(hm) ? hm : '') + '"></button>' +
     '<button type="button" class="dwtx" id="' + id + 'X" aria-label="Remove the time" title="Remove the time">×</button></span></div></div>';
 }
-function planWire(sh, id, label) {
+function planWire(sh, id, label, onChange) {
   const inp = sh.querySelector('#' + id), tb = sh.querySelector('#' + id + 'T'), x = sh.querySelector('#' + id + 'X');
   const show = () => {
     if (!inp.value) tb.dataset.hm = '';
@@ -1130,9 +1131,10 @@ function planWire(sh, id, label) {
     if (v == null || !inp.isConnected) return;
     inp.value = T.dayKey(v); tb.dataset.hm = T.fmtHM(v);
     inp.dispatchEvent(new Event('input', { bubbles: true })); show();
+    if (onChange) onChange();
   });
-  x.addEventListener('click', () => { tb.dataset.hm = ''; show(); tb.focus(); });
-  inp.addEventListener('input', show); inp.addEventListener('change', show);
+  x.addEventListener('click', () => { tb.dataset.hm = ''; show(); tb.focus(); if (onChange) onChange(); });
+  inp.addEventListener('input', show); inp.addEventListener('change', () => { show(); if (onChange) { onChange(); inp.blur(); } });
   show();
 }
 
@@ -1796,6 +1798,317 @@ function openNote(id, preset, back) {
   }, { noFocus: true, onClose: replaced => { if (saveT) save(); if (!replaced && back) back(); } });
 }
 
+/* ---------- pages: groups, activities and tasks open as pages, like in Notion ---------- */
+// #page/<id>. The title and the text save as you type, the properties change in place, and the lists under them
+// follow every change. Back (or the phone's back button) returns to where you were.
+const pg = { id: null, built: null, ed: null, body: null, saveT: 0, titleT: 0 };
+const pageItem = id => S.nodes.get(id) || S.tasks.get(id) || S.done.get(id) || null;
+const isTaskItem = x => !!x && !S.nodes.has(x.id);
+function openPage(id) {
+  if (!pageItem(id)) return;
+  if (ui.view === 'page' && pg.id === id) return;
+  history.pushState({ tt: 1 }, '', '#page/' + id);
+  route();
+}
+function pageBack() {
+  pageFlush();
+  if (history.state && history.state.tt) history.back();
+  else location.hash = '#' + (ui.pageFrom || 'groups');
+}
+function pageSave(patch) {
+  const x = pageItem(pg.id); if (!x) return;
+  if (S.nodes.has(x.id)) putNode({ ...x, ...patch });
+  else if (S.tasks.has(x.id)) putTask({ ...x, ...patch });
+  else Store.putDone({ ...x, ...patch });
+}
+function pageFlush() {
+  if (pg.titleT) { clearTimeout(pg.titleT); pg.titleT = 0; saveTitle(); }
+  if (pg.saveT) { clearTimeout(pg.saveT); pg.saveT = 0; saveBody(); }
+}
+function saveTitle() {
+  const x = pageItem(pg.id), el = $('pgTitle'); if (!x || !el) return;
+  const v = el.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v) return;
+  if (isTaskItem(x)) { if (v !== x.title) pageSave({ title: v }); } else if (v !== x.name) pageSave({ name: v });
+}
+function saveBody() {
+  const x = pageItem(pg.id); if (!x || pg.body == null) return;
+  if (isTaskItem(x)) { if ((x.note || '') !== pg.body) pageSave({ note: pg.body }); } else if ((x.body || '') !== pg.body) pageSave({ body: pg.body });
+}
+const fitTitle = () => { const t = $('pgTitle'); if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; } };
+
+function buildPage(x) {
+  const task = isTaskItem(x);
+  $('pg').innerHTML = '<article class="pgw">' +
+    '<div class="pghead"><div id="pgIco"></div>' +
+    '<textarea id="pgTitle" class="pgtitle" rows="1" maxlength="' + (task ? 500 : 200) + '" placeholder="Untitled" aria-label="' + (task ? 'Task' : 'Name') + '" spellcheck="true"></textarea></div>' +
+    '<div class="pgprops" id="pgProps"></div>' +
+    '<section class="pgbody" aria-label="Page text"><div class="ntools" role="toolbar" aria-label="Formatting">' +
+    '<button type="button" class="btn sm" data-tk="li">• List</button><button type="button" class="btn sm" data-tk="ol">1. Numbered</button>' +
+    '<button type="button" class="btn sm" data-tk="chk">☐ Checkbox</button><button type="button" class="btn sm" data-tk="h1">Heading</button>' +
+    '<button type="button" class="btn sm" data-pic>🖼 Picture</button><input type="file" id="pgPic" accept="image/*" multiple hidden></div>' +
+    '<div id="pgEd"></div></section>' +
+    '<div id="pgMore"></div></article>';
+  const ti = $('pgTitle');
+  ti.value = task ? x.title : x.name; fitTitle();
+  ti.addEventListener('input', () => { fitTitle(); clearTimeout(pg.titleT); pg.titleT = setTimeout(() => { pg.titleT = 0; saveTitle(); }, 500); });
+  ti.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); pageFlush(); if (pg.ed) pg.ed.focus(); } });
+  ti.addEventListener('blur', () => { pageFlush(); const y = pageItem(pg.id); if (y && !ti.value.trim()) { ti.value = isTaskItem(y) ? y.title : y.name; fitTitle(); } });
+  const tools = $('pg').querySelector('.ntools');
+  tools.addEventListener('pointerdown', e => { if (e.target.closest('[data-tk]')) e.preventDefault(); });
+  tools.addEventListener('mousedown', e => { if (e.target.closest('[data-tk]')) e.preventDefault(); });
+  tools.addEventListener('click', e => {
+    const t = e.target.closest('[data-tk]'); if (t && pg.ed) { pg.ed.toggle(t.dataset.tk); return; }
+    if (e.target.closest('[data-pic]')) $('pgPic').click();
+  });
+  $('pgPic').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; pageAddPics(f); });
+  mountEditor((task ? x.note : x.body) || '');
+  pg.built = x.id;
+}
+function mountEditor(body) {
+  const old = $('pgEd'), box = document.createElement('div');
+  box.id = 'pgEd'; box.dataset.ph = 'Write anything here: ideas, links, pictures, checklists…';
+  old.replaceWith(box);
+  pg.body = body;
+  pg.ed = noteEditor(box, body, text => { pg.body = text; clearTimeout(pg.saveT); pg.saveT = setTimeout(() => { pg.saveT = 0; saveBody(); }, 700); });
+  pg.ed.setAdder(pageAddPics);
+  box.setAttribute('aria-label', 'Page text');
+}
+async function pageAddPics(files) {
+  files = [...files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|bmp|avif)$/i.test(f.name || ''));
+  if (!files.length) return;
+  const id = pg.id;
+  if (files.length > 1 || files[0].size > 1e6) toast('Adding ' + plural(files.length, 'picture') + '…');
+  const ids = []; let failed = 0;
+  for (const f of files) { const blob = await shrinkImage(f).catch(() => null); const pid = blob && await Store.addImage(blob); if (pid) ids.push(pid); else failed++; }
+  if (pg.id !== id || !pg.ed || !$('pgEd')) return;
+  if (ids.length) { pg.ed.insertImages(ids); clearTimeout(pg.saveT); pg.saveT = 0; saveBody(); }
+  if (failed) toast(failed === files.length ? 'This picture couldn’t be added. Try a JPEG or PNG.' : plural(failed, 'picture') + ' couldn’t be added.');
+}
+
+// the line of links at the top: the tab you came from, then where the item sits
+function pageCrumbs(x) {
+  const out = [];
+  const tab = document.querySelector('.tabs a[data-v="' + (ui.pageFrom || 'groups') + '"] span');
+  out.push('<button type="button" data-pg="home">' + esc(tab ? tab.textContent : 'Back') + '</button>');
+  const chain = [];
+  const up = (id, n) => { let c = S.nodes.get(id), k = 0; const l = []; while (c && k++ < 30) { l.unshift(c); const p = parentsOf(c).find(y => S.nodes.has(y)); c = p ? S.nodes.get(p) : null; } return l; };
+  if (isTaskItem(x)) {
+    const ts = []; let c = x, k = 0;
+    while (c && k++ < 30) { const p = parentsOf(c).find(y => S.tasks.has(y) || S.done.has(y)); c = p ? S.tasks.get(p) || S.done.get(p) : null; if (c) ts.unshift(c); }
+    const root = ts[0] || x, a = actsOf(root).find(y => S.nodes.has(y));
+    if (a) chain.push(...up(a));
+    chain.push(...ts);
+  } else { const p = parentsOf(x).find(y => S.nodes.has(y)); if (p) chain.push(...up(p)); }
+  for (const c of chain) out.push('<span class="sep" aria-hidden="true">›</span><button type="button" data-pg="open" data-id="' + esc(c.id) + '">' + esc(c.name || c.title) + '</button>');
+  out.push('<span class="sep" aria-hidden="true">›</span><span class="cur" aria-current="page">' + esc((x.name || x.title || '').slice(0, 60)) + '</span>');
+  return out.join('');
+}
+
+const pgRow = (label, html, cls) => '<div class="pgprop' + (cls ? ' ' + cls : '') + '"><span class="pgk">' + label + '</span><div class="pgv">' + html + '</div></div>';
+const pgChips = (ids, labelOf, rm, add, empty) => '<div class="pgchips">' + (ids.length ? ids.map(v => '<span class="mchip">' + pkIcon(v) + '<span class="mct">' + esc(labelOf(v)) + '</span><button type="button" data-pg="' + rm + '" data-id="' + esc(v) + '" aria-label="Remove ' + esc(labelOf(v)) + '">×</button></span>').join('') : '<span class="pgnone">' + esc(empty) + '</span>') +
+  '<button type="button" class="mpadd sm" data-pg="' + add + '">' + plusSVG + (ids.length ? 'Add' : 'Choose') + '</button></div>';
+const pgDate = (key, v) => '<input type="date" class="pgdate" data-pg="' + key + '" value="' + esc(v || '') + '" aria-label="' + (key === 'ps' ? 'Planned start' : 'Planned end') + '">';
+
+function pageProps(x) {
+  const n = now(), task = isTaskItem(x);
+  if (!task) {
+    const kids = kidsMap(), ids = new Set([x.id, ...T.descendants(x.id, kids)]);
+    const ses = [...S.sessions.values()].concat(runList().map(t => ({ a: t.a, k: t.k, s: t.s, e: n })));
+    const sum = from => { let t = 0; for (const r of ses) if (sesActs(r).some(y => ids.has(y))) { const a = Math.max(r.s, from), b = Math.min(r.e, n); if (b > a) t += b - a; } return t; };
+    const doneN = [...S.done.values()].filter(t => actsOf(t).some(y => ids.has(y))).length;
+    const g = isGroup(x), running = runList().some(t => t.a === x.id && !t.k);
+    let h = pgRow('Type', g ? '<span class="seg pgseg" role="group" aria-label="Type"><button type="button" data-pg="nature" data-v="category" aria-pressed="' + !isProject(x) + '">Category</button><button type="button" data-pg="nature" data-v="project" aria-pressed="' + isProject(x) + '">Project</button></span>' : 'Activity');
+    h += pgRow('Inside', pgChips(parentsOf(x).filter(y => S.nodes.has(y)), nodeLabel, 'rmpar', 'pars', 'Nothing: it’s at the top'));
+    if (!g || isProject(x)) h += pgRow('Planned', '<div class="pgdates">' + pgDate('ps', x.ps) + '<span aria-hidden="true">→</span>' + pgDate('pe', x.pe) + '</div>');
+    if (isProject(x)) h += pgRow('Status', '<span>' + (x.finished ? 'Finished ' + esc(new Date(x.finished).toLocaleDateString()) : x.started ? 'Started ' + esc(T.fmtDate(x.started)) : 'Not started') + '</span><button type="button" class="btn sm" data-pg="finish">' + (x.finished ? 'Reopen' : 'Mark as finished') + '</button>');
+    if (!g) h += pgRow('Timer', '<button type="button" class="btn sm ' + (running ? 'hot' : 'pri') + '" data-pg="timer">' + (running ? '■ Stop the timer' : '▶ Start the timer') + '</button>');
+    h += pgRow('Time', '<span class="pgtime"><span><b>' + T.fmtDur(sum(T.dayStart(n))) + '</b> today</span><span><b>' + T.fmtDur(sum(T.weekStart(n))) + '</b> this week</span><span><b>' + T.fmtDur(sum(0)) + '</b> in all</span><span><b>' + doneN + '</b> ' + (doneN === 1 ? 'task' : 'tasks') + ' done</span></span>');
+    h += pgRow('Icon and colour', '<button type="button" class="btn sm" data-pg="look">' + ico(x, true) + ' Change</button>');
+    if (x.arch) h += pgRow('Archived', '<button type="button" class="btn sm" data-pg="unarch">Unarchive</button>');
+    h += pgRow('ID', (x.no ? '#' + x.no : '—') + (x.created > 1e12 ? ' · added ' + esc(new Date(x.created).toLocaleDateString()) : ''), 'pgdim');
+    return h;
+  }
+  const done = !S.tasks.has(x.id), run = runList().find(r => r.k === x.id);
+  const spent = [...S.sessions.values()].filter(r => r.k === x.id);
+  const tot = spent.reduce((a, r) => a + r.e - r.s, 0) + (run ? n - run.s : 0);
+  const ex = new Set([x.id, ...T.descendants(x.id, taskKids())]);
+  let h = '';
+  if (done) h += pgRow('Done', '<span>' + esc(shortDay(x.done)) + ' at ' + esc(hm(x.done)) + '</span><button type="button" class="btn sm" data-pg="donetime">Change</button>');
+  h += pgRow('Belongs to', pgChips(actsOf(x).filter(y => S.nodes.has(y)), nodeLabel, 'rmact', 'acts', 'Nothing (a loose task)'));
+  h += pgRow('Inside', pgChips(parentsOf(x).filter(y => (S.tasks.has(y) || S.done.has(y)) && !ex.has(y)), y => (pageItem(y) || {}).title || 'Deleted task', 'rmpar', 'tpars', 'Nothing: it’s a main task'));
+  const pf = (id, label, d, t) => '<div class="dwt"><input type="date" id="' + id + '" value="' + esc(d || '') + '" aria-label="' + label + '"><span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(t) ? t : '') + '"></button>' +
+    '<button type="button" class="dwtx" id="' + id + 'X" aria-label="Remove the time" title="Remove the time">×</button></span></div>';
+  h += pgRow('Planned start', pf('pgPs', 'Planned start', x.ps, x.pst));
+  h += pgRow('Due', pf('pgPe', 'Due', x.pe, x.pet) + (x.ps && x.pe && T.atHM(x.pe, x.pet, true) < T.atHM(x.ps, x.pst) ? '<p class="err" style="margin:4px 0 0">The due date is before the planned start.</p>' : ''));
+  h += pgRow('Measure time', '<label class="chk pgtog"><input type="checkbox" data-pg="timed"' + (x.timed ? ' checked' : '') + '> Gives the task a timer</label>' +
+    (x.timed && !done ? '<button type="button" class="btn sm ' + (run ? 'hot' : 'pri') + '" data-pg="ttimer">' + (run ? '■ Stop' : '▶ Start') + '</button>' : ''));
+  h += pgRow('Time spent', tot ? '<b>' + T.fmtDur(tot) + '</b>' + (spent.length ? ' in ' + plural(spent.length, 'session') : '') + (run ? ' · running now' : '') : '<span class="pgnone">None yet</span>');
+  h += pgRow('ID', (x.no ? '#' + x.no : '—') + (x.created > 1e12 ? ' · added ' + esc(new Date(x.created).toLocaleDateString()) : ''), 'pgdim');
+  return h;
+}
+
+function pageSections(x) {
+  const out = [], n = now(), tt = taskTime();
+  const sec = (title, count, tools, body) => out.push('<section class="pgsec"><div class="pgsh"><h2>' + title + (count != null ? ' <span>' + count + '</span>' : '') + '</h2>' + (tools || '') + '</div>' + body + '</section>');
+  const sesRows = list => list.sort((a, b) => b.s - a.s).slice(0, 8).map(r => '<button type="button" class="pgses" data-pg="ses" data-id="' + esc(r.id) + '"><span>' + esc(shortDay(r.s)) + ' · ' + esc(hm(r.s)) + '–' + esc(hm(r.e)) + '</span><b>' + T.fmtDur(r.e - r.s) + '</b>' +
+    (r.c ? '<small>' + esc(r.c.slice(0, 120)) + '</small>' : '') + '</button>').join('');
+  if (!isTaskItem(x)) {
+    const kids = kidsMap(), inside = (kids.get(x.id) || []).filter(y => !y.arch);
+    const run = new Set(runList().filter(t => !t.k).map(t => t.a));
+    const week = totalsOnce(liveSessions(), T.weekStart(n), n + 1);
+    sec('Inside', inside.length, '<button type="button" class="btn sm" data-pg="addin">' + plusSVG + ' Add</button>', inside.length ? inside.map(c => '<div class="pgitem"><button type="button" class="pgopen" data-pg="open" data-id="' + esc(c.id) + '">' + ico(c, true) +
+      '<span><b>' + esc(c.name) + listNo(c) + '</b><small>' + (isProject(c) ? 'Project' : isGroup(c) ? 'Category' : 'Activity') + (week.get(c.id) ? ' · ' + T.fmtDur(week.get(c.id)) + ' this week' : '') + '</small></span></button>' +
+      (isGroup(c) ? '' : '<button type="button" class="btn sm ' + (run.has(c.id) ? 'hot' : '') + '" data-pg="actgo" data-id="' + esc(c.id) + '">' + (run.has(c.id) ? '■ Stop' : '▶ Start') + '</button>') + '</div>').join('') : '<p class="pgnone">Nothing inside yet.</p>');
+    const ids = new Set([x.id, ...T.descendants(x.id, kids)]);
+    const open = [...S.tasks.values()].filter(t => actsOf(t).some(y => ids.has(y))).sort(byKey(''));
+    sec('Tasks', open.length, '', '<input type="text" class="pgadd" data-pg="addtask" placeholder="+ Add a task, then press Enter" aria-label="Add a task">' + open.map(t => taskRow(t, 0, tt, false, true)).join(''));
+    const notes = [...S.notes.values()].filter(y => linksOf(y).includes(x.id)).sort((a, b) => b.updated - a.updated);
+    sec('Notes', notes.length, '<button type="button" class="btn sm" data-pg="addnote">' + plusSVG + ' New note</button>', notes.length ? notes.map(y => '<button type="button" class="nlink" data-pg="note" data-id="' + esc(y.id) + '"><b>' + esc(y.title || 'Untitled note') + '</b><small>' + esc(T.notePreview(y.body, 90)) + '</small></button>').join('') : '<p class="pgnone">No notes linked here yet.</p>');
+    const recs = [...S.sessions.values()].filter(r => sesActs(r).some(y => ids.has(y)));
+    sec('Recent time', null, recs.length ? '<button type="button" class="btn sm" data-pg="records">See all in Records</button>' : '', recs.length ? sesRows(recs) : '<p class="pgnone">No time recorded yet.</p>');
+  } else {
+    const subs = (taskKids().get(x.id) || []);
+    const doneSubs = [...S.done.values()].filter(t => parentsOf(t).includes(x.id));
+    sec('Subtasks', subs.length + (doneSubs.length ? ' + ' + doneSubs.length + ' done' : ''), '', '<input type="text" class="pgadd" data-pg="addsub" placeholder="+ Add a subtask, then press Enter" aria-label="Add a subtask">' + subs.map(t => taskRow(t, 0, tt, false, true)).join('') +
+      doneSubs.map(t => '<button type="button" class="pgdone" data-pg="open" data-id="' + esc(t.id) + '">✓ ' + esc(t.title) + '</button>').join(''));
+    const recs = [...S.sessions.values()].filter(r => r.k === x.id);
+    if (recs.length || x.timed) sec('Time records', recs.length, '', recs.length ? sesRows(recs) : '<p class="pgnone">No time recorded yet.</p>');
+  }
+  return out.join('');
+}
+
+function drawPage() {
+  const box = $('pg'), x = pageItem(pg.id);
+  if (!x) {
+    pg.built = null; pg.ed = null;
+    $('pgCrumbs').innerHTML = '';
+    box.innerHTML = '<div class="pgw"><p class="empty">This page doesn’t exist any more.</p><p style="text-align:center"><button type="button" class="btn" data-pg="home">Go back</button></p></div>';
+    return;
+  }
+  const task = isTaskItem(x);
+  if (pg.built !== x.id) buildPage(x);
+  const name = task ? x.title : x.name, ti = $('pgTitle');
+  if (document.activeElement !== ti && !pg.titleT && ti.value !== name) { ti.value = name; fitTitle(); }
+  const body = (task ? x.note : x.body) || '';
+  if (!pg.saveT && body !== pg.body && !$('pgEd').contains(document.activeElement)) mountEditor(body);
+  $('pgIco').innerHTML = task ? '<button type="button" class="pgtick' + (S.done.has(x.id) ? ' on' : '') + '" data-pg="tick" aria-pressed="' + S.done.has(x.id) + '" aria-label="' + (S.done.has(x.id) ? 'Done. Tap to put it back in your open tasks' : 'Mark as done') + '">' + checkSVG + '</button>'
+    : '<button type="button" class="pgicon" data-pg="look" title="Change the icon and colour" aria-label="Change the icon and colour">' + ico(x) + '</button>';
+  const props = $('pgProps'), fa = document.activeElement;
+  const typing = fa && props.contains(fa) && fa.matches('input:not([type=checkbox]), textarea, select');
+  if (!typing && !document.querySelector('.dtp')) {
+    const was = fa && props.contains(fa) && fa.dataset ? fa.dataset.pg || fa.id : null, wasId = fa && fa.dataset ? fa.dataset.id || '' : '';
+    props.innerHTML = pageProps(x);
+    if (task) { planWire(props, 'pgPs', 'Planned start', () => pageDates()); planWire(props, 'pgPe', 'Due', () => pageDates()); }
+    if (was) { const el = [...props.querySelectorAll('[data-pg],[id]')].find(e => (e.dataset.pg || e.id) === was && (e.dataset.id || '') === wasId); if (el) el.focus({ preventScroll: true }); }
+  }
+  const y = window.scrollY, act = document.activeElement;
+  const keep = act && act.matches && act.matches('#pgMore .pgadd') ? { k: act.dataset.pg, v: act.value, a: act.selectionStart, b: act.selectionEnd } : null;
+  $('pgMore').innerHTML = pageSections(x);
+  if (keep) { const el = $('pgMore').querySelector('.pgadd[data-pg="' + keep.k + '"]'); if (el) { el.value = keep.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.a, keep.b); } catch (e) { /* ignore */ } } }
+  if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
+  $('pgCrumbs').innerHTML = pageCrumbs(x);
+  document.title = (name || 'Untitled') + ' · Time tree';
+}
+function pageDates() {
+  const q = s => $('pgProps').querySelector(s);
+  const ps = q('#pgPs').value, pe = q('#pgPe').value;
+  pageSave({ ps, pe, pst: ps ? q('#pgPsT').dataset.hm : '', pet: pe ? q('#pgPeT').dataset.hm : '' });
+}
+function taskMenu(id) {
+  const t = pageItem(id); if (!t) return;
+  const open = S.tasks.has(id), items = [];
+  if (open) items.push(['Mark as done', () => tick(id)]); else items.push(['Put back in open tasks', () => { untick(id); toast('Back in your open tasks.'); }]);
+  if (open && t.timed) items.push([runList().some(r => r.k === id) ? 'Stop the timer' : 'Start the timer', () => toggleTaskTimer(id)]);
+  if (open) items.push(['Add a subtask', () => editTask(null, { parents: [id], parent: id, acts: actsOf(t), a: t.a, timed: t.timed })]);
+  if (open) items.push(['Make a copy', () => askCopyTask(id)]);
+  if (open) items.push(['Edit in a window', () => editTask(id)]);
+  items.push(['Delete', () => {
+    if (!open) { confirmSheet('Delete “' + t.title + '”?', 'It’s a finished task. Time tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => Store.delDone(id) }]); return; }
+    const n = T.descendants(id, taskKids()).size;
+    confirmSheet('Delete “' + t.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' are deleted too. ' : '') + 'Time already tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => deleteTask(id) }]);
+  }, 'warn']);
+  menuSheet(t.title, items);
+}
+function pagePick(kind) {
+  const x = pageItem(pg.id); if (!x) return;
+  const task = isTaskItem(x);
+  const back = () => render();
+  if (kind === 'pars') {
+    const ex = new Set([x.id, ...T.descendants(x.id, kidsMap())]);
+    const values = parentsOf(x).filter(y => S.nodes.has(y) && !ex.has(y));
+    openPicker({ title: 'Where it goes', types: isGroup(x) ? ['category', 'project'] : ['category', 'project', 'activity'], exclude: ex, values, back,
+      onChange: () => { const y = pageItem(pg.id); if (y) pageSave(withParents(y, values)); } });
+  } else if (kind === 'acts') {
+    const values = actsOf(x).filter(y => S.nodes.has(y));
+    openPicker({ title: 'What the task belongs to', types: ['activity', 'project', 'category'], values, back,
+      onChange: () => { const y = pageItem(pg.id); if (y) pageSave(withActs(y, values)); } });
+  } else if (kind === 'tpars') {
+    const ex = new Set([x.id, ...T.descendants(x.id, taskKids())]);
+    const values = parentsOf(x).filter(y => S.tasks.has(y) && !ex.has(y));
+    openPicker({ title: 'Inside which tasks', types: ['task'], exclude: ex, values, back,
+      onChange: () => { const y = pageItem(pg.id); if (y) pageSave(withParents(y, values)); } });
+  }
+  void task;
+}
+$('pgTop').addEventListener('click', e => {
+  const b = e.target.closest('[data-pg]'); if (!b) return;
+  const d = b.dataset.pg;
+  if (d === 'home' || d === 'back') pageBack();
+  else if (d === 'open') { pageFlush(); openPage(b.dataset.id); }
+  else if (d === 'menu') { const x = pageItem(pg.id); if (x) { if (isTaskItem(x)) taskMenu(x.id); else nodeMenu(x.id); } }
+});
+$('pg').addEventListener('click', e => {
+  const t = e.target.closest('[data-do]');
+  if (t && !t.closest('.sheet')) { // task rows on the page
+    const d = t.dataset.do, id = t.dataset.id;
+    if (d === 'tick') tick(id); else if (d === 'play') toggleTaskTimer(id); else if (d === 'task') { pageFlush(); openPage(id); }
+    return;
+  }
+  const b = e.target.closest('[data-pg]'); if (!b || b.matches('input')) return;
+  const x = pageItem(pg.id); if (!x) { if (b.dataset.pg === 'home') pageBack(); return; }
+  const d = b.dataset.pg, id = b.dataset.id;
+  if (d === 'home') pageBack();
+  else if (d === 'open') { pageFlush(); openPage(id); }
+  else if (d === 'look') editNode(x.id);
+  else if (d === 'tick') { if (S.tasks.has(x.id)) tick(x.id); else { untick(x.id); toast('Back in your open tasks.'); } }
+  else if (d === 'nature') { if ((b.dataset.v === 'project') !== isProject(x)) pageSave({ nature: b.dataset.v, started: b.dataset.v === 'project' && !x.started ? todayStr() : x.started }); }
+  else if (d === 'pars' || d === 'acts' || d === 'tpars') pagePick(d);
+  else if (d === 'rmpar') pageSave(withParents(x, parentsOf(x).filter(y => y !== id)));
+  else if (d === 'rmact') pageSave(withActs(x, actsOf(x).filter(y => y !== id)));
+  else if (d === 'finish') pageSave({ finished: x.finished ? null : now() });
+  else if (d === 'timer') toggleActivity(x.id);
+  else if (d === 'ttimer') toggleTaskTimer(x.id);
+  else if (d === 'actgo') toggleActivity(id);
+  else if (d === 'unarch') pageSave({ arch: false });
+  else if (d === 'donetime') doneSheet(x.id);
+  else if (d === 'addin') chooseNew(x.id);
+  else if (d === 'addnote') openNote(null, { link: x.id });
+  else if (d === 'note') openNote(id);
+  else if (d === 'ses') editSession(id);
+  else if (d === 'records') { ui.hAct = x.id; ui.hDays = 14; saveUI(); location.hash = '#history'; }
+});
+$('pg').addEventListener('change', e => {
+  const el = e.target, x = pageItem(pg.id); if (!x) return;
+  if (el.matches('.pgdate')) {
+    const ps = el.dataset.pg === 'ps' ? el.value : x.ps, pe = el.dataset.pg === 'pe' ? el.value : x.pe;
+    if (ps && pe && pe < ps) { toast('The planned end is before the start.'); el.value = el.dataset.pg === 'ps' ? x.ps : x.pe; return; }
+    pageSave({ ps, pe }); el.blur();
+  } else if (el.matches('[data-pg=timed]')) pageSave({ timed: el.checked });
+  else if (el.matches('#pgPs, #pgPe')) { pageDates(); el.blur(); }
+});
+$('pg').addEventListener('keydown', e => {
+  const el = e.target;
+  if (!el.matches('.pgadd') || e.key !== 'Enter') return;
+  e.preventDefault();
+  const v = el.value.trim(), x = pageItem(pg.id); if (!v || !x) return;
+  if (el.dataset.pg === 'addtask') addTask(withActs({ title: v, timed: !!ui.qTimed }, [x.id]));
+  else if (S.tasks.has(x.id)) addTask(withParents(withActs({ title: v, timed: x.timed }, actsOf(x)), [x.id]));
+  el.value = '';
+  requestAnimationFrame(() => { const n = $('pg').querySelector('.pgadd[data-pg="' + el.dataset.pg + '"]'); if (n) n.focus(); });
+});
+addEventListener('beforeunload', pageFlush);
+addEventListener('pagehide', pageFlush);
+
 /* ---------- drawing ---------- */
 let rq = 0;
 function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; draw(); }); }
@@ -1809,6 +2122,7 @@ function draw() {
   else if (ui.view === 'notes') drawNotes();
   else if (ui.view === 'history') drawHist();
   else if (ui.view === 'totals') drawTotals();
+  else if (ui.view === 'page') drawPage();
   else drawData();
   if (refocus) {
     const r = refocus; refocus = null;
@@ -2560,7 +2874,7 @@ const taskClicks = e => {
   else if (d === 'untick') { untick(id); toast('Back in your open tasks.'); }
   else if (d === 'donesheet') doneSheet(id);
   else if (d === 'play') toggleTaskTimer(id);
-  else if (d === 'task') editTask(id);
+  else if (d === 'task') openPage(id);
   else if (d === 'tchev') { ui.tclosed[id] = !ui.tclosed[id]; saveUI(); render(); }
   else if (d === 'moredone') { ui.doneN += 40; render(); }
 };
@@ -2764,6 +3078,20 @@ const VIEWS = ['groups', 'track', 'tasks', 'history', 'notes', 'totals', 'data']
 let routed = false;
 function route() {
   const h = location.hash.slice(1), start = look().start;
+  if (h.startsWith('page/')) { // a page: the tab you came from stays marked
+    const id = decodeURIComponent(h.slice(5));
+    if (ui.view !== 'page') ui.pageFrom = routed && VIEWS.includes(ui.view) ? ui.view : VIEWS.includes(ui.lastView) ? ui.lastView : 'groups';
+    if (pg.id !== id) { pageFlush(); pg.id = id; pg.built = null; window.scrollTo(0, 0); }
+    ui.view = 'page'; routed = true; ui.sel = null; ui.asel = null; ui.ksel = null;
+    $('ptitle').hidden = true;
+    for (const v of VIEWS) $('v-' + v).hidden = true;
+    $('v-page').hidden = false;
+    for (const a of document.querySelectorAll('.tabs a')) { if (a.dataset.v === ui.pageFrom) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+    render();
+    return;
+  }
+  if (ui.view === 'page') { pageFlush(); pg.id = null; pg.built = null; pg.ed = null; $('v-page').hidden = true; $('pg').innerHTML = ''; }
+  $('ptitle').hidden = false;
   ui.view = VIEWS.includes(h) ? h : !routed && VIEWS.includes(start) ? start : VIEWS.includes(ui.lastView) ? ui.lastView : 'groups';
   routed = true;
   const tab = document.querySelector('.tabs a[data-v="' + ui.view + '"] span');
