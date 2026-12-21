@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -80,16 +80,170 @@ function chainTo(id, gid) {
   return out;
 }
 // Several choices: each one a chip with ×, and a drop-down to add another. optionsFn(chosen) returns <option>s.
-function multiPick(box, values, labelOf, optionsFn, emptyText, onChange) {
+// A list of chosen things (parents, activities, links) as chips, with a button that opens the picker.
+// pick: { title, types: ['category','project','activity'] or ['task'], exclude: Set of ids that can't be chosen }
+function multiPick(box, values, labelOf, pick, emptyText, onChange) {
   const draw = () => {
-    box.innerHTML = '<div class="mchips">' + (values.length ? values.map(v => '<span class="mchip">' + esc(labelOf(v)) + '<button type="button" data-rm="' + esc(v) + '" aria-label="Remove ' + esc(labelOf(v)) + '">×</button></span>').join('')
+    box.innerHTML = '<div class="mchips">' + (values.length ? values.map(v => '<span class="mchip">' + pkIcon(v) + '<span class="mct">' + esc(labelOf(v)) + '</span><button type="button" data-rm="' + esc(v) + '" aria-label="Remove ' + esc(labelOf(v)) + '">×</button></span>').join('')
       : '<span class="hint" style="margin:0">' + esc(emptyText) + '</span>') + '</div>' +
-      '<select data-add aria-label="Add one"><option value="">' + (values.length ? '+ Add another…' : '+ Add…') + '</option>' + optionsFn(new Set(values)) + '</select>';
+      '<button type="button" class="mpadd" data-pick aria-haspopup="dialog">' + plusSVG + (values.length ? 'Add another' : 'Choose') + '</button>';
   };
-  box.addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; const i = values.indexOf(b.dataset.rm); if (i >= 0) values.splice(i, 1); draw(); if (onChange) onChange(values); });
-  box.addEventListener('change', e => { if (!e.target.matches('[data-add]') || !e.target.value) return; if (!values.includes(e.target.value)) values.push(e.target.value); draw(); if (onChange) onChange(values); });
+  const changed = () => { draw(); if (onChange) onChange(values); };
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-rm]');
+    if (b) { const i = values.indexOf(b.dataset.rm); if (i >= 0) values.splice(i, 1); changed(); return; }
+    if (e.target.closest('[data-pick]')) openPicker({ ...pick, values, onChange: changed, back: () => { const a = box.querySelector('[data-pick]'); if (a) a.focus(); } });
+  });
   draw();
   return values;
+}
+const plusSVG = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+const checkSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const taskIco = '<span class="ico pkt" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 12.3l2.4 2.4 4.6-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+const pkIcon = id => S.nodes.has(id) ? ico(S.nodes.get(id), true) : S.tasks.has(id) || S.done.has(id) ? taskIco : '';
+
+/* ---------- the picker: open groups like folders, filter by kind, or search ---------- */
+const PK = { category: ['Categories', 'Category'], project: ['Projects', 'Project'], activity: ['Activities', 'Activity'], task: ['Tasks', 'Task'] };
+const pkNorm = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function openPicker(o) {
+  const wantTasks = o.types.includes('task'), ex = o.exclude || new Set(), values = o.values;
+  const kids = kidsMap(), tk = taskKids();
+  const N = x => ({ t: 'n', x }), K = x => ({ t: 'k', x });
+  const typeOf = e => e.t === 'k' ? 'task' : isProject(e.x) ? 'project' : isGroup(e.x) ? 'category' : 'activity';
+  const nameOf = e => e.t === 'k' ? e.x.title : e.x.name;
+  const key = e => e.t + ':' + e.x.id;
+  // tasks sit inside the activities (or groups) they belong to; a subtask inside its task
+  const tasksIn = new Map(), looseTasks = [];
+  if (wantTasks) for (const t of [...S.tasks.values()].sort(byKey(''))) {
+    const ps = parentsOf(t).filter(x => S.tasks.has(x)), as = actsOf(t).filter(x => S.nodes.has(x));
+    if (!as.length && !ps.length) looseTasks.push(t);
+    for (const a of as) if (!ps.some(x => actsOf(S.tasks.get(x)).includes(a))) { if (!tasksIn.has(a)) tasksIn.set(a, []); tasksIn.get(a).push(t); }
+  }
+  const kidsOf = e => e.t === 'k' ? (tk.get(e.x.id) || []).map(K) : [...(kids.get(e.x.id) || []).map(N), ...(tasksIn.get(e.x.id) || []).map(K)];
+  const live = e => !ex.has(e.x.id) && !(e.t === 'n' && (e.x.arch || (isProject(e.x) && e.x.finished)));
+  const reach = new Map();
+  const reachOf = (e, d = 0) => { // the kinds of things somewhere inside e
+    const k = key(e); if (reach.has(k)) return reach.get(k);
+    const r = new Set(); reach.set(k, r);
+    if (d < 80) for (const c of kidsOf(e)) if (live(c)) { r.add(typeOf(c)); for (const t of reachOf(c, d + 1)) r.add(t); }
+    return r;
+  };
+  let chip = '', stack = [], q = '', items = [];
+  const W = () => chip ? [chip] : o.types;
+  const can = e => o.types.includes(typeOf(e)) && W().includes(typeOf(e)) && !ex.has(e.x.id);
+  const inside = e => kidsOf(e).filter(shows);
+  const holds = e => [...reachOf(e)].some(t => W().includes(t));
+  function shows(e) { return live(e) && (W().includes(typeOf(e)) || holds(e)); }
+  const roots = () => {
+    const sec = (head, list) => ({ head, items: list.filter(shows) });
+    if (chip === 'project') return [sec('', projRoots().map(N))];
+    if (chip === 'category') return [sec('', catRoots().map(N))];
+    const out = [sec('Projects', projRoots().map(N)), sec('Categories', catRoots().map(N)), sec('Not in a group', (kids.get('') || []).filter(x => !isGroup(x)).map(N))];
+    if (wantTasks) out.push(sec('Tasks that belong to nothing', looseTasks.map(K)));
+    return out.filter(x => x.items.length);
+  };
+  const where = e => {
+    const ps = e.t === 'k' ? [...parentsOf(e.x).filter(x => S.tasks.has(x)).map(x => S.tasks.get(x).title), ...actsOf(e.x).filter(x => S.nodes.has(x)).map(x => path(x).join(' › '))]
+      : parentsOf(e.x).filter(x => S.nodes.has(x)).map(x => path(x).join(' › '));
+    return PK[typeOf(e)][1] + (ps.length ? ' · in ' + ps.join(', ') : '');
+  };
+  const row = (e, line) => {
+    const i = items.push(e) - 1, ok = can(e), sel = values.includes(e.x.id), n = q ? 0 : inside(e).length, nm = nameOf(e);
+    const sub = line || PK[typeOf(e)][1] + (n ? ' · ' + n + ' inside' : '');
+    return '<div class="pkrow' + (sel ? ' on' : '') + (ok ? '' : ' nopick') + '" data-i="' + i + '">' +
+      (ok ? '<button type="button" class="pkck" data-pk="tog" aria-pressed="' + sel + '" aria-label="Choose ' + esc(nm) + '">' + checkSVG + '</button>' : '<span class="pkck" aria-hidden="true"></span>') +
+      '<button type="button" class="pkmain" data-pk="' + (n ? 'open' : ok ? 'tog' : '') + '"' + (!n && ok ? ' aria-pressed="' + sel + '"' : '') + '>' + (e.t === 'k' ? taskIco : ico(e.x)) +
+      '<span class="pknm"><span class="pkn">' + esc(nm) + '</span><small>' + esc(sub) + '</small></span></button>' +
+      (n ? '<button type="button" class="pkgo" data-pk="open" aria-label="Open ' + esc(nm) + '">' + chevSVG + '</button>' : '') + '</div>';
+  };
+  const ov = document.createElement('div');
+  ov.className = 'dtp pkov';
+  const types = o.types.filter(t => t !== 'task');
+  ov.innerHTML = '<div class="pkbox" role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '" tabindex="-1">' +
+    '<div class="pkhead"><h3>' + esc(o.title) + '</h3><button type="button" class="pkx" data-pk="done" aria-label="Close">×</button></div>' +
+    '<label class="findbox pkfind"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="search" placeholder="Search ' + esc(o.types.map(t => PK[t][0].toLowerCase()).join(', ')) + '" aria-label="Search"></label>' +
+    (types.length > 1 ? '<div class="chips pktypes" role="group" aria-label="Show"><span class="chipg"><button type="button" data-chip="">All</button>' + types.map(t => '<button type="button" data-chip="' + t + '">' + PK[t][0] + '</button>').join('') + '</span></div>' : '') +
+    '<div class="pkcrumbs" role="navigation" aria-label="Where you are"></div><div class="pkl"></div>' +
+    '<div class="pktray"><div class="pkchosen"></div><button type="button" class="btn pri" data-pk="done">Done</button></div></div>';
+  document.body.append(ov);
+  const list = ov.querySelector('.pkl'), input = ov.querySelector('input');
+  const tray = () => {
+    ov.querySelector('.pkchosen').innerHTML = values.length ? '<span class="pkcount">' + values.length + ' chosen</span><div class="pkchips">' + values.map(v => {
+      const x = S.nodes.get(v) || S.tasks.get(v) || S.done.get(v), nm = x ? x.name || x.title : 'Deleted';
+      return '<span class="mchip">' + pkIcon(v) + '<span class="mct">' + esc(nm) + '</span><button type="button" data-rm="' + esc(v) + '" aria-label="Remove ' + esc(nm) + '">×</button></span>';
+    }).join('') + '</div>' : '<span class="pkcount none">Nothing chosen yet</span>';
+  };
+  const draw = anim => {
+    for (const b of ov.querySelectorAll('[data-chip]')) b.setAttribute('aria-pressed', String(b.dataset.chip === chip));
+    items = [];
+    let h = '';
+    if (q) {
+      const nq = pkNorm(q);
+      const hits = [...nodes().map(N), ...(wantTasks ? [...S.tasks.values()].map(K) : [])].filter(e => can(e) && pkNorm(nameOf(e)).includes(nq))
+        .sort((a, b) => (pkNorm(nameOf(a)).startsWith(nq) ? 0 : 1) - (pkNorm(nameOf(b)).startsWith(nq) ? 0 : 1) || nameOf(a).localeCompare(nameOf(b)));
+      h = hits.length ? '<div class="pksec">' + plural(hits.length, 'result') + '</div>' + hits.map(e => row(e, where(e))).join('') : '<p class="pkempty">Nothing called “' + esc(q) + '”.</p>';
+    } else if (!stack.length) {
+      for (const sct of roots()) h += (sct.head ? '<div class="pksec">' + sct.head + '</div>' : '') + sct.items.map(e => row(e)).join('');
+      if (!h) h = '<p class="pkempty">Nothing to choose yet.</p>';
+    } else {
+      const top = stack[stack.length - 1];
+      if (can(top)) {
+        const sel = values.includes(top.x.id);
+        items.push(top);
+        h += '<div class="pkrow pkself' + (sel ? ' on' : '') + '" data-i="' + (items.length - 1) + '"><button type="button" class="pkck" data-pk="tog" aria-pressed="' + sel + '" aria-label="Choose ' + esc(nameOf(top)) + '">' + checkSVG + '</button>' +
+          '<button type="button" class="pkmain" data-pk="tog" aria-pressed="' + sel + '"><span class="pknm"><span class="pkn">' + esc(nameOf(top)) + ' itself</span><small>Choose this ' + PK[typeOf(top)][1].toLowerCase() + '</small></span></button></div>';
+      }
+      const ch = inside(top);
+      h += ch.length ? '<div class="pksec">Inside</div>' + ch.map(e => row(e)).join('') : '<p class="pkempty">Nothing else inside.</p>';
+    }
+    list.innerHTML = h;
+    if (anim) { list.classList.remove('pk-in', 'pk-back'); void list.offsetWidth; list.classList.add(anim); list.scrollTop = 0; }
+    const root = chip ? PK[chip][0] : 'All';
+    const cr = ov.querySelector('.pkcrumbs');
+    cr.hidden = !!q || !stack.length;
+    cr.innerHTML = (stack.length ? '<button type="button" class="pkback" data-pk="back" aria-label="Back">' + chevSVG + '</button>' : '') +
+      (stack.length ? '<button type="button" data-crumb="-1">' + root + '</button>' : '<span class="cur">' + root + '</span>') +
+      stack.map((e, i) => '<span class="sep" aria-hidden="true">›</span>' + (i < stack.length - 1 ? '<button type="button" data-crumb="' + i + '">' + esc(nameOf(e)) + '</button>' : '<span class="cur" aria-current="location">' + esc(nameOf(e)) + '</span>')).join('');
+    cr.scrollLeft = cr.scrollWidth;
+    tray();
+  };
+  const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); if (o.back) o.back(); };
+  const toggle = id => {
+    const i = values.indexOf(id);
+    if (i >= 0) values.splice(i, 1); else values.push(id);
+    o.onChange();
+    const on = values.includes(id);
+    for (const r of list.querySelectorAll('.pkrow')) if (items[+r.dataset.i] && items[+r.dataset.i].x.id === id) {
+      r.classList.toggle('on', on);
+      for (const b of r.querySelectorAll('[aria-pressed]')) b.setAttribute('aria-pressed', String(on));
+    }
+    tray();
+    if (!ov.contains(document.activeElement)) ov.querySelector('.pkbox').focus({ preventScroll: true });
+  };
+  ov.addEventListener('click', e => {
+    if (e.target === ov) { close(); return; }
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { toggle(rm.dataset.rm); return; }
+    const c = e.target.closest('[data-chip]');
+    if (c) { chip = c.dataset.chip; stack = []; draw('pk-in'); return; }
+    const cb = e.target.closest('[data-crumb]');
+    if (cb) { stack = stack.slice(0, +cb.dataset.crumb + 1); draw('pk-back'); return; }
+    const b = e.target.closest('[data-pk]'); if (!b) return;
+    const act = b.dataset.pk, r = b.closest('.pkrow'), it = r ? items[+r.dataset.i] : null;
+    if (act === 'done') close();
+    else if (act === 'back') { stack.pop(); draw('pk-back'); }
+    else if (act === 'open' && it) { stack.push(it); draw('pk-in'); }
+    else if (act === 'tog' && it) toggle(it.x.id);
+  });
+  input.addEventListener('input', () => { q = input.value.trim(); draw(); });
+  function onKey(e) { // while the picker is open, its keys come first (even if the focus got lost)
+    if (!ov.isConnected) { document.removeEventListener('keydown', onKey, true); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (q) { input.value = ''; q = ''; draw(); } else close(); }
+    else if (e.key === 'Backspace' && stack.length && !q && document.activeElement !== input) { e.preventDefault(); stack.pop(); draw('pk-back'); }
+  }
+  document.addEventListener('keydown', onKey, true);
+  draw();
+  if (matchMedia('(pointer: fine)').matches) input.focus(); else ov.querySelector('.pkbox').focus();
 }
 const nodeLabel = id => S.nodes.has(id) ? path(id).join(' › ') + (S.nodes.get(id).arch ? ' (archived)' : '') : 'Deleted item';
 
@@ -114,14 +268,6 @@ function nodeOptions(selected, { filter, exclude, top } = {}) {
   };
   walk('', 0);
   return out.join('');
-}
-// Where a group or activity sits: choices sorted into Categories, Projects (and Activities), each with its full path.
-function parentChoices(chosen, groupsOnly, exclude) {
-  const all = nodes().filter(n => !exclude.has(n.id) && !chosen.has(n.id) && (!groupsOnly || isGroup(n)));
-  const label = n => path(n.id).join(' › ') + (n.finished ? ' (finished)' : '') + (n.arch ? ' (archived)' : '');
-  const sect = (title, list) => list.length ? '<optgroup label="' + title + '">' + list.map(n => [label(n), n]).sort((x, y) => x[0].localeCompare(y[0]))
-    .map(([l, n]) => '<option value="' + esc(n.id) + '">' + esc(l) + '</option>').join('') + '</optgroup>' : '';
-  return sect('Categories', all.filter(n => isGroup(n) && !isProject(n))) + sect('Projects', all.filter(isProject)) + (groupsOnly ? '' : sect('Activities', all.filter(n => !isGroup(n))));
 }
 function parentOptions(selected, groupsOnly, exclude) {
   const all = nodes().filter(n => !(exclude && exclude.has(n.id)) && (!groupsOnly || isGroup(n)));
@@ -581,7 +727,8 @@ function editNode(id, preset) {
       q('#sheetTitle').innerHTML = (a ? 'Edit ' : 'New ') + (proj ? 'project' : 'category') + (a && a.no ? ' ' + idNo(a) : '');
     };
     prev(); projVis();
-    const parents = multiPick(q('#fParents'), parentsOf(cur).filter(x => S.nodes.has(x) && !ex.has(x)), nodeLabel, chosen => parentChoices(chosen, group, ex),
+    const parents = multiPick(q('#fParents'), parentsOf(cur).filter(x => S.nodes.has(x) && !ex.has(x)), nodeLabel,
+      { title: 'Where it goes', types: group ? ['category', 'project'] : ['category', 'project', 'activity'], exclude: ex },
       group ? 'At the top level' : 'Not in a group');
     for (const s of ['#fName', '#fColor']) q(s).addEventListener('input', prev);
     q('#fIcon').addEventListener('input', () => { iconVal = iconValue(q('#fIcon').value); prev(); });
@@ -781,8 +928,6 @@ function editTask(id, preset, back) {
   if (id && !k) return;
   const cur = k ? { ...k } : T.task({ id: 'new', title: '', ...preset, timed: preset && 'timed' in preset ? preset.timed : !!ui.qTimed });
   const ex = new Set(); if (k) { ex.add(k.id); for (const d of T.descendants(k.id, taskKids())) ex.add(d); }
-  const taskChoices = chosen => [...S.tasks.values()].filter(t => !ex.has(t.id) && !chosen.has(t.id)).sort((x, y) => x.title.localeCompare(y.title))
-    .map(t => '<option value="' + esc(t.id) + '">' + esc(t.title) + '</option>').join('');
   openSheet('<h3 id="sheetTitle">' + (k ? 'Edit task' + (k.no ? ' ' + idNo(k) : '') : parentsOf(cur).length ? 'New subtask' : 'New task') + '</h3><form novalidate>' +
     '<label class="f">Task<input type="text" id="kTitle" maxlength="500" value="' + esc(cur.title === 'Untitled task' && !k ? '' : cur.title) + '" autofocus></label>' +
     '<div class="f"><span>Belongs to</span><div class="multi" id="kActs"></div></div>' +
@@ -797,8 +942,8 @@ function editTask(id, preset, back) {
     '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (k ? 'Save' : 'Add') + '</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     q('#kNote').value = cur.note || '';
-    const acts = multiPick(q('#kActs'), actsOf(cur).filter(x => S.nodes.has(x)), nodeLabel, chosen => nodeOptions('', { filter: n => !chosen.has(n.id) }), 'Nothing (a loose task)');
-    const pars = multiPick(q('#kPars'), parentsOf(cur).filter(x => S.tasks.has(x) && !ex.has(x)), x => (S.tasks.get(x) || {}).title || 'Deleted task', taskChoices, 'None: it’s a main task');
+    const acts = multiPick(q('#kActs'), actsOf(cur).filter(x => S.nodes.has(x)), nodeLabel, { title: 'What the task belongs to', types: ['activity', 'project', 'category'] }, 'Nothing (a loose task)');
+    const pars = multiPick(q('#kPars'), parentsOf(cur).filter(x => S.tasks.has(x) && !ex.has(x)), x => (S.tasks.get(x) || {}).title || 'Deleted task', { title: 'Inside which tasks', types: ['task'], exclude: ex }, 'None: it’s a main task');
     const read = () => ({ ...withParents(withActs({}, acts), pars), title: q('#kTitle').value.trim(), timed: q('#kTimed').checked, ps: q('#kPs').value, pe: q('#kPe').value, note: q('#kNote').value });
     let at = now();
     const showAt = () => setDT(q('#kAt'), at);
@@ -1474,7 +1619,7 @@ function openNote(id, preset, back) {
     q('#nPic').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addPics(f); });
     q('#nTitle').addEventListener('input', e => { cur.title = e.target.value; later(); });
     q('#nTitle').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ed.focus(); } });
-    multiPick(q('#nLinks'), linksOf(cur).filter(x => S.nodes.has(x)), nodeLabel, chosen => nodeOptions('', { filter: n => !chosen.has(n.id) }), 'Nothing (a free note)',
+    multiPick(q('#nLinks'), linksOf(cur).filter(x => S.nodes.has(x)), nodeLabel, { title: 'What the note is about', types: ['activity', 'project', 'category'] }, 'Nothing (a free note)',
       l => { cur = withLinks(cur, l); save(); });
     const tools = q('.ntools');
     tools.addEventListener('pointerdown', e => { if (e.target.closest('[data-tk]')) e.preventDefault(); }); // keep the cursor in the text
