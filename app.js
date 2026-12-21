@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -338,19 +338,39 @@ function menuSheet(title, items, back) {
 /* ---------- timers ---------- */
 const runPatch = {}, runSaveT = {};
 const runView = t => ({ ...t, ...(runPatch[t.id] || {}) });
+const runName = t => { const k = t.k ? S.tasks.get(t.k) || S.done.get(t.k) : null; return k ? k.title : nodeName(t.a) || 'The timer'; };
+// Starting a timer shows a message with Cancel, for a timer started by mistake: it goes away without saving any
+// time, and a timer it stopped runs again as if nothing happened.
 function startTimer(a, k) {
   if (!guard()) return;
-  const t0 = now();
-  if (S.settings.stop !== false) for (const t of runList()) stopTimer(t.id, t0);
-  Store.putTimer({ id: T.uid('t'), a: a || null, k: k || null, s: t0, c: '', t: [] });
+  const t0 = now(), stopped = [];
+  if (S.settings.stop !== false) for (const t of runList()) { const x = stopTimer(t.id, t0); if (x) stopped.push(x); }
+  const id = T.uid('t');
+  Store.putTimer({ id, a: a || null, k: k || null, s: t0, c: '', t: [] });
+  const me = S.running.get(id);
+  toast('“' + (me ? runName(me) : 'Timer') + '” started' + (stopped.length ? ', “' + runName(stopped[0].t) + '” stopped.' : '.'), 'Cancel', () => {
+    if (S.running.get(id)) { clearTimeout(runSaveT[id]); delete runPatch[id]; Store.delTimer(id); }
+    for (const x of stopped) { Store.delSession(x.sid); if (!S.running.has(x.t.id)) Store.putTimer(x.t); }
+    toast(stopped.length ? 'Cancelled. “' + runName(stopped[0].t) + '” is running again.' : 'Cancelled. No time was saved.');
+  });
 }
 function stopTimer(id, at) {
-  const raw = S.running.get(id); if (!raw) return;
+  const raw = S.running.get(id); if (!raw) return null;
   clearTimeout(runSaveT[id]);
   const t = runView(raw); delete runPatch[id];
   const task = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null;
-  Store.putSession({ id: T.uid('r'), a: t.a, k: t.k, kt: task ? task.title : '', s: t.s, e: Math.max(at ?? now(), t.s), c: t.c, t: t.t });
+  const sid = T.uid('r');
+  Store.putSession({ id: sid, a: t.a, k: t.k, kt: task ? task.title : '', s: t.s, e: Math.max(at ?? now(), t.s), c: t.c, t: t.t });
   Store.delTimer(id);
+  return { sid, t };
+}
+// A running timer stops without saving any time (Undo brings it back, still counting from when it started).
+function cancelTimer(id) {
+  const raw = S.running.get(id); if (!raw) return;
+  clearTimeout(runSaveT[id]);
+  const t = runView(raw); delete runPatch[id];
+  Store.delTimer(id);
+  toast('“' + runName(t) + '” cancelled. No time was saved.', 'Undo', () => { if (!S.running.has(t.id)) Store.putTimer(t); toast('The timer is running again.'); });
 }
 function toggleActivity(aid) { if (!guard()) return; const r = runList().find(t => t.a === aid && !t.k); if (r) stopTimer(r.id); else startTimer(aid, null); }
 function toggleTaskTimer(kid) {
@@ -556,6 +576,96 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && drag) { e.stopPropa
 addEventListener('blur', () => { dcancel(); if (drag) dragEnd(false); });
 // the click that ends a drag does nothing else
 document.addEventListener('click', e => { if (drag || Date.now() - dragEndAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+/* ---------- copies ---------- */
+// A copy goes right after the original in every list the original is in, with “(copy)” after its name.
+// “With everything inside” also copies the groups, activities, open tasks and subtasks inside. Time is never copied.
+const copyName = v => { const m = / \(copy(?: (\d+))?\)$/.exec(v); return m ? v.slice(0, m.index) + ' (copy ' + ((+m[1] || 1) + 1) + ')' : v + ' (copy)'; };
+function afterOriginal(kind, id, orig) {
+  for (const p of placeKeys(kind, orig)) {
+    const l = listOf(kind, p), i = l.findIndex(x => x.id === orig.id);
+    if (i < 0) continue;
+    const next = l.slice(i + 1).find(x => x.id !== id);
+    reorder(kind, id, p, orig.id, next ? next.id : null);
+  }
+}
+const fresh = x => { const c = { ...x, created: now() }; delete c.no; return c; };
+const mapOrd = (x, map, parents) => { // the copies keep the order the originals had among themselves
+  const ord = {};
+  for (const p of parents) ord[map.get(p)] = okey(x, p);
+  return ord;
+};
+// copy the open tasks (and their subtasks) that belong to copied groups and activities; map: old → new node ids
+function copyTasksOf(map, tmap) {
+  const tk = taskKids();
+  const add = t => { if (tmap.has(t.id)) return; tmap.set(t.id, T.uid('k')); for (const c of tk.get(t.id) || []) add(c); };
+  for (const t of [...S.tasks.values()]) if (actsOf(t).some(x => map.has(x))) add(t);
+  for (const [oid, nid] of tmap) {
+    const t = S.tasks.get(oid); if (!t) continue;
+    const ps = parentsOf(t).filter(p => tmap.has(p));
+    const ord = mapOrd(t, tmap, ps);
+    if (!ps.length) ord[''] = okey(t, '');
+    putTask({ ...withActs(withParents(fresh(t), ps.map(p => tmap.get(p))), actsOf(t).map(x => map.get(x) || x).filter(x => S.nodes.has(x))), id: nid, ord });
+  }
+}
+function copyDone(what, nodesMade, tasksMade) {
+  toast(what, 'Undo', () => { for (const id of tasksMade) Store.delTask(id); for (const id of nodesMade) Store.delNode(id); toast('The copy is gone.'); });
+}
+function copyNode(id, deep) {
+  const a = S.nodes.get(id); if (!a || !guard()) return null;
+  const root = { ...fresh(a), id: T.uid(isGroup(a) ? 'g' : 'a'), name: copyName(a.name), ord: {}, arch: false, finished: null };
+  if (isProject(a)) root.started = a.started ? todayStr() : '';
+  putNode(root); afterOriginal('n', root.id, a);
+  const map = new Map([[a.id, root.id]]), tmap = new Map();
+  if (deep) {
+    const desc = [...T.descendants(a.id, kidsMap())].map(x => S.nodes.get(x)).filter(Boolean);
+    for (const x of desc) map.set(x.id, T.uid(isGroup(x) ? 'g' : 'a'));
+    for (const x of desc) {
+      const ps = parentsOf(x).filter(p => map.has(p));
+      putNode({ ...withParents(fresh(x), ps.map(p => map.get(p))), id: map.get(x.id), ord: mapOrd(x, map, ps) });
+    }
+    copyTasksOf(map, tmap);
+  }
+  const g = [...map.keys()].filter(x => x !== a.id).map(x => S.nodes.get(x)).filter(Boolean);
+  const bits = [plural(g.filter(x => isGroup(x)).length, 'group'), plural(g.filter(x => !isGroup(x)).length, 'activity', 'activities'), plural(tmap.size, 'open task')].filter(x => !/^0 /.test(x));
+  copyDone('Copy made: “' + root.name + '”' + (bits.length ? ', with ' + bits.join(', ') + ' inside.' : '.'), [...map.values()], [...tmap.values()]);
+  return root.id;
+}
+function askCopyNode(id) {
+  const a = S.nodes.get(id); if (!a) return;
+  const inside = T.descendants(id, kidsMap()).size + [...S.tasks.values()].filter(t => actsOf(t).includes(id)).length;
+  if (!inside) { copyNode(id, false); return; }
+  menuSheet('Copy “' + a.name + '”', [['Just “' + a.name + '”', () => copyNode(id, false)], ['With everything inside (no time)', () => copyNode(id, true)]]);
+}
+function copyTask(id, deep) {
+  const t = S.tasks.get(id); if (!t || !guard()) return null;
+  const tmap = new Map([[t.id, T.uid('k')]]);
+  if (deep) for (const d of T.descendants(t.id, taskKids())) if (S.tasks.has(d)) tmap.set(d, T.uid('k'));
+  putTask({ ...fresh(t), id: tmap.get(t.id), title: copyName(t.title), ord: {} });
+  afterOriginal('k', tmap.get(t.id), t);
+  for (const [oid, nid] of tmap) {
+    if (oid === t.id) continue;
+    const x = S.tasks.get(oid), ps = parentsOf(x).filter(p => tmap.has(p));
+    putTask({ ...withParents(fresh(x), ps.map(p => tmap.get(p))), id: nid, ord: mapOrd(x, tmap, ps) });
+  }
+  copyDone('Copy made: “' + copyName(t.title) + '”' + (tmap.size > 1 ? ', with ' + plural(tmap.size - 1, 'subtask') + '.' : '.'), [], [...tmap.values()]);
+  return tmap.get(t.id);
+}
+function askCopyTask(id) {
+  const t = S.tasks.get(id); if (!t) return;
+  const n = [...T.descendants(id, taskKids())].filter(x => S.tasks.has(x)).length;
+  if (!n) { copyTask(id, false); return; }
+  menuSheet('Copy “' + t.title + '”', [['Just this task', () => copyTask(id, false)], ['With its ' + plural(n, 'subtask'), () => copyTask(id, true)]]);
+}
+// a note: the copy opens, so you can change it right away (pictures are shared, not duplicated)
+function copyNote(id) {
+  const n = S.notes.get(id); if (!n || !guard()) return;
+  const c = { ...n, id: T.uid('n'), title: copyName(n.title || 'Untitled note'), created: now(), updated: now() };
+  delete c.no;
+  Store.putNote(c);
+  openNote(c.id);
+  toast('Copy made: “' + c.title + '”.', 'Undo', () => { if ($('sheet').querySelector('#nEd') && S.notes.get(c.id)) { onCloseFn = null; closeSheet(); } Store.delNote(c.id); toast('The copy is gone.'); });
+}
 
 /* ---------- groups and activities ---------- */
 function nextOrder(parent) { const sib = nodes().filter(x => (x.parent || null) === (parent || null)); return Math.max(-1, ...sib.map(x => x.o || 0)) + 1; }
@@ -779,6 +889,7 @@ function nodeMenu(id, row) {
   if (isGroup(a)) items.push(['Choose its activities', () => chooseActivities(id)], ['Choose its tasks', () => chooseTasks(id)]);
   items.push(['Add a note', () => openNote(null, { link: id })]);
   items.push(['Edit', () => editNode(id)]);
+  items.push(['Make a copy', () => askCopyNode(id)]);
   if (isProject(a)) items.push([a.finished ? 'Reopen the project' : 'Mark the project as finished', () => putNode({ ...a, finished: a.finished ? null : now() })]);
   if (mv && mv.up) items.push(['Move up', () => reorder(kind, id, p, mv.up[0], mv.up[1])]);
   if (mv && mv.down) items.push(['Move down', () => reorder(kind, id, p, mv.down[0], mv.down[1])]);
@@ -938,7 +1049,7 @@ function editTask(id, preset, back) {
     '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kDone"> It’s done</label>' +
     '<div id="kDoneBox" hidden>' + dtField('kAt', 'Finished at') + '<p class="hint" style="margin-top:-4px">Saving ticks the task' + (k && T.descendants(k.id, taskKids()).size ? ' and its subtasks' : '') + ' at this time.</p></div>' +
     '<p class="err" id="kErr" hidden></p>' +
-    '<div class="btns">' + (k ? '<button type="button" class="btn warn left" id="kDel">Delete</button><button type="button" class="btn" id="kSub">Add a subtask</button>' : '') +
+    '<div class="btns">' + (k ? '<button type="button" class="btn warn left" id="kDel">Delete</button><button type="button" class="btn" id="kSub">Add a subtask</button><button type="button" class="btn" id="kCopy">Make a copy</button>' : '') +
     '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (k ? 'Save' : 'Add') + '</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     q('#kNote').value = cur.note || '';
@@ -961,6 +1072,10 @@ function editTask(id, preset, back) {
           [{ label: 'Delete', cls: 'warn', fn: () => deleteTask(k.id) }], back);
       });
       q('#kSub').addEventListener('click', () => { const v = read(); if (v.title) putTask({ ...k, ...v }); editTask(null, { parents: [k.id], parent: k.id, acts: v.acts, a: v.a, timed: v.timed }, back); });
+      q('#kCopy').addEventListener('click', () => { // keeps what you changed here, then copies
+        const v = read(); if (v.title) putTask({ ...k, ...v });
+        onCloseFn = null; closeSheet(); askCopyTask(k.id);
+      });
     }
     q('form').addEventListener('submit', e => {
       e.preventDefault();
@@ -1245,7 +1360,7 @@ function editStart(tid) {
   let v = t.s;
   openSheet('<h3 id="sheetTitle">Change the start time</h3><form novalidate>' + dtField('xS', 'Started at') +
     '<p class="hint" id="xSum" aria-live="polite"></p><p class="err" id="xErr" hidden></p>' +
-    '<div class="btns"><button type="button" class="btn warn left" id="xDrop">Discard this timer</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
+    '<div class="btns"><button type="button" class="btn warn left" id="xDrop">Cancel the timer</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
     const q = x => sh.querySelector(x);
     const show = () => {
       setDT(q('#xS'), v);
@@ -1260,7 +1375,7 @@ function editStart(tid) {
       show();
     });
     show();
-    q('#xDrop').addEventListener('click', () => confirmSheet('Discard this timer?', 'It stops without saving a session.', [{ label: 'Discard', cls: 'warn', fn: () => { delete runPatch[tid]; Store.delTimer(tid); } }]));
+    q('#xDrop').addEventListener('click', () => { onCloseFn = null; closeSheet(); cancelTimer(tid); });
     q('form').addEventListener('submit', ev => {
       ev.preventDefault();
       const er = q('#xErr');
@@ -1592,7 +1707,7 @@ function openNote(id, preset, back) {
     clearTimeout(saveT); saveT = 0;
     if (!saved && !cur.title.trim() && !cur.body.trim()) return;
     cur.updated = now(); Store.putNote(cur); saved = true;
-    const d = $('sheet').querySelector('#nDel'); if (d) d.hidden = false;
+    for (const d of $('sheet').querySelectorAll('#nDel,#nCopy')) d.hidden = false;
   };
   const later = () => { clearTimeout(saveT); saveT = setTimeout(save, 600); };
   openSheet('<form novalidate onsubmit="return false"><input type="text" id="nTitle" maxlength="300" placeholder="Title" aria-label="Note title" style="font-size:22px;font-weight:700;border:0;padding-left:0" value="' + esc(cur.title) + '">' +
@@ -1602,7 +1717,7 @@ function openNote(id, preset, back) {
     '<button type="button" class="btn sm" data-tk="chk">☐ Checkbox</button><button type="button" class="btn sm" data-tk="h1">Heading</button>' +
     '<button type="button" class="btn sm" data-pic>🖼 Picture</button><input type="file" id="nPic" accept="image/*" multiple hidden></div>' +
     '<div id="nEd" data-ph="Write here. Web addresses become links, and pictures sit in the text."></div>' +
-    '<div class="btns"><button type="button" class="btn warn left" id="nDel"' + (saved ? '' : ' hidden') + '>Delete</button><button type="button" class="btn pri" data-x>Done</button></div></form>', sh => {
+    '<div class="btns"><button type="button" class="btn warn left" id="nDel"' + (saved ? '' : ' hidden') + '>Delete</button><button type="button" class="btn" id="nCopy"' + (saved ? '' : ' hidden') + '>Make a copy</button><button type="button" class="btn pri" data-x>Done</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     const ed = noteEditor(q('#nEd'), cur.body, text => { cur.body = text; later(); });
     const addPics = async files => {
@@ -1632,6 +1747,7 @@ function openNote(id, preset, back) {
       clearTimeout(saveT);
       confirmSheet('Delete this note?', (cur.title || 'This note') + ' will be deleted.', [{ label: 'Delete', cls: 'warn', fn: () => { saved = false; Store.delNote(cur.id); } }], back);
     });
+    q('#nCopy').addEventListener('click', () => { save(); if (saved) copyNote(cur.id); });
     if (!existing) q('#nTitle').focus(); else ed.focus();
   }, { noFocus: true, onClose: replaced => { if (saveT) save(); if (!replaced && back) back(); } });
 }
@@ -1693,7 +1809,7 @@ function drawNow() {
       el = document.createElement('div'); el.className = 'run'; el.dataset.id = t.id;
       el.innerHTML = '<span class="ri"></span><span class="rp"></span><button type="button" class="rs" data-do="start"></button><span class="rt"></span>' +
         '<div class="rf"><textarea class="rc" rows="2" placeholder="Add a comment" aria-label="Comment"></textarea><div class="rtags"></div></div>' +
-        '<button type="button" class="btn hot stop" data-do="stop">Stop</button>';
+        '<div class="rbt"><button type="button" class="btn hot stop" data-do="stop">Stop</button><button type="button" class="btn sm rx" data-do="cancel" title="Stop without saving any time">Cancel</button></div>';
       box.append(el);
     }
     const a = S.nodes.get(t.a), k = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null;
@@ -1807,10 +1923,10 @@ function drawSelBar(k) {
     '<button type="button" class="btn sm" data-sb="all">Select all</button><button type="button" class="btn sm" data-sb="none"' + off + '>Deselect all</button>';
   if (k === 'a') {
     const allArch = n && [...sel].every(id => (S.nodes.get(id) || {}).arch);
-    h += '<button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button>' +
+    h += '<button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>' +
       '<button type="button" class="btn sm" data-sb="arch"' + off + '>' + (allArch ? 'Unarchive' : 'Archive') + '</button>';
   } else {
-    h += '<button type="button" class="btn sm" data-sb="tick"' + off + '>Mark as done</button><button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button>' +
+    h += '<button type="button" class="btn sm" data-sb="tick"' + off + '>Mark as done</button><button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>' +
       '<button type="button" class="btn sm" data-sb="dates"' + off + '>Dates</button>';
   }
   h += '<button type="button" class="btn sm warn" data-sb="del"' + off + '>Delete</button><button type="button" class="btn sm pri" data-sb="close">Close</button>';
@@ -1839,7 +1955,11 @@ function bulkActs(w) {
   const list = [...ui.asel].map(id => S.nodes.get(id)).filter(Boolean); if (!list.length) return;
   const ids = new Set(list.map(a => a.id));
   const n = list.length, what = plural(n, 'activity', 'activities');
-  if (w === 'arch') {
+  if (w === 'copy') { // each one, just itself, right after the original
+    const made = []; for (const a of list) { const c = copyNode(a.id, false); if (c) made.push(c); }
+    ui.asel.clear();
+    copyDone('Copied ' + what + '.', made, []);
+  } else if (w === 'arch') {
     const to = !list.every(a => a.arch), before = list.map(a => ({ ...a }));
     for (const a of list) putNode({ ...a, arch: to });
     toast(what + (to ? ' archived.' : ' unarchived.'), 'Undo', () => { for (const a of before) putNode(a); toast('Undone.'); });
@@ -1872,7 +1992,14 @@ function bulkTasks(w) {
   const list = [...ui.ksel].map(id => S.tasks.get(id)).filter(Boolean); if (!list.length) return;
   const n = list.length, what = plural(n, 'task');
   const withSubs = () => { const all = new Set(); const kk = taskKids(); for (const t of list) { all.add(t.id); for (const d of T.descendants(t.id, kk)) all.add(d); } return [...all].map(id => S.tasks.get(id)).filter(Boolean); };
-  if (w === 'tick') {
+  if (w === 'copy') { // each one with its subtasks (a subtask whose task is also selected comes along with it)
+    const kk = taskKids(), inSel = new Set(); for (const t of list) for (const d of T.descendants(t.id, kk)) inSel.add(d);
+    const tops = list.filter(t => !inSel.has(t.id)), before = new Set(S.tasks.keys());
+    for (const t of tops) copyTask(t.id, true);
+    ui.ksel.clear();
+    const made = [...S.tasks.keys()].filter(id => !before.has(id));
+    copyDone('Copied ' + plural(tops.length, 'task') + (made.length > tops.length ? ' with ' + plural(made.length - tops.length, 'subtask') : '') + '.', [], made);
+  } else if (w === 'tick') {
     const all = withSubs(), at = now();
     for (const t of all) { const r = runList().find(q => q.k === t.id); if (r) stopTimer(r.id, at); Store.putDone({ ...t, done: at }); Store.delTask(t.id); }
     ui.ksel.clear();
@@ -2387,7 +2514,7 @@ dragWire($('gtree')); dragWire($('tree')); dragWire($('tlist'));
 $('now').addEventListener('click', e => {
   const b = e.target.closest('[data-do]'); if (!b) return;
   const id = b.closest('.run').dataset.id;
-  if (b.dataset.do === 'stop') stopTimer(id); else if (b.dataset.do === 'tags') runTagSheet(id); else editStart(id);
+  if (b.dataset.do === 'stop') stopTimer(id); else if (b.dataset.do === 'cancel') cancelTimer(id); else if (b.dataset.do === 'tags') runTagSheet(id); else editStart(id);
 });
 $('now').addEventListener('input', e => { const run = e.target.closest('.run'); if (run && e.target.classList.contains('rc')) patchRun(run.dataset.id, { c: e.target.value }); });
 document.addEventListener('click', e => {
