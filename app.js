@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -426,6 +426,16 @@ const taskTime = () => { const m = new Map(); for (const r of S.sessions.values(
 // its place in the list where it was dragged. Keys: a parent's id, '' for the top level, '#proj' and '#cat' for the
 // Projects and Categories lists of the Groups tab.
 const okey = (x, p) => T.orderKey(x, p);
+// The Activities tab is one list of every activity. Until you reorder it, it follows the order of the groups.
+const isActN = n => n && !isGroup(n);
+function actList() {
+  const kids = kidsMap(), rank = new Map(); let i = 0;
+  const walk = (p, d) => { for (const x of kids.get(p) || []) { if (isActN(x) && !rank.has(x.id)) rank.set(x.id, i++); if (d < 60) walk(x.id, d + 1); } };
+  walk('', 0);
+  const k = x => x.ord && Number.isFinite(x.ord['#act']) ? x.ord['#act'] : (rank.get(x.id) ?? 1e9);
+  return nodes().filter(isActN).sort((a, b) => k(a) - k(b) || (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || a.name.localeCompare(b.name));
+}
+const actAllSet = () => nodes().filter(isActN).every(x => x.ord && Number.isFinite(x.ord['#act']));
 const byKey = p => (a, b) => okey(a, p) - okey(b, p) || String(a.name || a.title).localeCompare(String(b.name || b.title));
 const hasAbove = (g, test) => [...T.ancestors(g.id, S.nodes)].some(x => { const y = S.nodes.get(x); return y && test(y) && !hiddenBy(y); });
 const isCat = n => isGroup(n) && !isProject(n);
@@ -435,9 +445,10 @@ function listOf(kind, p) {
   if (kind === 'k') return taskKids().get(p) || [];
   if (p === '#proj') return projRoots();
   if (p === '#cat') return catRoots();
+  if (p === '#act') return actList();
   return kidsMap().get(p) || [];
 }
-const placeKeys = (kind, y) => { const ps = parentsOf(y); const k = ps.length ? [...ps] : ['']; if (kind === 'n' && isGroup(y)) k.push(isProject(y) ? '#proj' : '#cat'); return k; };
+const placeKeys = (kind, y) => { const ps = parentsOf(y); const k = ps.length ? [...ps] : ['']; if (kind === 'n') k.push(isGroup(y) ? (isProject(y) ? '#proj' : '#cat') : '#act'); return k; };
 // Something new in a list goes to its end; places in lists it left are forgotten.
 function placed(kind, x) {
   if (!x || !x.id) return x;
@@ -447,6 +458,7 @@ function placed(kind, x) {
   let ch = false;
   for (const p of placeKeys(kind, x)) {
     if (had.has(p) || Number.isFinite(ord[p])) continue;
+    if (p === '#act' && !nodes().filter(y => isActN(y) && y.id !== x.id).every(y => y.ord && Number.isFinite(y.ord['#act']))) continue; // the list still follows the groups
     const l = listOf(kind, p).filter(y => y.id !== x.id);
     ord[p] = l.length ? Math.max(...l.map(y => okey(y, p))) + 1 : 0; ch = true;
   }
@@ -464,11 +476,12 @@ function reorder(kind, id, p, prevId, nextId) {
   const prev = prevId ? get(prevId) : null, next = nextId ? get(nextId) : null;
   const set = (x, v) => put({ ...x, ord: { ...(x.ord || {}), [p]: v } });
   const kp = prev ? okey(prev, p) : 0, kn = next ? okey(next, p) : 0;
-  if (!prev || !next || kn - kp > 1e-6) { set(me, prev && next ? (kp + kn) / 2 : prev ? kp + 1 : next ? kn - 1 : 0); return; }
+  const ready = p !== '#act' || actAllSet(); // the first move in the Activities list numbers the whole list
+  if (ready && (!prev || !next || kn - kp > 1e-6)) { set(me, prev && next ? (kp + kn) / 2 : prev ? kp + 1 : next ? kn - 1 : 0); return; }
   // two neighbours with the same place (lists from before 2.4): number the whole list again
   const list = listOf(kind, p).filter(x => x.id !== id);
-  let i = list.findIndex(x => x.id === next.id);
-  if (i < 0) { i = list.findIndex(x => x.id === prev.id) + 1; if (i <= 0) i = list.length; }
+  let i = next ? list.findIndex(x => x.id === next.id) : -1;
+  if (i < 0) { i = prev ? list.findIndex(x => x.id === prev.id) + 1 : 0; if (i <= 0 && prev) i = list.length; }
   list.splice(i, 0, me);
   list.forEach((x, n) => { if (!(x.ord && x.ord[p] === n)) set(x, n); });
 }
@@ -1043,7 +1056,7 @@ function editTask(id, preset, back) {
     '<label class="f">Task<input type="text" id="kTitle" maxlength="500" value="' + esc(cur.title === 'Untitled task' && !k ? '' : cur.title) + '" autofocus></label>' +
     '<div class="f"><span>Belongs to</span><div class="multi" id="kActs"></div></div>' +
     '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kTimed"' + (cur.timed ? ' checked' : '') + '> Measure time (gives the task a timer)</label>' +
-    '<div class="two"><label class="f">Planned start<input type="date" id="kPs" value="' + esc(cur.ps) + '"></label><label class="f">Due<input type="date" id="kPe" value="' + esc(cur.pe) + '"></label></div>' +
+    '<div class="two">' + planField('kPs', 'Planned start', cur.ps, cur.pst) + planField('kPe', 'Due', cur.pe, cur.pet) + '</div>' +
     '<div class="f"><span>Inside these tasks</span><div class="multi" id="kPars"></div></div>' +
     '<label class="f">Details<textarea id="kNote" placeholder="Anything to remember about it"></textarea></label>' +
     '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kDone"> It’s done</label>' +
@@ -1055,7 +1068,9 @@ function editTask(id, preset, back) {
     q('#kNote').value = cur.note || '';
     const acts = multiPick(q('#kActs'), actsOf(cur).filter(x => S.nodes.has(x)), nodeLabel, { title: 'What the task belongs to', types: ['activity', 'project', 'category'] }, 'Nothing (a loose task)');
     const pars = multiPick(q('#kPars'), parentsOf(cur).filter(x => S.tasks.has(x) && !ex.has(x)), x => (S.tasks.get(x) || {}).title || 'Deleted task', { title: 'Inside which tasks', types: ['task'], exclude: ex }, 'None: it’s a main task');
-    const read = () => ({ ...withParents(withActs({}, acts), pars), title: q('#kTitle').value.trim(), timed: q('#kTimed').checked, ps: q('#kPs').value, pe: q('#kPe').value, note: q('#kNote').value });
+    planWire(sh, 'kPs', 'Planned start'); planWire(sh, 'kPe', 'Due');
+    const read = () => ({ ...withParents(withActs({}, acts), pars), title: q('#kTitle').value.trim(), timed: q('#kTimed').checked,
+      ps: q('#kPs').value, pe: q('#kPe').value, pst: q('#kPs').value ? q('#kPsT').dataset.hm : '', pet: q('#kPe').value ? q('#kPeT').dataset.hm : '', note: q('#kNote').value });
     let at = now();
     const showAt = () => setDT(q('#kAt'), at);
     q('#kDone').addEventListener('change', () => { q('#kDoneBox').hidden = !q('#kDone').checked; if (q('#kDone').checked) { at = now(); showAt(); } });
@@ -1081,7 +1096,7 @@ function editTask(id, preset, back) {
       e.preventDefault();
       const v = read();
       if (!v.title) { q('#kErr').textContent = 'Write the task first.'; q('#kErr').hidden = false; return; }
-      if (v.ps && v.pe && v.pe < v.ps) { q('#kErr').textContent = 'The due date is before the planned start.'; q('#kErr').hidden = false; return; }
+      if (v.ps && v.pe && T.atHM(v.pe, v.pet, true) < T.atHM(v.ps, v.pst)) { q('#kErr').textContent = 'The due date is before the planned start.'; q('#kErr').hidden = false; return; }
       const done = q('#kDone').checked;
       if (done && at > now() + 60000) { q('#kErr').textContent = 'The finish time is in the future.'; q('#kErr').hidden = false; return; }
       onCloseFn = null; closeSheet();
@@ -1092,13 +1107,42 @@ function editTask(id, preset, back) {
   }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
 }
 
+// A planned date with an optional time: the date box, and a button that adds a time with the clock.
+function planField(id, label, d, hm) {
+  return '<div class="f"><span id="' + id + 'l">' + label + '</span><div class="dwt"><input type="date" id="' + id + '" value="' + esc(d || '') + '" aria-labelledby="' + id + 'l">' +
+    '<span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(hm) ? hm : '') + '"></button>' +
+    '<button type="button" class="dwtx" id="' + id + 'X" aria-label="Remove the time" title="Remove the time">×</button></span></div></div>';
+}
+function planWire(sh, id, label) {
+  const inp = sh.querySelector('#' + id), tb = sh.querySelector('#' + id + 'T'), x = sh.querySelector('#' + id + 'X');
+  const show = () => {
+    if (!inp.value) tb.dataset.hm = '';
+    const hm = tb.dataset.hm;
+    tb.innerHTML = hm ? clockSVG + '<span>' + hm + '</span>' : '+ Time';
+    tb.setAttribute('aria-label', hm ? label + ' time: ' + hm + '. Change it' : 'Add a time to the ' + label.toLowerCase());
+    tb.classList.toggle('on', !!hm); x.hidden = !hm;
+  };
+  tb.addEventListener('click', async () => {
+    const d = inp.value || todayStr();
+    let ms = T.atHM(d, tb.dataset.hm);
+    if (!tb.dataset.hm) { const n = new Date(now()); n.setMinutes(0, 0, 0); n.setHours(n.getHours() + 1); const [y, m, dd] = d.split('-').map(Number); ms = new Date(y, m - 1, dd, n.getHours(), 0).getTime(); }
+    const v = await pickDateTime(ms, label, 'time', true);
+    if (v == null || !inp.isConnected) return;
+    inp.value = T.dayKey(v); tb.dataset.hm = T.fmtHM(v);
+    inp.dispatchEvent(new Event('input', { bubbles: true })); show();
+  });
+  x.addEventListener('click', () => { tb.dataset.hm = ''; show(); tb.focus(); });
+  inp.addEventListener('input', show); inp.addEventListener('change', show);
+  show();
+}
+
 function taskRow(t, depth, tt, hasKids, noSel, p) {
   const run = runList().find(r => r.k === t.id);
   const st = T.dueStatus(t, now());
   const meta = [];
   const ta = actsOf(t).filter(x => S.nodes.has(x)); if (ta.length) meta.push(esc(ta.map(x => path(x).join(' › ')).join(' · ')));
-  if (t.pe) meta.push(st === 'overdue' ? '<span class="late">due ' + esc(T.fmtDate(t.pe)) + '</span>' : 'due ' + esc(T.fmtDate(t.pe)));
-  else if (t.ps) meta.push('from ' + esc(T.fmtDate(t.ps)));
+  if (t.ps) meta.push('starts ' + esc(T.fmtWhen(t.ps, t.pst)));
+  if (t.pe) meta.push(st === 'overdue' ? '<span class="late">due ' + esc(T.fmtWhen(t.pe, t.pet)) + '</span>' : 'due ' + esc(T.fmtWhen(t.pe, t.pet)));
   const spent = (tt.get(t.id) || 0) + (run ? now() - run.s : 0);
   if (t.timed) meta.push('⏱ ' + (spent ? T.fmtDur(spent) : 'timed'));
   if (t.note) meta.push('has details');
@@ -1151,7 +1195,7 @@ function durText(ms) {
 /* ---------- date and time picker: Date and Time tabs, a clock dial or typed numbers, and seconds ---------- */
 const kbdSVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 9h1.5M9.25 9h1.5M12.5 9H14M15.75 9h1.5M6 12h1.5M9.25 12h1.5M12.5 12H14M15.75 12h1.5M8 15.2h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const clockSVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.2 2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-function pickDateTime(ms, title, startTab) {
+function pickDateTime(ms, title, startTab, noSec) {
   return new Promise(resolve => {
     const d0 = new Date(ms);
     let y = d0.getFullYear(), mo = d0.getMonth(), day = d0.getDate(), h = d0.getHours(), mi = d0.getMinutes(), sec = d0.getSeconds();
@@ -1206,7 +1250,7 @@ function pickDateTime(ms, title, startTab) {
     };
     const draw = () => {
       for (const b of ov.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-      ov.querySelector('.dtpsec').hidden = tab !== 'time';
+      ov.querySelector('.dtpsec').hidden = tab !== 'time' || !!noSec;
       if (tab === 'date') {
         head.innerHTML = '<div class="dtpdate">' + esc(new Date(y, mo, day).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })) + '</div>';
         body.innerHTML = calHTML();
@@ -1259,7 +1303,7 @@ function pickDateTime(ms, title, startTab) {
       else if (b.dataset.rel != null) { const d = new Date(now() + (+b.dataset.rel) * T.DAY); y = d.getFullYear(); mo = d.getMonth(); day = d.getDate(); tab = 'time'; draw(); }
       else if (b.dataset.mode) { mode = b.dataset.mode; if (kbd) { kbd = false; ui.kbdTime = false; saveUI(); } draw(); }
       else if (b.hasAttribute('data-kbd')) { kbd = !kbd; ui.kbdTime = kbd; saveUI(); draw(); if (kbd) body.querySelector('.kh').focus(); }
-      else if (b.hasAttribute('data-dok')) { const sv = parseInt(secIn.value, 10); sec = sv >= 0 && sv <= 59 ? sv : 0; finish(new Date(y, mo, day, h, mi, sec).getTime()); }
+      else if (b.hasAttribute('data-dok')) { const sv = parseInt(secIn.value, 10); sec = !noSec && sv >= 0 && sv <= 59 ? sv : 0; finish(new Date(y, mo, day, h, mi, sec).getTime()); }
       else if (b.hasAttribute('data-dx')) finish(null);
       if (!done && !ov.contains(document.activeElement)) ov.querySelector('.dtpbox').focus();
     });
@@ -1846,62 +1890,26 @@ function activityRow(a, d, ch, open, tot, runAct, runUp, openTasks, sub0, p) {
     (ch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
     (sel ? '<button type="button" class="hit" data-act="asel" aria-pressed="' + sel.has(a.id) + '"><span class="box"></span>' + ico(a)
       : '<button type="button" class="hit" data-act="go" title="' + (on ? 'Stop the timer' : 'Start the timer') + '">' + ico(a)) +
-    '<span class="nm">' + (on || inside ? '<span class="dot" title="' + (on ? 'Running' : 'Running inside') + '"></span>' : '') + esc(a.name) + listNo(a) +
+    '<span class="nm">' + (on || inside ? '<span class="dot" title="' + (on ? 'Running' : 'One of its tasks is running') + '"></span>' : '') + esc(a.name) + listNo(a) +
     (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</span>' +
     '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
     '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(a.name) + '">' + dotsSVG + '</button></div>';
 }
-// Activities tab: every activity, under the group it belongs to. Tap one to start or stop its timer.
+// Activities tab: one list of every activity, each once, with the groups it is in on a small line under it.
+// Tap one to start or stop its timer; drag one to change the order of this list.
 function drawTree() {
   const box = $('tree');
   if (!S.ready) { box.innerHTML = ''; return; }
-  const kids = kidsMap();
   const tot = totalsOnce(liveSessions(), T.dayStart(now()), now() + 1);
-  const q = $('find').value.trim().toLowerCase();
+  const q = pkNorm($('find').value.trim());
   const runAct = new Set(runList().filter(t => !t.k).map(t => t.a));
   const runUp = new Set();
-  for (const t of runList()) { for (const id of sesActs(t)) { for (const x of T.ancestors(id, S.nodes)) runUp.add(x); if (t.k) runUp.add(id); } }
-  const openTasks = new Map(); for (const k of S.tasks.values()) if (k.a) openTasks.set(k.a, (openTasks.get(k.a) || 0) + 1);
-  const isAct = n => n && !isGroup(n);
-  const match = a => !q || path(a.id).join(' ').toLowerCase().includes(q);
-  // activities to show when searching: matches, plus the activities they sit in
-  let show = null;
-  if (q) {
-    show = new Set();
-    for (const a of S.nodes.values()) {
-      if (!isAct(a) || !match(a)) continue;
-      show.add(a.id);
-      for (const x of T.ancestors(a.id, S.nodes)) if (isAct(S.nodes.get(x))) show.add(x);
-    }
-  }
-  const visible = a => isAct(a) && !hiddenBy(a) && (!show || show.has(a.id));
-  const out = [];
-  const walk = (p, d) => {
-    for (const a of kids.get(p) || []) {
-      if (!visible(a)) continue;
-      const ch = (kids.get(a.id) || []).filter(visible);
-      const open = q ? true : !!ui.open[a.id];
-      out.push(activityRow(a, d, ch.length, open, tot, runAct, runUp, openTasks, '', p));
-      if (open) walk(a.id, d + 1);
-    }
-  };
-  // sections: activities with no group first, then each group in tree order
-  const section = (g, label) => {
-    const roots = (kids.get(g ? g.id : '') || []).filter(visible);
-    if (!roots.length) return;
-    const shut = !q && g && ui.gshut && ui.gshut[g.id];
-    out.push('<div class="ghead"' + (g ? ' data-g="' + esc(g.id) + '"' : '') + '>' +
-      (g ? '<button type="button" class="chev" data-act="gshut" aria-expanded="' + !shut + '" aria-label="' + (shut ? 'Show ' : 'Hide ') + 'the activities of ' + esc(g.name) + '">' + chevSVG + '</button>' : '<span class="sp" style="width:12px"></span>') +
-      '<button type="button" class="gname"' + (g ? ' data-act="gdet" title="Details of this group"' : ' tabindex="-1"') + '>' + (g ? ico(g, true) : '') + '<span>' + esc(label) + '</span>' +
-      (g ? (isProject(g) ? '<span class="badge proj">Project</span>' : '<span class="badge">Category</span>') : '') + '</button>' +
-      (ui.asel ? '<button type="button" class="btn sm" data-act="gsel" data-g="' + (g ? esc(g.id) : '') + '">Select these</button>' : '') + '</div>');
-    if (!shut) walk(g ? g.id : '', 0);
-  };
-  const anyGroups = nodes().some(g => isGroup(g) && !hiddenBy(g) && (kids.get(g.id) || []).some(visible));
-  if (anyGroups) section(null, 'Not in a group'); else walk('', 0);
-  const gwalk = p => { for (const g of kids.get(p) || []) { if (!isGroup(g) || hiddenBy(g)) continue; section(g, path(g.id).join(' › ')); gwalk(g.id); } };
-  gwalk('');
-  box.innerHTML = out.length ? out.join('') : '<p class="empty">' + (q ? 'No activity matches “' + esc(q) + '”.' : 'No activities yet. Use “Add an activity”. You can sort them into categories and projects from the Groups tab.') + '</p>';
+  for (const t of runList()) if (t.k) for (const id of sesActs(t)) runUp.add(id);
+  const openTasks = new Map(); for (const k of S.tasks.values()) for (const x of actsOf(k)) openTasks.set(x, (openTasks.get(x) || 0) + 1);
+  const where = a => parentsOf(a).filter(x => S.nodes.has(x)).map(x => path(x).join(' › ')).join(' · ');
+  const list = actList().filter(a => !hiddenBy(a) && (!q || pkNorm(a.name + ' ' + where(a)).includes(q)));
+  box.innerHTML = list.length ? list.map(a => activityRow(a, 0, 0, false, tot, runAct, runUp, openTasks, where(a), '#act')).join('')
+    : '<p class="empty">' + (q ? 'No activity matches “' + esc($('find').value.trim()) + '”.' : 'No activities yet. Use “Add an activity”. You can sort them into categories and projects from the Groups tab.') + '</p>';
   drawSelBar('a');
 }
 

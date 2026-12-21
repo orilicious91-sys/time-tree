@@ -928,6 +928,19 @@ span.pkck{width:12px}
 @keyframes pkup{from{opacity:0;transform:translateY(28px)}}
 @keyframes pkfade{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){.pk-in,.pk-back,.pkbox,.pkov{animation:none}}
+
+/* 2.7: the Activities list is flat: no room kept for open/close arrows */
+#tree .node>.sp{display:none}
+#tree .node[data-p]::before{left:-12px}
+/* 2.7: dates with an optional time */
+.dwt{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dwt input[type=date]{flex:1 1 140px;min-width:0}
+.dwtt{display:inline-flex;align-items:center;gap:2px;flex:none}
+.dwtb{display:inline-flex;align-items:center;gap:6px;min-height:var(--ctl,44px);padding:0 12px;white-space:nowrap;color:var(--mut);font-weight:600}
+.dwtb svg{width:18px;height:18px}
+.dwtb.on{color:var(--ink);font-variant-numeric:tabular-nums;border-color:color-mix(in srgb,var(--accent,var(--sea)) 45%,var(--line))}
+.dwtx{width:34px;height:34px;border:0;border-radius:50%;background:none;color:var(--mut);font-size:20px;line-height:1;padding:0}
+.dwtx:hover{background:var(--hover,var(--soft));color:var(--ink)}
 </style>
 <div id="modal" class="modal" hidden><div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></div></div>
 <div id="toast" class="toast" role="status" hidden><span id="toastMsg"></span><button id="toastBtn" type="button" hidden></button></div>

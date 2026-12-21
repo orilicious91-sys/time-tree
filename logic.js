@@ -100,6 +100,9 @@
 
   // Dates without a time are kept as "YYYY-MM-DD" text, read as local days.
   const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+  const isHM = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '');
+  // a planned date with an optional time ('HH:MM'); with no time: the start of the day (or its end, when end is set)
+  const atHM = (d, hm, end) => { if (!isDate(d)) return NaN; const [y, m, dd] = d.split('-').map(Number); if (!isHM(hm)) return end ? new Date(y, m - 1, dd, 23, 59, 59).getTime() : new Date(y, m - 1, dd).getTime(); const [h, mi] = hm.split(':').map(Number); return new Date(y, m - 1, dd, h, mi).getTime(); };
   const dateMs = v => { if (!isDate(v)) return NaN; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
   function fmtDate(v, withYear) {
     const ms = dateMs(v);
@@ -135,7 +138,7 @@
     return m;
   }
   // Each list keeps its own order: ord[parent] is the item's place under that parent ('' = the top level,
-  // '#proj' / '#cat' = the Projects and Categories lists of the Groups tab). Items from before 2.4 use o.
+  // '#proj' / '#cat' = the Projects and Categories lists of the Groups tab, '#act' = the Activities list). Items from before 2.4 use o.
   function orderKey(x, p) {
     const o = x && x.ord;
     if (o) { if (Number.isFinite(o[p])) return o[p]; if (p && p[0] === '#' && Number.isFinite(o[''])) return o['']; }
@@ -147,7 +150,7 @@
     let n = 0;
     for (const k of Object.keys(v)) {
       if (n >= 60) break;
-      const ok = k === '' || k === '#proj' || k === '#cat' || (k !== '__proto__' && /^[A-Za-z0-9_-]{1,100}$/.test(k));
+      const ok = k === '' || k === '#proj' || k === '#cat' || k === '#act' || (k !== '__proto__' && /^[A-Za-z0-9_-]{1,100}$/.test(k));
       if (ok && Number.isFinite(v[k])) { out[k] = v[k]; n++; }
     }
     return out;
@@ -216,13 +219,14 @@
   }
   // Where a task falls in the task list, from its due date (or planned start).
   function dueStatus(t, now) {
-    const d = isDate(t.pe) ? t.pe : isDate(t.ps) ? t.ps : '';
+    const due = isDate(t.pe), d = due ? t.pe : isDate(t.ps) ? t.ps : '';
     if (!d) return 'none';
     const ms = dateMs(d), today = dayStart(now);
     if (ms < today) return 'overdue';
-    if (ms < addDays(today, 1)) return 'today';
+    if (ms < addDays(today, 1)) return due && isHM(t.pet) && atHM(d, t.pet) < now ? 'overdue' : 'today'; // its due time has passed
     return 'later';
   }
+  const fmtWhen = (d, hm) => fmtDate(d) + (isDate(d) && isHM(hm) ? ' ' + hm : '');
 
   /* ---------- Simple Time Tracker import ---------- */
   function parseSTT(text) {
@@ -315,7 +319,7 @@
   function first(o, k, l) { o[k] = o[l][0] || null; return o; }
   function task(t) {
     return first(first({ no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: null, acts: idList(t.acts, t.a), parent: null, parents: idList(t.parents, t.parent, safeId(t.id)), timed: !!t.timed,
-      ps: dateOr(t.ps), pe: dateOr(t.pe), note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0, ord: ordMap(t.ord),
+      ps: dateOr(t.ps), pe: dateOr(t.pe), pst: isDate(t.ps) && isHM(t.pst) ? t.pst : '', pet: isDate(t.pe) && isHM(t.pet) ? t.pet : '', note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0, ord: ordMap(t.ord),
       created: num(t.created) ?? 0, done: num(t.done) }, 'a', 'acts'), 'parent', 'parents');
   }
   const strIds = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(safeId))] : [];
@@ -491,6 +495,6 @@
   const TT = { posInt, series, sttNo, PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
-    escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV };
+    escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);
