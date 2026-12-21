@@ -325,6 +325,8 @@
     for (const n of S.nodes.values()) if (n.body) for (const id of T.noteImages(n.body)) u.add(id);
     for (const m of [S.tasks, S.done]) for (const t of m.values()) if (t.note) for (const id of T.noteImages(t.note)) u.add(id);
     for (const e of S.entries.values()) if (e.body) for (const id of T.noteImages(e.body)) u.add(id);
+    // pictures kept in a “Pictures” property
+    for (const m of [S.nodes, S.tasks, S.done, S.notes, S.entries]) for (const x of m.values()) if (x.props) for (const v of Object.values(x.props)) if (Array.isArray(v)) for (const id of v) if (/^img[a-z0-9]{6,40}$/.test(id)) u.add(id);
     return u;
   };
   const toUpload = () => [...usedImages()].filter(id => IMG.has(id) && !meta.imgs[id]);

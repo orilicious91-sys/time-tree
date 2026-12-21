@@ -336,7 +336,7 @@
   }
 
   /* ---------- your own properties and databases ---------- */
-  // A property value: text, a number, true/false, or a list of ids (multi-select options, related entries).
+  // A property value: text, a number, true/false, or a list of ids (multi-select options, related entries, pictures).
   function propsMap(v) {
     const out = {};
     if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
@@ -355,71 +355,140 @@
     }
     return out;
   }
-  const PTYPES = ['text', 'number', 'select', 'multi', 'date', 'check', 'url', 'relation', 'rollup', 'formula'];
+  const PTYPES = ['text', 'number', 'select', 'multi', 'status', 'date', 'check', 'url', 'email', 'phone', 'files', 'relation', 'rollup', 'formula', 'created', 'edited', 'uid', 'button'];
   const OPT_COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
-  const ROLL_FNS = ['count', 'values', 'unique', 'sum', 'avg', 'min', 'max', 'list', 'checked', 'pct', 'earliest', 'latest'];
+  const ROLL_FNS = ['list', 'ulist', 'count', 'values', 'unique', 'empty', 'notempty', 'pctempty', 'pctnotempty', 'sum', 'avg', 'median', 'min', 'max', 'range',
+    'checked', 'unchecked', 'pct', 'pctun', 'earliest', 'latest', 'drange'];
+  const CALC_FNS = ['count', 'values', 'unique', 'empty', 'notempty', 'pctempty', 'pctnotempty', 'sum', 'avg', 'median', 'min', 'max', 'range',
+    'earliest', 'latest', 'drange', 'checked', 'unchecked', 'pct', 'pctun'];
   const NUM_FMTS = ['plain', 'int', '1', '2', 'pct', 'money'];
+  const CURRENCIES = ['XOF', 'XAF', 'EUR', 'USD', 'GBP', 'CAD', 'CHF', 'JPY', 'CNY', 'KRW', 'INR', 'NGN', 'GHS', 'MAD', 'ZAR', 'BRL'];
+  const DATE_FMTS = ['full', 'short', 'dmy', 'mdy', 'ymd', 'rel'];
+  const STATUS_G = ['todo', 'doing', 'done'];
+  const BTN_HOW = ['set', 'add', 'now', 'today', 'toggle', 'clear'];
   const pkey = v => typeof v === 'string' && /^\$?[A-Za-z0-9_-]{1,100}$/.test(v) ? v : '';
+  const fval = x => typeof x === 'string' ? x.slice(0, 500) : typeof x === 'number' && Number.isFinite(x) ? x : typeof x === 'boolean' ? x
+    : Array.isArray(x) ? x.filter(s => typeof s === 'string' && s.length <= 200).slice(0, 100) : '';
+  const FILTER_OPS = ['has', 'nothas', 'is', 'isnot', 'empty', 'notempty', 'eq', 'ne', 'gt', 'lt', 'ge', 'le', 'before', 'after', 'onbefore', 'onafter',
+    'checked', 'unchecked', 'starts', 'ends', 'within', 'between', 'all'];
+  // Filters: rules joined by “and” or “or”, and groups of rules inside (two levels deep, like Notion).
+  function filterTree(f, depth) {
+    depth = depth || 0;
+    if (Array.isArray(f)) f = { op: 'and', rules: f };
+    if (!f || typeof f !== 'object') f = {};
+    const rules = (Array.isArray(f.rules) ? f.rules : []).slice(0, 40).map(r => {
+      if (r && typeof r === 'object' && Array.isArray(r.rules)) return depth < 2 ? filterTree(r, depth + 1) : null;
+      return r && typeof r === 'object' && pkey(r.p) && FILTER_OPS.includes(r.op) ? { p: r.p, op: r.op, v: fval(r.v) } : null;
+    }).filter(Boolean);
+    return { op: f.op === 'or' ? 'or' : 'and', rules };
+  }
   function propDef(p) {
     if (!p || typeof p !== 'object') return null;
     const id = pkey(p.id); if (!id || id[0] === '$') return null;
     const type = PTYPES.includes(p.type) ? p.type : 'text';
     const d = { id, name: str(p.name, 100).trim() || 'Property', type };
-    if (type === 'select' || type === 'multi') {
+    if (type === 'select' || type === 'multi' || type === 'status') {
       const seen = new Set();
       d.options = (Array.isArray(p.options) ? p.options : []).slice(0, 300).filter(o => o && typeof o === 'object')
-        .map(o => ({ id: pkey(o.id), name: str(o.name, 100).trim(), color: OPT_COLORS.includes(o.color) ? o.color : 'gray' }))
+        .map(o => { const y = { id: pkey(o.id), name: str(o.name, 100).trim(), color: OPT_COLORS.includes(o.color) ? o.color : 'gray' }; if (type === 'status') y.g = STATUS_G.includes(o.g) ? o.g : 'todo'; return y; })
         .filter(o => o.id && o.name && !seen.has(o.id) && seen.add(o.id));
+      if (type === 'status' && !Array.isArray(p.options)) d.options = [{ id: 'st-todo', name: 'Not started', color: 'gray', g: 'todo' }, { id: 'st-doing', name: 'In progress', color: 'blue', g: 'doing' }, { id: 'st-done', name: 'Done', color: 'green', g: 'done' }];
+      if (p.abc) d.abc = true; // options listed from A to Z
     }
-    if (type === 'number') d.fmt = NUM_FMTS.includes(p.fmt) ? p.fmt : 'plain';
-    if (type === 'relation') { d.target = pkey(p.target); d.own = p.own !== false; if (pkey(p.pair)) d.pair = pkey(p.pair); }
+    if (type === 'number') {
+      d.fmt = NUM_FMTS.includes(p.fmt) ? p.fmt : 'plain';
+      if (d.fmt === 'money') d.cur = CURRENCIES.includes(p.cur) ? p.cur : 'XOF';
+      if (p.show === 'bar' || p.show === 'ring') { d.show = p.show; d.div = Number.isFinite(p.div) && p.div > 0 && p.div < 1e15 ? p.div : 100; d.col = OPT_COLORS.includes(p.col) ? p.col : 'green'; }
+    }
+    if (type === 'date') { d.dfmt = DATE_FMTS.includes(p.dfmt) ? p.dfmt : 'full'; if (p.t12) d.t12 = true; }
+    if (type === 'relation') {
+      d.target = pkey(p.target); d.own = p.own !== false; if (pkey(p.pair)) d.pair = pkey(p.pair);
+      if (p.lim === 1) d.lim = 1;
+      if (p.ch && typeof p.ch === 'object') { const ch = { f: filterTree(p.ch.f), x: str(p.ch.x, 3000) }; if (ch.f.rules.length || ch.x.trim()) d.ch = ch; }
+    }
     if (type === 'rollup') { d.rel = pkey(p.rel); d.of = pkey(p.of) || '$title'; d.fn = ROLL_FNS.includes(p.fn) ? p.fn : 'count'; }
     if (type === 'formula') d.expr = str(p.expr, 4000);
-    if (p.hide) d.hide = true;
+    if (type === 'uid') d.pre = str(p.pre, 12).replace(/[^A-Za-z0-9_-]/g, '');
+    if (type === 'button') {
+      d.label = str(p.label, 60).trim();
+      d.acts = (Array.isArray(p.acts) ? p.acts : []).slice(0, 10).map(a => a && pkey(a.p) && BTN_HOW.includes(a.how) ? { p: a.p, how: a.how, v: fval(a.v) } : null).filter(Boolean);
+      if (p.open) d.open = true;
+    }
+    const desc = str(p.desc, 300).trim(); if (desc) d.desc = desc;
+    if (p.hide) d.hide = true; else if (p.auto) d.auto = true;
     return d;
   }
-  const FILTER_OPS = ['has', 'nothas', 'is', 'isnot', 'empty', 'notempty', 'eq', 'ne', 'gt', 'lt', 'ge', 'le', 'before', 'after', 'onbefore', 'onafter', 'checked', 'unchecked'];
-  function viewDef(v) {
+  const VIEW_TYPES = ['table', 'gallery', 'list'];
+  const vkey = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : '';
+  function viewDef(v, i) {
     v = v && typeof v === 'object' ? v : {};
-    const val = x => typeof x === 'string' ? x.slice(0, 500) : typeof x === 'number' && Number.isFinite(x) ? x : typeof x === 'boolean' ? x : Array.isArray(x) ? x.filter(s => typeof s === 'string').slice(0, 50) : '';
+    const pmap = (o, fn) => { const out = {}; if (o && typeof o === 'object' && !Array.isArray(o)) for (const k of Object.keys(o).slice(0, 200)) { if (!pkey(k)) continue; const y = fn(o[k]); if (y != null) out[k] = y; } return out; };
+    const g = v.group && typeof v.group === 'object' && pkey(v.group.p) ? v.group : null;
     return {
-      sort: (Array.isArray(v.sort) ? v.sort : []).slice(0, 5).map(s => s && pkey(s.p) ? { p: s.p, dir: s.dir === 'desc' ? 'desc' : 'asc' } : null).filter(Boolean),
-      filter: (Array.isArray(v.filter) ? v.filter : []).slice(0, 20).map(f => f && pkey(f.p) && FILTER_OPS.includes(f.op) ? { p: f.p, op: f.op, v: val(f.v) } : null).filter(Boolean),
+      id: vkey(v.id) || 'v' + (i || 0), name: str(v.name, 80).trim() || 'Table', type: VIEW_TYPES.includes(v.type) ? v.type : 'table',
+      sort: (Array.isArray(v.sort) ? v.sort : []).slice(0, 10).map(s => s && pkey(s.p) ? { p: s.p, dir: s.dir === 'desc' ? 'desc' : 'asc' } : null).filter(Boolean),
+      filter: filterTree(v.filter),
       hidden: (Array.isArray(v.hidden) ? v.hidden : []).filter(pkey).slice(0, 200),
-      order: (Array.isArray(v.order) ? v.order : []).filter(pkey).slice(0, 200)
+      order: (Array.isArray(v.order) ? v.order : []).filter(pkey).slice(0, 200),
+      widths: pmap(v.widths, w => Number.isFinite(w) ? Math.max(60, Math.min(1200, Math.round(w))) : null),
+      wrap: pmap(v.wrap, w => w === true ? true : null),
+      wrapAll: !!v.wrapAll,
+      freeze: v.freeze === 'none' ? 'none' : pkey(v.freeze) || '$title',
+      calc: pmap(v.calc, f => CALC_FNS.includes(f) ? f : null),
+      group: g ? { p: g.p, by: ['day', 'week', 'month', 'year', 'rel'].includes(g.by) ? g.by : '', size: Number.isFinite(g.size) && g.size > 0 && g.size < 1e12 ? g.size : 10,
+        hideEmpty: !!g.hideEmpty, dir: g.dir === 'desc' || g.dir === 'asc' ? g.dir : '',
+        closed: (Array.isArray(g.closed) ? g.closed : []).filter(s => typeof s === 'string' && s.length <= 200).slice(0, 300) } : null,
+      limit: [0, 25, 50, 100].includes(v.limit) ? v.limit : 50,
+      colors: (Array.isArray(v.colors) ? v.colors : []).slice(0, 20).map(c => c && typeof c === 'object' && OPT_COLORS.includes(c.color) ? { f: filterTree(c.f), color: c.color, p: pkey(c.p) } : null).filter(Boolean),
+      icons: v.icons !== false, lines: v.lines !== false,
+      open: v.open === 'side' ? 'side' : 'page',
+      subs: v.subs === 'flat' ? 'flat' : 'nested',
+      card: ['s', 'm', 'l'].includes(v.card) ? v.card : 'm', cover: v.cover === 'none' || pkey(v.cover) ? v.cover : '', fit: !!v.fit,
+      show: (Array.isArray(v.show) ? v.show : []).filter(pkey).slice(0, 200)
     };
   }
   function dbdef(d) {
-    const seen = new Set();
+    const seen = new Set(), vs = new Set();
+    const src = Array.isArray(d.views) && d.views.length ? d.views : [{ ...(d.view && typeof d.view === 'object' ? d.view : {}), id: 'v0', name: 'Table' }];
     return { id: safeId(d.id), name: str(d.name, 200).trim() || 'Untitled database', icon: str(d.icon, 60), color: safeColor(d.color),
       props: (Array.isArray(d.props) ? d.props : []).slice(0, 150).map(propDef).filter(p => p && !seen.has(p.id) && seen.add(p.id)),
-      view: viewDef(d.view), created: num(d.created) ?? 0, o: Number.isFinite(d.o) ? d.o : 0 };
+      views: src.slice(0, 30).map((v, i) => viewDef(v, i)).filter(v => !vs.has(v.id) && vs.add(v.id)),
+      desc: str(d.desc, 2000), titleName: str(d.titleName, 100).trim(), lock: !!d.lock, sub: pkey(d.sub), defTpl: vkey(d.defTpl) ? d.defTpl : '',
+      created: num(d.created) ?? 0, o: Number.isFinite(d.o) ? d.o : 0 };
   }
   function entry(e) {
-    return { id: safeId(e.id), db: e.db ? safeId(e.db) : '', title: str(e.title, 500), icon: str(e.icon, 60), body: str(e.body, 100000),
+    const x = { id: safeId(e.id), db: e.db ? safeId(e.db) : '', title: str(e.title, 500), icon: str(e.icon, 60), body: str(e.body, 100000),
       props: propsMap(e.props), created: num(e.created) ?? 0, updated: num(e.updated) ?? 0, ord: ordMap(e.ord) };
+    if (e.tpl) x.tpl = true; // a template: new entries can start from it
+    return x;
   }
 
   /* ---------- formulas ---------- */
-  // A small, safe formula language, close to Notion's: prop("Name"), numbers, "text", true/false,
-  // + - * / % ^, == != < > <= >=, and/or/not, and functions such as if(), round(), dateBetween(), concat().
+  // A safe formula language, like Notion's (formulas 2.0): prop("Name"), numbers, "text", true/false, [lists],
+  // + - * / % ^, == != < > <= >=, and/or/not, functions such as if(), round(), dateBetween(), concat(),
+  // and the dot form: prop("Genre").map(current.prop("Kind")).join(", ").
+  function FPage(id, name) { this.id = id; this.name = name; }
+  FPage.prototype.toString = function () { return this.name; };
+  function FRange(s, e) { this.s = s; this.e = e; }
+  const isPg = v => v instanceof FPage, isRg = v => v instanceof FRange;
   function parseFormula(src) {
     const s = String(src || ''), toks = [];
     let i = 0;
     while (i < s.length) {
       const c = s[i];
       if (/\s/.test(c)) { i++; continue; }
+      if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); i = j < 0 ? s.length : j + 2; continue; } // a comment
       if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(s[i + 1] || ''))) { const m = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i.exec(s.slice(i)); toks.push({ t: 'num', v: parseFloat(m[0]) }); i += m[0].length; continue; }
       if (c === '"' || c === '\'' || c === '“' || c === '”') {
         const close = c === '“' ? '”' : c; let j = i + 1, out = '';
-        while (j < s.length && s[j] !== close && !(close === '"' && s[j] === '”')) { if (s[j] === '\\' && j + 1 < s.length) { out += s[j + 1]; j += 2; } else out += s[j++]; }
+        while (j < s.length && s[j] !== close && !(close === '"' && s[j] === '”')) { if (s[j] === '\\' && j + 1 < s.length) { const n = s[j + 1]; out += n === 'n' ? '\n' : n; j += 2; } else out += s[j++]; }
         if (j >= s.length) throw new Error('A text in quotes is not closed.');
         toks.push({ t: 'str', v: out }); i = j + 1; continue;
       }
       if (/[A-Za-z_]/.test(c)) { const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(s.slice(i)); toks.push({ t: 'id', v: m[0] }); i += m[0].length; continue; }
       const two = s.slice(i, i + 2);
       if (['==', '!=', '<=', '>=', '&&', '||'].includes(two)) { toks.push({ t: 'op', v: two }); i += 2; continue; }
-      if ('+-*/%^<>!(),='.includes(c)) { toks.push({ t: 'op', v: c === '=' ? '==' : c }); i++; continue; }
+      if ('+-*/%^<>!(),=[].?:'.includes(c)) { toks.push({ t: 'op', v: c === '=' ? '==' : c }); i++; continue; }
       throw new Error('Unexpected “' + c + '”.');
     }
     let k = 0;
@@ -428,6 +497,11 @@
     const isWord = v => peek() && peek().t === 'id' && peek().v.toLowerCase() === v;
     const BIN = [[['or', '||'], 1], [['and', '&&'], 2], [['==', '!='], 3], [['<', '>', '<=', '>='], 4], [['+', '-'], 5], [['*', '/', '%'], 6], [['^'], 7]];
     const prec = () => { const t = peek(); if (!t) return 0; const v = t.t === 'op' ? t.v : t.t === 'id' ? t.v.toLowerCase() : null; for (const [ops, p] of BIN) if (ops.includes(v)) return p; return 0; };
+    function full() { // a ? b : c
+      const a = expr(1);
+      if (isOp('?')) { next(); const b = full(); if (!isOp(':')) throw new Error('A “:” is missing after “?”.'); next(); const c = full(); return { t: 'call', f: 'if', args: [a, b, c] }; }
+      return a;
+    }
     function expr(min) {
       let a = unary();
       for (;;) {
@@ -442,36 +516,54 @@
       if (isOp('-')) { next(); return { t: 'un', op: '-', a: unary() }; }
       if (isOp('+')) { next(); return unary(); }
       if (isOp('!') || isWord('not')) { next(); return { t: 'un', op: 'not', a: unary() }; }
-      return primary();
+      return postfix();
+    }
+    const args = (name) => {
+      const out = [];
+      if (!isOp(')')) for (;;) { out.push(full()); if (isOp(',')) { next(); continue; } break; }
+      if (!isOp(')')) throw new Error('A “)” is missing after ' + name + '(…');
+      next(); return out;
+    };
+    function postfix() {
+      let a = primary();
+      while (isOp('.')) {
+        next(); const t = next();
+        if (!t || t.t !== 'id') throw new Error('A function name is missing after “.”.');
+        let A = [];
+        if (isOp('(')) { next(); A = args(t.v); }
+        a = { t: 'call', f: t.v.toLowerCase(), args: [a, ...A] };
+      }
+      return a;
     }
     function primary() {
       const t = next();
       if (!t) throw new Error('The formula ends too early.');
       if (t.t === 'num' || t.t === 'str') return { t: t.t, v: t.v };
-      if (t.t === 'op' && t.v === '(') { const e = expr(1); if (!isOp(')')) throw new Error('A “)” is missing.'); next(); return e; }
+      if (t.t === 'op' && t.v === '(') { const e = full(); if (!isOp(')')) throw new Error('A “)” is missing.'); next(); return e; }
+      if (t.t === 'op' && t.v === '[') {
+        const items = [];
+        if (!isOp(']')) for (;;) { items.push(full()); if (isOp(',')) { next(); continue; } break; }
+        if (!isOp(']')) throw new Error('A “]” is missing.'); next();
+        return { t: 'list', items };
+      }
       if (t.t === 'id') {
         const w = t.v.toLowerCase();
         if (w === 'true' || w === 'false') return { t: 'bool', v: w === 'true' };
-        if (!isOp('(')) throw new Error('“' + t.v + '” is unknown. Write prop("' + t.v + '") to use a property.');
-        next();
-        const args = [];
-        if (!isOp(')')) for (;;) { args.push(expr(1)); if (isOp(',')) { next(); continue; } break; }
-        if (!isOp(')')) throw new Error('A “)” is missing after ' + t.v + '(…');
-        next();
-        return { t: 'call', f: w, args };
+        if (isOp('(')) { next(); return { t: 'call', f: w, args: args(t.v) }; }
+        return { t: 'var', v: t.v };
       }
       throw new Error('Unexpected “' + t.v + '”.');
     }
     if (!toks.length) return { t: 'str', v: '' };
-    const ast = expr(1);
+    const ast = full();
     if (k < toks.length) throw new Error('Unexpected “' + toks[k].v + '”.');
     return ast;
   }
   const UNIT_MS = { minute: 60000, hour: 3600000, day: 86400000, week: 604800000 };
-  const unitOf = u => { u = String(u || 'days').toLowerCase().replace(/s$/, ''); return ['year', 'month', 'week', 'day', 'hour', 'minute'].includes(u) ? u : null; };
+  const unitOf = u => { u = String(u || 'days').toLowerCase().replace(/s$/, ''); return ['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute'].includes(u) ? u : null; };
   function addUnits(d, n, u) {
     const x = new Date(d.getTime());
-    if (u === 'year') x.setFullYear(x.getFullYear() + n); else if (u === 'month') x.setMonth(x.getMonth() + n);
+    if (u === 'year') x.setFullYear(x.getFullYear() + n); else if (u === 'month') x.setMonth(x.getMonth() + n); else if (u === 'quarter') x.setMonth(x.getMonth() + 3 * n);
     else if (u === 'day') x.setDate(x.getDate() + n); else if (u === 'week') x.setDate(x.getDate() + 7 * n);
     else x.setTime(x.getTime() + n * UNIT_MS[u]);
     return x;
@@ -480,8 +572,10 @@
   function fText(v) {
     if (v == null) return '';
     if (isD(v)) return fmtDate(dayKey(v.getTime())) + (v.getHours() || v.getMinutes() ? ' ' + String(v.getHours()).padStart(2, '0') + ':' + String(v.getMinutes()).padStart(2, '0') : '');
+    if (isRg(v)) return fText(v.s) + ' → ' + fText(v.e);
+    if (isPg(v)) return v.name;
     if (Array.isArray(v)) return v.map(fText).join(', ');
-    if (typeof v === 'number') return String(Math.round(v * 1e6) / 1e6);
+    if (typeof v === 'number') return Number.isFinite(v) ? String(Math.round(v * 1e6) / 1e6) : '';
     if (typeof v === 'boolean') return v ? 'true' : 'false';
     return String(v);
   }
@@ -493,27 +587,48 @@
     if (Array.isArray(v)) return v.length;
     const n = parseFloat(String(v).replace(',', '.'));
     if (Number.isFinite(n)) return n;
-    throw new Error('“' + v + '” is not a number.');
+    throw new Error('“' + fText(v) + '” is not a number.');
   }
   const fEmpty = v => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'number' && Number.isNaN(v));
   const fTrue = v => !fEmpty(v) && v !== false && v !== 0;
-  const fDate = v => { if (isD(v)) return v; if (typeof v === 'number') return new Date(v); if (typeof v === 'string') { const t = /^\d{4}-\d{2}-\d{2}/.test(v) ? (v.length > 10 ? atHM(v.slice(0, 10), v.slice(11, 16)) : dateMs(v)) : NaN; if (Number.isFinite(t)) return new Date(t); } throw new Error('A date is needed.'); };
-  function fEq(a, b) { if (isD(a) || isD(b)) { try { return fDate(a).getTime() === fDate(b).getTime(); } catch (e) { return false; } } if (typeof a === 'number' || typeof b === 'number') { try { return fNum(a) === fNum(b); } catch (e) { return false; } } return fText(a) === fText(b); }
-  function fCmp(a, b) { if (isD(a) || isD(b)) return fDate(a) - fDate(b); if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b); return fNum(a) - fNum(b); }
+  const fDate = v => {
+    if (isD(v)) return v; if (isRg(v)) return v.s; if (typeof v === 'number') return new Date(v);
+    if (typeof v === 'string') { const t = /^\d{4}-\d{2}-\d{2}/.test(v) ? (v.length > 10 ? atHM(v.slice(0, 10), v.slice(11, 16)) : dateMs(v)) : Date.parse(v); if (Number.isFinite(t)) return new Date(t); }
+    throw new Error('A date is needed.');
+  };
+  function fEq(a, b) {
+    if (isPg(a) || isPg(b)) return isPg(a) && isPg(b) ? a.id === b.id : fText(a) === fText(b);
+    if (isD(a) || isD(b)) { try { return fDate(a).getTime() === fDate(b).getTime(); } catch (e) { return false; } }
+    if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => fEq(x, b[i]));
+    if (typeof a === 'number' || typeof b === 'number') { try { return fNum(a) === fNum(b); } catch (e) { return false; } }
+    return fText(a) === fText(b);
+  }
+  function fCmp(a, b) { if (isD(a) || isD(b)) return fDate(a) - fDate(b); if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, undefined, { numeric: true }); if (isPg(a) || isPg(b)) return fText(a).localeCompare(fText(b)); return fNum(a) - fNum(b); }
   const flat = args => args.flatMap(x => Array.isArray(x) ? x : [x]);
+  const asList = v => Array.isArray(v) ? v : v == null ? [] : [v];
+  const median = l => { if (!l.length) return null; const s = [...l].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const reOf = (p, flags) => { p = fText(p); if (p.length > 300) throw new Error('This pattern is too long.'); try { return new RegExp(p, flags); } catch (e) { return new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags); } };
+  const isoWeek = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + 3 - ((x.getDay() + 6) % 7)); const w1 = new Date(x.getFullYear(), 0, 4); return 1 + Math.round(((x - w1) / 86400000 - 3 + ((w1.getDay() + 6) % 7)) / 7); };
   function evalFormula(ast, env) {
     let steps = 0;
-    const ev = n => {
-      if (++steps > 20000) throw new Error('The formula is too long to work out.');
+    const ev = (n, sc) => {
+      if (++steps > 300000) throw new Error('The formula is too long to work out.');
       switch (n.t) {
         case 'num': case 'str': case 'bool': return n.v;
-        case 'un': { const a = ev(n.a); return n.op === '-' ? -fNum(a) : !fTrue(a); }
+        case 'list': return n.items.map(x => ev(x, sc));
+        case 'var': {
+          if (sc && n.v in sc) return sc[n.v];
+          const w = n.v.toLowerCase();
+          if (w === 'current' || w === 'index') throw new Error('“' + n.v + '” only works inside map(), filter(), find(), some() or every().');
+          throw new Error('“' + n.v + '” is unknown. Write prop("' + n.v + '") to use a property.');
+        }
+        case 'un': { const a = ev(n.a, sc); return n.op === '-' ? -fNum(a) : !fTrue(a); }
         case 'bin': {
-          if (n.op === 'and') return fTrue(ev(n.a)) && fTrue(ev(n.b));
-          if (n.op === 'or') return fTrue(ev(n.a)) || fTrue(ev(n.b));
-          const a = ev(n.a), b = ev(n.b);
+          if (n.op === 'and') return fTrue(ev(n.a, sc)) && fTrue(ev(n.b, sc));
+          if (n.op === 'or') return fTrue(ev(n.a, sc)) || fTrue(ev(n.b, sc));
+          const a = ev(n.a, sc), b = ev(n.b, sc);
           switch (n.op) {
-            case '+': if (typeof a === 'string' || typeof b === 'string' || Array.isArray(a) || Array.isArray(b)) return fText(a) + fText(b); if (isD(a) || isD(b)) throw new Error('Use dateAdd() to change a date.'); return fNum(a) + fNum(b);
+            case '+': if (typeof a === 'string' || typeof b === 'string' || Array.isArray(a) || Array.isArray(b) || isPg(a) || isPg(b)) return fText(a) + fText(b); if (isD(a) || isD(b)) throw new Error('Use dateAdd() to change a date.'); return fNum(a) + fNum(b);
             case '-': return fNum(a) - fNum(b);
             case '*': return fNum(a) * fNum(b);
             case '/': { const d = fNum(b); if (d === 0) throw new Error('Division by zero.'); return fNum(a) / d; }
@@ -527,56 +642,119 @@
           throw new Error('Unknown sign ' + n.op);
         }
         case 'call': {
-          const f = n.f, A = n.args, arg = i => (i < A.length ? ev(A[i]) : undefined);
+          const f = n.f, A = n.args, arg = i => (i < A.length ? ev(A[i], sc) : undefined);
           const need = (m, x) => { if (A.length < m || (x != null && A.length > x)) throw new Error(f + '() needs ' + m + (x != null && x !== m ? ' to ' + x : '') + ' value' + (m === 1 && x === 1 ? '' : 's') + '.'); };
+          const each = (fn) => { need(2, 2); const l = asList(arg(0)); return fn(l, (c, i) => { const s2 = Object.create(sc || null); s2.current = c; s2.index = i; return ev(A[1], s2); }); };
           switch (f) {
-            case 'prop': need(1, 1); return env.prop(fText(arg(0)));
+            case 'prop': {
+              need(1, 2);
+              if (A.length === 2) { const pgv = arg(0); if (!isPg(pgv)) throw new Error('prop("…") after a dot needs a page, e.g. current.prop("Name").'); return env.pageProp(pgv, fText(arg(1))); }
+              return env.prop(fText(arg(0)));
+            }
+            case 'page': need(1, 1); if (!env.here) throw new Error('page("…") only works in the filter of a relation.'); return env.here(fText(arg(0)));
+            case 'id': { if (!A.length) return env.id ? env.id() : ''; const v = arg(0); return isPg(v) ? v.id : ''; }
+            case 'let': { need(3, 3); if (A[0].t !== 'var') throw new Error('let() needs a name first, e.g. let(x, 2, x * 3).'); const s2 = Object.create(sc || null); s2[A[0].v] = ev(A[1], sc); return ev(A[2], s2); }
+            case 'lets': {
+              if (A.length < 3 || A.length % 2 === 0) throw new Error('lets() needs names and values, then the result: lets(a, 1, b, 2, a + b).');
+              let s2 = sc;
+              for (let i = 0; i + 1 < A.length; i += 2) { if (A[i].t !== 'var') throw new Error('lets() needs a name before each value.'); const s3 = Object.create(s2 || null); s3[A[i].v] = ev(A[i + 1], s2); s2 = s3; }
+              return ev(A[A.length - 1], s2);
+            }
             case 'if': need(3, 3); return fTrue(arg(0)) ? arg(1) : arg(2);
-            case 'ifs': { for (let i = 0; i + 1 < A.length; i += 2) if (fTrue(ev(A[i]))) return ev(A[i + 1]); return A.length % 2 ? ev(A[A.length - 1]) : null; }
-            case 'and': return A.every(x => fTrue(ev(x)));
-            case 'or': return A.some(x => fTrue(ev(x)));
+            case 'ifs': { for (let i = 0; i + 1 < A.length; i += 2) if (fTrue(ev(A[i], sc))) return ev(A[i + 1], sc); return A.length % 2 ? ev(A[A.length - 1], sc) : null; }
+            case 'and': return A.every(x => fTrue(ev(x, sc)));
+            case 'or': return A.some(x => fTrue(ev(x, sc)));
             case 'not': need(1, 1); return !fTrue(arg(0));
             case 'empty': need(1, 1); return fEmpty(arg(0));
-            case 'concat': return A.map(x => fText(ev(x))).join('');
-            case 'join': { need(1, 2); const l = arg(0); return (Array.isArray(l) ? l : [l]).map(fText).join(A.length > 1 ? fText(arg(1)) : ', '); }
+            // lists
+            case 'map': return each((l, g) => l.map(g));
+            case 'filter': return each((l, g) => l.filter((c, i) => fTrue(g(c, i))));
+            case 'find': return each((l, g) => { const i = l.findIndex((c, j) => fTrue(g(c, j))); return i < 0 ? null : l[i]; });
+            case 'findindex': return each((l, g) => l.findIndex((c, j) => fTrue(g(c, j))));
+            case 'some': return each((l, g) => l.some((c, i) => fTrue(g(c, i))));
+            case 'every': return each((l, g) => l.every((c, i) => fTrue(g(c, i))));
+            case 'count': { need(1, 2); if (A.length === 1) return asList(arg(0)).length; return each((l, g) => l.filter((c, i) => fTrue(g(c, i))).length); }
+            case 'at': { need(2, 2); const l = arg(0), i = Math.trunc(fNum(arg(1))); if (Array.isArray(l)) return l[i < 0 ? l.length + i : i] ?? null; const t = fText(l); return t[i < 0 ? t.length + i : i] ?? ''; }
+            case 'first': { need(1, 1); const l = arg(0); return Array.isArray(l) ? l[0] ?? null : fText(l)[0] ?? ''; }
+            case 'last': { need(1, 1); const l = arg(0); return Array.isArray(l) ? l[l.length - 1] ?? null : fText(l).slice(-1); }
+            case 'sort': {
+              need(1, 2); const l = [...asList(arg(0))];
+              if (A.length === 1) return l.sort(fCmp);
+              const keys = l.map((c, i) => { const s2 = Object.create(sc || null); s2.current = c; s2.index = i; return ev(A[1], s2); });
+              return l.map((c, i) => [c, keys[i]]).sort((a, b) => fCmp(a[1], b[1])).map(x => x[0]);
+            }
+            case 'reverse': { need(1, 1); const v = arg(0); return Array.isArray(v) ? [...v].reverse() : [...fText(v)].reverse().join(''); }
+            case 'unique': { need(1, 1); const out = []; for (const x of asList(arg(0))) if (!out.some(y => fEq(x, y))) out.push(x); return out; }
+            case 'flat': need(1, 1); return asList(arg(0)).flat(3);
+            case 'includes': case 'contains': { need(2, 2); const v = arg(0), x = arg(1); return Array.isArray(v) ? v.some(y => fEq(y, x)) : fText(v).toLowerCase().includes(fText(x).toLowerCase()); }
+            case 'concat': { const vs = A.map(x => ev(x, sc)); if (vs.length && vs.every(Array.isArray)) return vs.flat(); return vs.map(fText).join(''); }
+            case 'join': { need(1, 2); const l = arg(0); return asList(l).map(fText).join(A.length > 1 ? fText(arg(1)) : ', '); }
+            case 'split': { need(1, 2); const t = fText(arg(0)); return A.length > 1 ? t.split(fText(arg(1))) : t.split(''); }
             case 'length': { need(1, 1); const v = arg(0); return Array.isArray(v) ? v.length : fText(v).length; }
-            case 'contains': { need(2, 2); const v = arg(0), x = arg(1); return Array.isArray(v) ? v.some(y => fEq(y, x)) : fText(v).toLowerCase().includes(fText(x).toLowerCase()); }
+            // text
             case 'lower': need(1, 1); return fText(arg(0)).toLowerCase();
             case 'upper': need(1, 1); return fText(arg(0)).toUpperCase();
             case 'trim': need(1, 1); return fText(arg(0)).trim();
-            case 'replace': need(3, 3); return fText(arg(0)).split(fText(arg(1))).join(fText(arg(2)));
-            case 'slice': case 'substring': { need(2, 3); const t = fText(arg(0)); return A.length > 2 ? t.slice(fNum(arg(1)), fNum(arg(2))) : t.slice(fNum(arg(1))); }
+            case 'replace': case 'replaceall': { need(3, 3); const t = fText(arg(0)).slice(0, 20000); return t.replace(reOf(arg(1), f === 'replaceall' ? 'g' : ''), fText(arg(2))); }
+            case 'test': { need(2, 2); return reOf(arg(1), 'i').test(fText(arg(0)).slice(0, 20000)); }
+            case 'match': { need(2, 2); return fText(arg(0)).slice(0, 20000).match(reOf(arg(1), 'g')) || []; }
+            case 'startswith': need(2, 2); return fText(arg(0)).toLowerCase().startsWith(fText(arg(1)).toLowerCase());
+            case 'endswith': need(2, 2); return fText(arg(0)).toLowerCase().endsWith(fText(arg(1)).toLowerCase());
+            case 'repeat': { need(2, 2); const t = fText(arg(0)), n = Math.max(0, Math.min(1000, Math.trunc(fNum(arg(1))))); return t.repeat(n).slice(0, 10000); }
+            case 'padstart': case 'padend': { need(2, 3); const t = fText(arg(0)), w = Math.min(1000, Math.trunc(fNum(arg(1)))), p = A.length > 2 ? fText(arg(2)) : ' '; return f === 'padstart' ? t.padStart(w, p) : t.padEnd(w, p); }
+            case 'slice': case 'substring': { need(2, 3); const v = arg(0); if (Array.isArray(v)) return A.length > 2 ? v.slice(fNum(arg(1)), fNum(arg(2))) : v.slice(fNum(arg(1))); const t = fText(v); return A.length > 2 ? t.slice(fNum(arg(1)), fNum(arg(2))) : t.slice(fNum(arg(1))); }
             case 'format': case 'text': need(1, 1); return fText(arg(0));
-            case 'tonumber': case 'number': { need(1, 1); const v = arg(0); try { return fNum(v); } catch (e) { return NaN; } }
+            case 'style': case 'unstyle': case 'link': need(1); return fText(arg(0));
+            case 'tonumber': case 'number': { need(1, 1); const v = arg(0); if (isD(v)) return v.getTime(); try { return fNum(v); } catch (e) { return NaN; } }
+            // numbers
             case 'round': { need(1, 2); const p = Math.pow(10, A.length > 1 ? fNum(arg(1)) : 0); return Math.round(fNum(arg(0)) * p) / p; }
             case 'floor': need(1, 1); return Math.floor(fNum(arg(0)));
             case 'ceil': need(1, 1); return Math.ceil(fNum(arg(0)));
             case 'abs': need(1, 1); return Math.abs(fNum(arg(0)));
+            case 'sign': need(1, 1); return Math.sign(fNum(arg(0)));
             case 'sqrt': need(1, 1); return Math.sqrt(fNum(arg(0)));
+            case 'cbrt': need(1, 1); return Math.cbrt(fNum(arg(0)));
+            case 'exp': need(1, 1); return Math.exp(fNum(arg(0)));
+            case 'ln': need(1, 1); return Math.log(fNum(arg(0)));
+            case 'log10': need(1, 1); return Math.log10(fNum(arg(0)));
+            case 'log2': need(1, 1); return Math.log2(fNum(arg(0)));
             case 'pow': need(2, 2); return Math.pow(fNum(arg(0)), fNum(arg(1)));
-            case 'sum': return flat(A.map(ev)).reduce((s, x) => s + fNum(x), 0);
-            case 'mean': case 'avg': case 'average': { const l = flat(A.map(ev)); return l.length ? l.reduce((s, x) => s + fNum(x), 0) / l.length : 0; }
-            case 'min': case 'max': { const l = flat(A.map(ev)).map(fNum); if (!l.length) return null; return f === 'min' ? Math.min(...l) : Math.max(...l); }
+            case 'mod': { need(2, 2); const d = fNum(arg(1)); if (d === 0) throw new Error('Division by zero.'); return fNum(arg(0)) % d; }
+            case 'pi': return Math.PI;
+            case 'e': return Math.E;
+            case 'sum': return flat(A.map(x => ev(x, sc))).reduce((s, x) => s + fNum(x), 0);
+            case 'mean': case 'avg': case 'average': { const l = flat(A.map(x => ev(x, sc))); return l.length ? l.reduce((s, x) => s + fNum(x), 0) / l.length : 0; }
+            case 'median': return median(flat(A.map(x => ev(x, sc))).map(fNum));
+            case 'min': case 'max': { const l = flat(A.map(x => ev(x, sc))); if (!l.length) return null; if (l.some(isD)) { const ms = l.map(x => fDate(x).getTime()); return new Date(f === 'min' ? Math.min(...ms) : Math.max(...ms)); } const ns = l.map(fNum); return f === 'min' ? Math.min(...ns) : Math.max(...ns); }
+            // dates
             case 'now': return new Date(env.now());
             case 'today': { const d = new Date(env.now()); d.setHours(0, 0, 0, 0); return d; }
             case 'date': if (!A.length) { const d = new Date(env.now()); d.setHours(0, 0, 0, 0); return d; } need(1, 1); return fDate(arg(0)).getDate();
             case 'todate': case 'parsedate': need(1, 1); return fDate(arg(0));
+            case 'fromtimestamp': need(1, 1); return new Date(fNum(arg(0)));
+            case 'timestamp': need(1, 1); return fDate(arg(0)).getTime();
             case 'year': need(1, 1); return fDate(arg(0)).getFullYear();
             case 'month': need(1, 1); return fDate(arg(0)).getMonth() + 1;
-            case 'day': need(1, 1); return fDate(arg(0)).getDay();
+            case 'week': need(1, 1); return isoWeek(fDate(arg(0)));
+            case 'day': need(1, 1); return ((fDate(arg(0)).getDay() + 6) % 7) + 1; // 1 = Monday … 7 = Sunday
             case 'hour': need(1, 1); return fDate(arg(0)).getHours();
             case 'minute': need(1, 1); return fDate(arg(0)).getMinutes();
+            case 'datestart': { need(1, 1); const v = arg(0); return isRg(v) ? v.s : fDate(v); }
+            case 'dateend': { need(1, 1); const v = arg(0); return isRg(v) ? v.e : fDate(v); }
+            case 'daterange': need(2, 2); return new FRange(fDate(arg(0)), fDate(arg(1)));
             case 'dateadd': case 'datesubtract': { need(3, 3); const u = unitOf(arg(2)); if (!u) throw new Error('Unknown unit “' + fText(arg(2)) + '” (years, months, weeks, days, hours, minutes).'); return addUnits(fDate(arg(0)), (f === 'dateadd' ? 1 : -1) * fNum(arg(1)), u); }
             case 'datebetween': {
               need(3, 3); const a = fDate(arg(0)), b = fDate(arg(1)), u = unitOf(arg(2));
               if (!u) throw new Error('Unknown unit “' + fText(arg(2)) + '” (years, months, weeks, days, hours, minutes).');
-              if (u === 'year' || u === 'month') { let m = (a.getFullYear() - b.getFullYear()) * 12 + a.getMonth() - b.getMonth(); if (m > 0 && a.getDate() < b.getDate()) m--; else if (m < 0 && a.getDate() > b.getDate()) m++; return u === 'year' ? Math.trunc(m / 12) : m; }
+              if (u === 'year' || u === 'month' || u === 'quarter') { let m = (a.getFullYear() - b.getFullYear()) * 12 + a.getMonth() - b.getMonth(); if (m > 0 && a.getDate() < b.getDate()) m--; else if (m < 0 && a.getDate() > b.getDate()) m++; return u === 'year' ? Math.trunc(m / 12) : u === 'quarter' ? Math.trunc(m / 3) : m; }
               return Math.trunc((a - b) / UNIT_MS[u]);
             }
             case 'formatdate': {
               need(1, 2); const d = fDate(arg(0)); const p = A.length > 1 ? fText(arg(1)) : 'YYYY-MM-DD';
               const z = (v, n) => String(v).padStart(n, '0');
-              return p.replace(/YYYY|MM|DD|HH|mm/g, t => t === 'YYYY' ? d.getFullYear() : t === 'MM' ? z(d.getMonth() + 1, 2) : t === 'DD' ? z(d.getDate(), 2) : t === 'HH' ? z(d.getHours(), 2) : z(d.getMinutes(), 2));
+              const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'], DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+              return p.replace(/YYYY|MMMM|MMM|MM|DD|D|dddd|ddd|HH|mm/g, t => t === 'YYYY' ? d.getFullYear() : t === 'D' ? d.getDate() : t === 'MMMM' ? MON[d.getMonth()] : t === 'MMM' ? MON[d.getMonth()].slice(0, 3) : t === 'MM' ? z(d.getMonth() + 1, 2)
+                : t === 'DD' ? z(d.getDate(), 2) : t === 'dddd' ? DAY[d.getDay()] : t === 'ddd' ? DAY[d.getDay()].slice(0, 3) : t === 'HH' ? z(d.getHours(), 2) : z(d.getMinutes(), 2));
             }
           }
           throw new Error(n.f + '() is not a known function.');
@@ -584,7 +762,7 @@
       }
       throw new Error('Something in the formula is not understood.');
     };
-    return ev(ast);
+    return ev(ast, null);
   }
 
   /* ---------- reading a CSV file (for importing a database, e.g. from Notion) ---------- */
@@ -766,6 +944,6 @@
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
-    propsMap, propDef, dbdef, entry, viewDef, parseFormula, evalFormula, fText, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS };
+    propsMap, propDef, dbdef, entry, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);
