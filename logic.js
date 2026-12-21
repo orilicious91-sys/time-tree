@@ -109,18 +109,39 @@
     return new Date(ms).toLocaleDateString([], o);
   }
 
-  /* ---------- tree ---------- */
+  /* ---------- tree ----------
+     Groups, activities and tasks can each have several parents (a list), as long as nothing is inside itself. */
+  const parentsOf = x => !x ? [] : Array.isArray(x.parents) ? x.parents : x.parent ? [x.parent] : [];
   function childrenMap(items) {
     const m = new Map();
     const ids = new Set(items.map(a => a.id));
+    const add = (p, a) => { if (!m.has(p)) m.set(p, []); m.get(p).push(a); };
     for (const a of items) {
-      const p = a.parent && ids.has(a.parent) && a.parent !== a.id ? a.parent : '';
-      if (!m.has(p)) m.set(p, []);
-      m.get(p).push(a);
+      const ps = parentsOf(a).filter(p => p !== a.id && ids.has(p));
+      if (ps.length) for (const p of ps) add(p, a); else add('', a);
     }
     for (const l of m.values()) l.sort((x, y) => (x.o ?? 0) - (y.o ?? 0) || String(x.name || x.title).localeCompare(String(y.name || y.title)));
+    // A loop can only come from two devices each putting one thing inside the other at the same time. The link that
+    // closes it is left out, and anything only reachable through a loop is shown at the top, so nothing disappears.
+    const stack = new Set(), done = new Set();
+    const dfs = p => {
+      stack.add(p);
+      const l = m.get(p) || [];
+      for (let i = 0; i < l.length; i++) { const c = l[i]; if (stack.has(c.id)) { l.splice(i--, 1); continue; } if (!done.has(c.id)) dfs(c.id); }
+      stack.delete(p); done.add(p);
+    };
+    dfs('');
+    for (const a of items) if (!done.has(a.id)) { add('', a); dfs(a.id); }
     return m;
   }
+  function ancestors(id, byId) {
+    const out = new Set();
+    const walk = x => { for (const p of parentsOf(byId.get(x))) if (p !== id && !out.has(p) && byId.has(p)) { out.add(p); walk(p); } };
+    walk(id);
+    return out;
+  }
+  // Parents that can be chosen for an item: anything except itself and what is inside it.
+  const canParent = (id, p, kids) => !!p && p !== id && !descendants(id, kids).has(p);
   function descendants(id, kids) {
     const out = new Set();
     const walk = p => { for (const c of kids.get(p) || []) if (!out.has(c.id)) { out.add(c.id); walk(c.id); } };
@@ -130,36 +151,49 @@
   function pathNames(id, byId) {
     const out = [], seen = new Set();
     let a = byId.get(id);
-    while (a && !seen.has(a.id)) { seen.add(a.id); out.unshift(a.name); a = a.parent ? byId.get(a.parent) : null; }
+    while (a && !seen.has(a.id)) { seen.add(a.id); out.unshift(a.name); const p = parentsOf(a).find(x => byId.has(x)); a = p ? byId.get(p) : null; }
     return out;
   }
-  // Time per activity inside [from, to), sessions clipped to the range.
-  function ownTotals(sessions, from, to) {
+  // Time directly on each activity inside [from, to), sessions clipped to the range. ids(r) says which activities
+  // a session counts for (a task's session counts for each of the task's activities); '' = no activity.
+  const clip = (r, from, to) => Math.max(0, Math.min(r.e, to) - Math.max(r.s, from));
+  function ownTotals(sessions, from, to, ids) {
     const own = new Map();
     for (const r of sessions) {
-      const s = Math.max(r.s, from), e = Math.min(r.e, to);
-      if (e > s) own.set(r.a || '', (own.get(r.a || '') || 0) + (e - s));
+      const v = clip(r, from, to); if (!v) continue;
+      const l = ids ? ids(r) : [r.a || ''];
+      for (const id of (l.length ? l : [''])) own.set(id, (own.get(id) || 0) + v);
     }
     return own;
   }
   // Finished tasks per activity inside [from, to).
-  function doneCounts(done, from, to) {
+  function doneCounts(done, from, to, ids) {
     const m = new Map();
-    for (const t of done) if (t.done >= from && t.done < to) m.set(t.a || '', (m.get(t.a || '') || 0) + 1);
+    for (const t of done) if (t.done >= from && t.done < to) { const l = ids ? ids(t) : [t.a || '']; for (const id of (l.length ? l : [''])) m.set(id, (m.get(id) || 0) + 1); }
     return m;
   }
-  // A node's own value plus all its descendants' values.
+  // Totals per group and activity, counting each item once per group even when an activity sits in several
+  // groups, or a task belongs to several activities. items: [{ ids: [activity ids], v: value }].
+  function rollupOnce(byId, items) {
+    const tot = new Map(), up = new Map();
+    const lift = id => { let s = up.get(id); if (!s) { s = ancestors(id, byId); s.add(id); up.set(id, s); } return s; };
+    for (const it of items) {
+      if (!it.v) continue;
+      const all = new Set();
+      for (const id of it.ids) if (byId.has(id)) for (const x of lift(id)) all.add(x);
+      for (const x of all) tot.set(x, (tot.get(x) || 0) + it.v);
+    }
+    return tot;
+  }
+  // A node's own value plus the values of everything inside it, each inside item counted once.
   function rollup(kids, own) {
-    const tot = new Map(), seen = new Set();
-    const walk = id => {
-      if (seen.has(id)) return tot.get(id) || 0;
-      seen.add(id);
-      let t = own.get(id) || 0;
-      for (const c of kids.get(id) || []) t += walk(c.id);
-      tot.set(id, t);
-      return t;
-    };
-    for (const list of kids.values()) for (const a of list) walk(a.id);
+    const tot = new Map();
+    for (const list of kids.values()) for (const a of list) {
+      if (tot.has(a.id)) continue;
+      let t = own.get(a.id) || 0;
+      for (const d of descendants(a.id, kids)) t += own.get(d) || 0;
+      tot.set(a.id, t);
+    }
     return tot;
   }
   // Where a task falls in the task list, from its due date (or planned start).
@@ -218,7 +252,7 @@
     for (const t of types.values()) {
       const cs = typeCats.get(t.id) || [];
       if (cs.length > 1) multi++;
-      nodes.push(node({ no: posInt(t.id), id: safeId('stt-a-' + t.id), kind: 'activity', name: t.name || 'Activity ' + t.id, parent: cs.length ? safeId('stt-c-' + cs[0]) : null,
+      nodes.push(node({ no: posInt(t.id), id: safeId('stt-a-' + t.id), kind: 'activity', name: t.name || 'Activity ' + t.id, parents: cs.map(c => safeId('stt-c-' + c)),
         icon: sttIcon(t.icon), color: pickColor(t.pal, t.color), arch: t.arch, o: o++, created: now }));
     }
     const tagList = [...tags.values()].map(t => ({ no: posInt(t.id), id: safeId('stt-t-' + t.id), name: t.name || 'Tag ' + t.id, color: pickColor(t.pal, t.color) }));
@@ -245,17 +279,26 @@
   const posInt = v => { const x = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v; return Number.isInteger(x) && x > 0 && x < 1e9 ? x : null; };
   const series = (kind, v) => kind === 'nodes' ? (v && v.kind === 'group' ? 'group' : 'activity') : kind === 'tasks' || kind === 'done' ? 'task' : kind === 'sessions' ? 'session' : kind === 'tags' ? 'tag' : '';
   const sttNo = id => { const m = /^stt-[cart]-(\d+)$/.exec(id || ''); return m ? posInt(m[1]) : null; };
+  // A list of ids (parents, a task's activities, a note's links). The first one is also kept in the old single field
+  // (parent, a, link) so older copies of the app still see it. Setting only the single field replaces the list.
+  function idList(list, one, self) {
+    let out = [];
+    if (Array.isArray(list)) for (const x of list) { const v = optId(x); if (v && v !== self && !out.includes(v) && out.length < 50) out.push(v); }
+    if (one !== undefined && (optId(one) || null) !== (out[0] || null)) { const o = optId(one); out = o && o !== self ? [o] : []; }
+    return out;
+  }
   function node(n) {
     const kind = n.kind === 'group' ? 'group' : 'activity';
-    return { no: posInt(n.no), id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
-      name: str(n.name, 200) || 'Untitled', parent: optId(n.parent), icon: str(n.icon, 60), color: safeColor(n.color),
+    return first({ no: posInt(n.no), id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
+      name: str(n.name, 200) || 'Untitled', parent: null, parents: idList(n.parents, n.parent, safeId(n.id)), icon: str(n.icon, 60), color: safeColor(n.color),
       arch: !!n.arch, o: Number.isFinite(n.o) ? n.o : 0, ps: dateOr(n.ps), pe: dateOr(n.pe), started: dateOr(n.started),
-      finished: num(n.finished), created: num(n.created) ?? 0 };
+      finished: num(n.finished), created: num(n.created) ?? 0 }, 'parent', 'parents');
   }
+  function first(o, k, l) { o[k] = o[l][0] || null; return o; }
   function task(t) {
-    return { no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: optId(t.a), parent: optId(t.parent), timed: !!t.timed,
+    return first(first({ no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: null, acts: idList(t.acts, t.a), parent: null, parents: idList(t.parents, t.parent, safeId(t.id)), timed: !!t.timed,
       ps: dateOr(t.ps), pe: dateOr(t.pe), note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0,
-      created: num(t.created) ?? 0, done: num(t.done) };
+      created: num(t.created) ?? 0, done: num(t.done) }, 'a', 'acts'), 'parent', 'parents');
   }
   const strIds = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(safeId))] : [];
   function session(r) {
@@ -266,8 +309,8 @@
   }
   const tag = t => ({ no: posInt(t.no), id: safeId(t.id), name: str(t.name, 80) || 'Tag', color: safeColor(t.color) });
   function note(n) {
-    return { id: safeId(n.id), title: str(n.title, 300), body: str(n.body, 200000), link: optId(n.link),
-      created: num(n.created) ?? 0, updated: num(n.updated) ?? 0 };
+    return first({ id: safeId(n.id), title: str(n.title, 300), body: str(n.body, 200000), link: null, links: idList(n.links, n.link),
+      created: num(n.created) ?? 0, updated: num(n.updated) ?? 0 }, 'link', 'links');
   }
 
   /* ---------- export ---------- */
@@ -394,6 +437,27 @@
     close();
     return out.join('');
   }
+  // The note as editable blocks for the editor (one block per line). The editor turns them back into the same text,
+  // so sync, search and previews keep working: "- " list, "1. " numbered, "- [ ] " checkbox, "# " heading, ![](img:ID).
+  function editorHTML(body) {
+    const lines = String(body || '').replace(/\r/g, '').split('\n');
+    while (lines.length > 1 && !lines[lines.length - 1].trim()) lines.pop();
+    const ind = sp => Math.min(6, Math.floor(sp.replace(/\t/g, '  ').length / 2));
+    const txt = t => inline(t) || '<br>';
+    return lines.map(line => {
+      let m;
+      if ((m = line.match(IMGLINE))) {
+        const src = m[2], cap = m[1].trim(), w = /^(\d{2,3})%$/.exec(cap);
+        return '<figure class="nimg" contenteditable="false" data-k="img" data-src="' + escHTML(src) + '"' + (w ? ' data-w="' + w[1] + '"' : cap ? ' data-cap="' + escHTML(cap) + '"' : '') + '>' +
+          (src.startsWith('img:') ? '<img data-img="' + escHTML(src.slice(4)) + '" alt="' + escHTML(w ? 'Picture' : cap || 'Picture') + '">' : '<img src="' + escHTML(src) + '" alt="' + escHTML(cap || 'Picture') + '" referrerpolicy="no-referrer">') + '</figure>';
+      }
+      if ((m = line.match(CHECK))) return '<div data-k="chk" data-on="' + (m[2].toLowerCase() === 'x' ? 1 : 0) + '" data-ind="' + ind(m[1]) + '"><span class="cb" contenteditable="false"></span>' + txt(m[3]) + '</div>';
+      if ((m = line.match(/^(\s*)[-*]\s+(.*)$/))) return '<div data-k="li" data-ind="' + ind(m[1]) + '">' + txt(m[2]) + '</div>';
+      if ((m = line.match(/^(\s*)\d+[.)]\s+(.*)$/))) return '<div data-k="ol" data-ind="' + ind(m[1]) + '">' + txt(m[2]) + '</div>';
+      if ((m = line.match(/^(#{1,3})\s+(.*)$/))) return '<div data-k="h' + m[1].length + '">' + txt(m[2]) + '</div>';
+      return '<div data-k="p">' + txt(line) + '</div>';
+    }).join('');
+  }
   function toggleCheck(body, i) {
     const lines = String(body || '').replace(/\r/g, '').split('\n');
     const m = (lines[i] || '').match(/^(\s*(?:[-*]\s+)?\[)( |x|X)(\].*)$/);
@@ -407,8 +471,8 @@
   }
 
   const TT = { posInt, series, sttNo, PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
-    monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames,
+    monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
-    escHTML, renderNote, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV };
+    escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

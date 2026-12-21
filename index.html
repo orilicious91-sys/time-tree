@@ -771,6 +771,41 @@ html[data-lk-icons=filled] .ico{text-shadow:0 1px 1px rgba(0,0,0,.25)}
 .lsw button[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
 .ltabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
 .ltabs .chk{color:var(--ink);min-height:32px;font-size:14.5px}
+/* several choices: chips with ×, and a drop-down to add another */
+.multi{display:grid;gap:6px}
+.mchips{display:flex;flex-wrap:wrap;gap:6px;min-height:28px;align-items:center}
+.mchip{display:inline-flex;align-items:center;gap:2px;background:var(--hover);border-radius:6px;padding:2px 2px 2px 9px;font-size:14px;font-weight:500;color:var(--ink);max-width:100%}
+.mchip button{border:0;background:none;width:26px;height:26px;border-radius:5px;font-size:17px;line-height:1;color:var(--mut);padding:0;flex:none}
+.mchip button:hover{background:var(--hover);color:var(--ink)}
+.multi select[data-add]{color:var(--mut)}
+/* the note editor */
+.ntools{position:sticky;top:-20px;z-index:2;background:var(--bg);padding:6px 0;display:flex;flex-wrap:wrap;gap:6px}
+.ned{min-height:240px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--field);line-height:1.6;font-size:16px;outline:none;overflow-wrap:anywhere;position:relative;counter-reset:ol;cursor:text}
+.ned:focus{border-color:color-mix(in srgb,var(--accent) 70%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.ned.empty::before{content:attr(data-ph);position:absolute;left:14px;top:10px;color:var(--mut);pointer-events:none}
+.ned>div{min-height:1.6em;padding:1px 0}
+.ned [data-k=h1]{font-size:1.45em;font-weight:700;line-height:1.3;margin:.5em 0 .15em}
+.ned [data-k=h2]{font-size:1.25em;font-weight:700;line-height:1.3;margin:.45em 0 .1em}
+.ned [data-k=h3]{font-size:1.08em;font-weight:700;margin:.35em 0 .05em}
+.ned [data-k=li],.ned [data-k=ol],.ned [data-k=chk]{position:relative;padding-left:calc(1.7em + var(--ind,0) * 1.5em)}
+.ned [data-ind="1"]{--ind:1}.ned [data-ind="2"]{--ind:2}.ned [data-ind="3"]{--ind:3}.ned [data-ind="4"]{--ind:4}.ned [data-ind="5"]{--ind:5}.ned [data-ind="6"]{--ind:6}
+.ned [data-k=li]::before{content:"•";position:absolute;left:calc(.5em + var(--ind,0) * 1.5em);color:var(--mut)}
+.ned [data-k=ol]{counter-increment:ol}
+.ned>[data-k=ol]:first-child,.ned>:not([data-k=ol])+[data-k=ol]{counter-set:ol 1}
+.ned [data-k=ol]::before{content:counter(ol) ".";position:absolute;left:calc(var(--ind,0) * 1.5em);width:1.4em;text-align:right;color:var(--mut);font-variant-numeric:tabular-nums}
+.ned .cb{position:absolute;left:calc(.2em + var(--ind,0) * 1.5em);top:.32em;width:1.05em;height:1.05em;border:1.5px solid var(--mut);border-radius:4px;cursor:pointer;user-select:none;-webkit-user-select:none;box-sizing:border-box}
+.ned [data-on="1"] .cb{background:var(--accent);border-color:var(--accent)}
+.ned [data-on="1"] .cb::after{content:"";position:absolute;left:.3em;top:.1em;width:.25em;height:.5em;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.ned [data-on="1"]{color:var(--mut);text-decoration:line-through}
+.ned a{color:var(--acc-t);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.ned figure.nimg{margin:8px 0;position:relative;width:fit-content;max-width:100%;cursor:pointer;border-radius:8px}
+.ned figure.nimg img{display:block;max-width:100%;height:auto;border-radius:8px;cursor:pointer;background:var(--soft);max-height:none}
+.ned figure[data-w="33"]{width:33%}.ned figure[data-w="50"]{width:50%}
+.ned figure[data-w] img{width:100%}
+.ned figure.sel{outline:2px solid var(--accent);outline-offset:2px}
+.ned .ptools{position:absolute;left:6px;bottom:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px}
+.ned .ptools button{border:0;border-radius:6px;background:rgba(15,15,15,.72);color:#fff;font:600 13px/1 var(--font);padding:7px 9px;cursor:pointer}
+.ned .ptools button:hover{background:rgba(15,15,15,.9)}
 /* notes: links and pictures */
 .nview a{color:var(--acc-t);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
 .nimg{margin:10px 0}
