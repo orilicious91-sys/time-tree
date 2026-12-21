@@ -120,7 +120,7 @@
       const ps = parentsOf(a).filter(p => p !== a.id && ids.has(p));
       if (ps.length) for (const p of ps) add(p, a); else add('', a);
     }
-    for (const l of m.values()) l.sort((x, y) => (x.o ?? 0) - (y.o ?? 0) || String(x.name || x.title).localeCompare(String(y.name || y.title)));
+    for (const [p, l] of m) l.sort((x, y) => orderKey(x, p) - orderKey(y, p) || String(x.name || x.title).localeCompare(String(y.name || y.title)));
     // A loop can only come from two devices each putting one thing inside the other at the same time. The link that
     // closes it is left out, and anything only reachable through a loop is shown at the top, so nothing disappears.
     const stack = new Set(), done = new Set();
@@ -133,6 +133,24 @@
     dfs('');
     for (const a of items) if (!done.has(a.id)) { add('', a); dfs(a.id); }
     return m;
+  }
+  // Each list keeps its own order: ord[parent] is the item's place under that parent ('' = the top level,
+  // '#proj' / '#cat' = the Projects and Categories lists of the Groups tab). Items from before 2.4 use o.
+  function orderKey(x, p) {
+    const o = x && x.ord;
+    if (o) { if (Number.isFinite(o[p])) return o[p]; if (p && p[0] === '#' && Number.isFinite(o[''])) return o['']; }
+    return x && Number.isFinite(x.o) ? x.o : 0;
+  }
+  function ordMap(v) {
+    const out = {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+    let n = 0;
+    for (const k of Object.keys(v)) {
+      if (n >= 60) break;
+      const ok = k === '' || k === '#proj' || k === '#cat' || (k !== '__proto__' && /^[A-Za-z0-9_-]{1,100}$/.test(k));
+      if (ok && Number.isFinite(v[k])) { out[k] = v[k]; n++; }
+    }
+    return out;
   }
   function ancestors(id, byId) {
     const out = new Set();
@@ -291,13 +309,13 @@
     const kind = n.kind === 'group' ? 'group' : 'activity';
     return first({ no: posInt(n.no), id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
       name: str(n.name, 200) || 'Untitled', parent: null, parents: idList(n.parents, n.parent, safeId(n.id)), icon: str(n.icon, 60), color: safeColor(n.color),
-      arch: !!n.arch, o: Number.isFinite(n.o) ? n.o : 0, ps: dateOr(n.ps), pe: dateOr(n.pe), started: dateOr(n.started),
+      arch: !!n.arch, o: Number.isFinite(n.o) ? n.o : 0, ord: ordMap(n.ord), ps: dateOr(n.ps), pe: dateOr(n.pe), started: dateOr(n.started),
       finished: num(n.finished), created: num(n.created) ?? 0 }, 'parent', 'parents');
   }
   function first(o, k, l) { o[k] = o[l][0] || null; return o; }
   function task(t) {
     return first(first({ no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: null, acts: idList(t.acts, t.a), parent: null, parents: idList(t.parents, t.parent, safeId(t.id)), timed: !!t.timed,
-      ps: dateOr(t.ps), pe: dateOr(t.pe), note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0,
+      ps: dateOr(t.ps), pe: dateOr(t.pe), note: str(t.note, 20000), o: Number.isFinite(t.o) ? t.o : 0, ord: ordMap(t.ord),
       created: num(t.created) ?? 0, done: num(t.done) }, 'a', 'acts'), 'parent', 'parents');
   }
   const strIds = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(safeId))] : [];
@@ -471,7 +489,7 @@
   }
 
   const TT = { posInt, series, sttNo, PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
-    monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList,
+    monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;

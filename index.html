@@ -149,21 +149,17 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
 </section>
 
 <section id="v-groups" class="view" hidden>
-  <div class="tools">
-    <input id="gfind" type="search" placeholder="Find a group" aria-label="Find a group">
-    <button id="addCat" class="btn" type="button">Add a category</button>
-    <button id="addProj" class="btn pri" type="button">Add a project</button>
+  <div class="gtop">
+    <label class="findbox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input id="gfind" type="search" placeholder="Find a group or activity" aria-label="Find a group or an activity"></label>
+    <button id="gNew" class="btn pri" type="button"><span aria-hidden="true">+ </span>New</button>
   </div>
-  <div class="seg" id="gKind" role="group" aria-label="Show">
-    <button type="button" data-k="">All groups</button><button type="button" data-k="category">Categories</button><button type="button" data-k="project">Projects</button>
+  <div class="chips" role="toolbar" aria-label="What to show">
+    <span id="gKind" class="chipg" role="group" aria-label="Show"><button type="button" data-k="">All</button><button type="button" data-k="project">Projects</button><button type="button" data-k="category">Categories</button></span>
+    <span class="chipsep" aria-hidden="true"></span>
+    <button type="button" id="gArch" aria-pressed="false">Archived</button><button type="button" id="gFin" aria-pressed="false">Finished</button><button type="button" id="gAll">Open all</button>
   </div>
-  <p class="hint">A category is a permanent area, like Cooking or Health. A project has a beginning and an end, and planned dates. Tap a group for its details, tasks and notes.</p>
-  <div class="thead"><span>Group</span><span>This week</span></div>
   <div id="gtree" class="tree"></div>
-  <div class="opts">
-    <label class="chk"><input type="checkbox" id="gArch"> Show archived</label>
-    <label class="chk"><input type="checkbox" id="gFin"> Show finished projects</label>
-  </div>
+  <p class="hint gtip">To change the order, drag a row (on a phone, press and hold it first). Tap a name for its details, tasks and notes.</p>
 </section>
 
 <style>
@@ -822,6 +818,50 @@ html[data-lk-icons=filled] .ico{text-shadow:0 1px 1px rgba(0,0,0,.25)}
 .imgview img{max-width:100%;max-height:calc(100dvh / var(--zoom) - 32px);object-fit:contain;border-radius:4px}
 .imgview button{position:absolute;top:12px;right:12px;background:rgba(255,255,255,.12);color:#fff;border-color:transparent}
 .iconrow .btn{white-space:nowrap;flex:none}
+
+/* 2.4: compact Groups tab, sections, dragging */
+.gtop{display:flex;gap:8px;margin:2px 0 8px;align-items:stretch}
+.findbox{flex:1;min-width:0;display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:var(--r,10px);padding:0 10px;background:var(--bg);min-height:var(--ctl,44px);cursor:text}
+.findbox:focus-within{border-color:var(--accent,var(--sea));box-shadow:0 0 0 3px color-mix(in srgb,var(--accent,var(--sea)) 18%,transparent)}
+.findbox svg{width:17px;height:17px;flex:none;fill:none;stroke:var(--mut);stroke-width:2;stroke-linecap:round}
+.findbox input{flex:1;min-width:0;border:0!important;background:none!important;padding:0!important;min-height:calc(var(--ctl,44px) - 2px);box-shadow:none!important;outline:none}
+#gNew{flex:none;padding:0 16px;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 4px;padding:2px 0}
+.chips::-webkit-scrollbar{display:none}
+.chipg{display:flex;gap:6px;flex:none}
+.chips button{flex:none;min-height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-weight:500;font-size:13.5px;white-space:nowrap}
+.chips button:hover{background:var(--hover,var(--soft))}
+.chips button span{color:var(--mut);margin-left:2px}
+.chips .chipg button[aria-pressed=true]{background:var(--accent,var(--sea));color:#fff;border-color:transparent}
+#gArch[aria-pressed=true],#gFin[aria-pressed=true]{background:color-mix(in srgb,var(--accent,var(--sea)) 14%,transparent);border-color:color-mix(in srgb,var(--accent,var(--sea)) 45%,transparent);color:var(--acc-t,var(--sea2))}
+.chipsep{width:1px;height:20px;background:var(--line);flex:none;margin:0 2px}
+.gsec{display:flex;align-items:center;gap:7px;margin:16px 0 2px;padding:0 2px 5px 6px;border-bottom:1px solid var(--line);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.gsec:first-child{margin-top:8px}
+.gsec .gsn{font-weight:500;letter-spacing:0}
+.gsec .gadd{width:24px;height:24px;border-radius:6px;border:0;background:none;color:var(--mut);font-size:18px;line-height:1;display:grid;place-items:center;padding:0}
+.gsec .gadd:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.gsec .gsw{margin-left:auto;font-weight:600;text-transform:none;letter-spacing:0;padding-right:44px}
+.gempty{color:var(--mut);font-size:14px;margin:8px 6px 4px}
+.gintro{padding:14px 2px}.gintro p{color:var(--mut);margin:0 0 12px;max-width:60ch}.gintro .acts{display:flex;gap:8px;flex-wrap:wrap}
+.gtip{margin-top:14px}
+#gtree .node.act .nm{font-weight:450}
+#gtree .node.act .ico{width:24px;height:24px;font-size:12px;margin:0 2px}
+#gtree .node.act .ico .mi,#gtree .node.act .ico .ms,#gtree .node.act .ico .em{font-size:15px}
+#gtree .node .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--coral);margin-right:6px;vertical-align:middle}
+.tree [data-p],#tlist [data-p]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.node[data-p],.task[data-p]{position:relative}
+@media (hover:hover) and (pointer:fine){
+  .node[data-p]::before,.task[data-p]::before{content:"";position:absolute;top:50%;width:8px;height:14px;margin-top:-7px;opacity:0;transition:opacity .12s;pointer-events:none;
+    background:radial-gradient(circle,var(--mut) 1.3px,transparent 1.7px) 0 0/4px 4.67px}
+  .node[data-p]::before{left:calc(var(--d) * 20px - 11px)}
+  .task[data-p]::before{left:calc(var(--d) * 22px - 11px)}
+  .node[data-p]:hover::before,.task[data-p]:hover::before{opacity:.55}
+}
+.dragghost{position:fixed;z-index:60;pointer-events:none;background:var(--bg);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.24),0 0 0 1px var(--line);opacity:.97}
+.dragghost>*{border-bottom:0!important}
+.dragsrc{opacity:.22}
+html.dragging,html.dragging *{-webkit-user-select:none;user-select:none;cursor:grabbing!important}
+html.dragging .node[data-p]::before,html.dragging .task[data-p]::before{opacity:0}
 </style>
 <div id="modal" class="modal" hidden><div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></div></div>
 <div id="toast" class="toast" role="status" hidden><span id="toastMsg"></span><button id="toastBtn" type="button" hidden></button></div>

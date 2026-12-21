@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -223,7 +223,7 @@ function patchRun(id, patch) {
 const taskKids = () => T.childrenMap([...S.tasks.values()]);
 function addTask(f) {
   const sib = [...S.tasks.values()].filter(x => (x.parent || null) === (f.parent || null));
-  return Store.putTask({ id: T.uid('k'), created: now(), o: Math.max(-1, ...sib.map(x => x.o || 0)) + 1, ...f });
+  return putTask({ id: T.uid('k'), created: now(), o: Math.max(-1, ...sib.map(x => x.o || 0)) + 1, ...f });
 }
 function tick(id, when) {
   if (!guard()) return;
@@ -240,7 +240,7 @@ function tick(id, when) {
 function untick(id) {
   const t = S.done.get(id); if (!t) return;
   Store.delDone(id);
-  Store.putTask(withParents({ ...t, done: null }, parentsOf(t).filter(p => S.tasks.has(p))));
+  putTask(withParents({ ...t, done: null }, parentsOf(t).filter(p => S.tasks.has(p))));
 }
 function deleteTask(id) {
   const gone = new Set([id]);
@@ -251,26 +251,174 @@ function deleteTask(id) {
     for (const g of [...gone]) for (const c of kids.get(g) || []) if (!gone.has(c.id) && parentsOf(c).filter(p => S.tasks.has(p)).every(p => gone.has(p))) { gone.add(c.id); grew = true; }
   }
   for (const x of gone) { const r = runList().find(q => q.k === x); if (r) stopTimer(r.id); Store.delTask(x); }
-  for (const t of [...S.tasks.values()]) if (parentsOf(t).some(p => gone.has(p))) Store.putTask(withParents(t, parentsOf(t).filter(p => !gone.has(p))));
+  for (const t of [...S.tasks.values()]) if (parentsOf(t).some(p => gone.has(p))) putTask(withParents(t, parentsOf(t).filter(p => !gone.has(p))));
 }
 const taskTime = () => { const m = new Map(); for (const r of S.sessions.values()) if (r.k) m.set(r.k, (m.get(r.k) || 0) + r.e - r.s); return m; };
 
+/* ---------- order ---------- */
+// Every list keeps its own order, so an activity in two groups has a place in each, and dragging a row changes only
+// its place in the list where it was dragged. Keys: a parent's id, '' for the top level, '#proj' and '#cat' for the
+// Projects and Categories lists of the Groups tab.
+const okey = (x, p) => T.orderKey(x, p);
+const byKey = p => (a, b) => okey(a, p) - okey(b, p) || String(a.name || a.title).localeCompare(String(b.name || b.title));
+const hasAbove = (g, test) => [...T.ancestors(g.id, S.nodes)].some(x => { const y = S.nodes.get(x); return y && test(y) && !hiddenBy(y); });
+const isCat = n => isGroup(n) && !isProject(n);
+const projRoots = () => nodes().filter(g => isProject(g) && !hasAbove(g, isProject)).sort(byKey('#proj'));
+const catRoots = () => nodes().filter(g => isCat(g) && !hasAbove(g, isCat)).sort(byKey('#cat'));
+function listOf(kind, p) {
+  if (kind === 'k') return taskKids().get(p) || [];
+  if (p === '#proj') return projRoots();
+  if (p === '#cat') return catRoots();
+  return kidsMap().get(p) || [];
+}
+const placeKeys = (kind, y) => { const ps = parentsOf(y); const k = ps.length ? [...ps] : ['']; if (kind === 'n' && isGroup(y)) k.push(isProject(y) ? '#proj' : '#cat'); return k; };
+// Something new in a list goes to its end; places in lists it left are forgotten.
+function placed(kind, x) {
+  if (!x || !x.id) return x;
+  const old = kind === 'k' ? S.tasks.get(x.id) || S.done.get(x.id) : S.nodes.get(x.id);
+  const had = new Set(old ? placeKeys(kind, old) : []);
+  const ord = { ...(x.ord || {}) };
+  let ch = false;
+  for (const p of placeKeys(kind, x)) {
+    if (had.has(p) || Number.isFinite(ord[p])) continue;
+    const l = listOf(kind, p).filter(y => y.id !== x.id);
+    ord[p] = l.length ? Math.max(...l.map(y => okey(y, p))) + 1 : 0; ch = true;
+  }
+  const ps = parentsOf(x);
+  for (const p of Object.keys(ord)) if (p && p[0] !== '#' && !ps.includes(p)) { delete ord[p]; ch = true; }
+  return ch ? { ...x, ord } : x;
+}
+const putNode = x => Store.putNode(placed('n', x));
+const putTask = x => Store.putTask(placed('k', x));
+// Put id between prevId and nextId (either can be missing) in list p.
+function reorder(kind, id, p, prevId, nextId) {
+  const get = kind === 'k' ? x => S.tasks.get(x) : x => S.nodes.get(x);
+  const put = kind === 'k' ? x => Store.putTask(x) : x => Store.putNode(x);
+  const me = get(id); if (!me) return;
+  const prev = prevId ? get(prevId) : null, next = nextId ? get(nextId) : null;
+  const set = (x, v) => put({ ...x, ord: { ...(x.ord || {}), [p]: v } });
+  const kp = prev ? okey(prev, p) : 0, kn = next ? okey(next, p) : 0;
+  if (!prev || !next || kn - kp > 1e-6) { set(me, prev && next ? (kp + kn) / 2 : prev ? kp + 1 : next ? kn - 1 : 0); return; }
+  // two neighbours with the same place (lists from before 2.4): number the whole list again
+  const list = listOf(kind, p).filter(x => x.id !== id);
+  let i = list.findIndex(x => x.id === next.id);
+  if (i < 0) { i = list.findIndex(x => x.id === prev.id) + 1; if (i <= 0) i = list.length; }
+  list.splice(i, 0, me);
+  list.forEach((x, n) => { if (!(x.ord && x.ord[p] === n)) set(x, n); });
+}
+
+/* ---------- dragging rows to reorder ---------- */
+// Press and hold a row on a phone (or drag it with the mouse) to move it among the rows of the same list.
+// Rows that can move carry data-k (n: group or activity, k: task), data-p (the list) and data-d (depth).
+let drag = null, dpend = null, dragEndAt = 0, refocus = null;
+function sibBlocks(row) { // the rows of row's list, each with the rows shown inside it
+  const all = [...row.parentNode.children], d = +row.dataset.d;
+  const ok = x => x.dataset.id && x.dataset.p !== undefined && +x.dataset.d >= d;
+  let s = all.indexOf(row);
+  while (s > 0 && ok(all[s - 1])) s--;
+  const out = [];
+  for (let j = s; j < all.length && ok(all[j]); j++) { const x = all[j]; if (+x.dataset.d === d) out.push([x]); else if (out.length) out[out.length - 1].push(x); }
+  return out;
+}
+const dragOK = box => box.id === 'tree' ? !ui.asel && !$('find').value.trim() : box.id === 'gtree' ? !$('gfind').value.trim() : box.id === 'tlist' ? !ui.ksel : false;
+function rowMoves(row) { // the neighbours row would get one place up and one place down
+  const bl = sibBlocks(row).map(b => b[0].dataset.id), i = bl.indexOf(row.dataset.id);
+  return { up: i > 0 ? [bl[i - 2], bl[i - 1]] : null, down: i >= 0 && i < bl.length - 1 ? [bl[i + 1], bl[i + 2]] : null };
+}
+function moveRow(row, dir) {
+  if (!row || row.dataset.p === undefined) return;
+  const m = rowMoves(row)[dir < 0 ? 'up' : 'down']; if (!m) return;
+  refocus = { box: row.parentNode.id, id: row.dataset.id, p: row.dataset.p };
+  reorder(row.dataset.k, row.dataset.id, row.dataset.p, m[0], m[1]);
+}
+function dragStart(row, y0, y, touch) {
+  const box = row.parentNode, blocks = sibBlocks(row), mine = blocks.find(b => b[0] === row);
+  if (!mine || blocks.length < 2) return;
+  const r0 = mine[0].getBoundingClientRect();
+  const ghost = document.createElement('div');
+  ghost.className = 'dragghost'; ghost.setAttribute('aria-hidden', 'true');
+  for (const el of mine) ghost.append(el.cloneNode(true));
+  ghost.style.left = r0.left + 'px'; ghost.style.top = r0.top + 'px'; ghost.style.width = r0.width + 'px';
+  document.body.append(ghost);
+  for (const el of mine) el.classList.add('dragsrc');
+  document.documentElement.classList.add('dragging');
+  drag = { row, box, mine, others: blocks.filter(b => b !== mine), dy: y0 - r0.top, y, touch, ghost, before: blocks.map(b => b[0].dataset.id).join(), raf: 0 };
+  if (touch && navigator.vibrate) try { navigator.vibrate(12); } catch (e) { /* no vibration */ }
+  dragLoop();
+}
+function dragLoop() {
+  const d = drag; if (!d) return;
+  const t = document.querySelector('.top').getBoundingClientRect();
+  const top = (t.width < innerWidth / 2 ? 0 : Math.max(0, t.bottom)) + 48, bot = innerHeight - 48;
+  const v = d.y < top ? -Math.min(20, (top - d.y) / 3 + 3) : d.y > bot ? Math.min(20, (d.y - bot) / 3 + 3) : 0;
+  if (v) window.scrollBy(0, v);
+  const gy = d.y - d.dy;
+  d.ghost.style.top = gy + 'px';
+  const cy = gy + d.ghost.offsetHeight / 2;
+  let idx = 0;
+  for (const b of d.others) { const a = b[0].getBoundingClientRect(), z = b[b.length - 1].getBoundingClientRect(); if ((a.top + z.bottom) / 2 < cy) idx++; }
+  const ref = idx < d.others.length ? d.others[idx][0] : null;
+  if (ref) { if (d.mine[d.mine.length - 1].nextElementSibling !== ref) for (const el of d.mine) ref.before(el); }
+  else { const last = d.others[d.others.length - 1]; let at = last[last.length - 1]; if (at.nextElementSibling !== d.mine[0]) for (const el of d.mine) { at.after(el); at = el; } }
+  d.raf = requestAnimationFrame(dragLoop);
+}
+function dragEnd(keep) {
+  const d = drag; if (!d) return;
+  drag = null; cancelAnimationFrame(d.raf); dragEndAt = Date.now();
+  d.ghost.remove(); document.documentElement.classList.remove('dragging');
+  for (const el of d.mine) el.classList.remove('dragsrc');
+  if (keep) {
+    const order = sibBlocks(d.row).map(b => b[0]), i = order.indexOf(d.row);
+    if (order.map(x => x.dataset.id).join() !== d.before) reorder(d.row.dataset.k, d.row.dataset.id, d.row.dataset.p, order[i - 1] && order[i - 1].dataset.id, order[i + 1] && order[i + 1].dataset.id);
+  }
+  render();
+}
+const dcancel = () => { if (dpend) { clearTimeout(dpend.timer); dpend = null; } };
+function dragWire(box) {
+  const rowAt = e => { const r = e.target.closest('[data-p]'); return r && r.parentNode === box && dragOK(box) && !e.target.closest('input,textarea,select') ? r : null; };
+  box.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || drag) return;
+    const row = rowAt(e); if (row) dpend = { row, x: e.clientX, y: e.clientY };
+  });
+  box.addEventListener('touchstart', e => {
+    dcancel(); if (drag || e.touches.length !== 1) return;
+    const row = rowAt(e); if (!row) return;
+    const t = e.touches[0];
+    dpend = { row, x: t.clientX, y: t.clientY, touch: true };
+    dpend.timer = setTimeout(() => { const p = dpend; dpend = null; if (p && p.row.isConnected) dragStart(p.row, p.y, p.y, true); }, 380);
+  }, { passive: true });
+  box.addEventListener('touchmove', e => {
+    if (drag && drag.touch) { e.preventDefault(); drag.y = e.touches[0].clientY; return; }
+    if (dpend && dpend.touch) { const t = e.touches[0]; if (Math.hypot(t.clientX - dpend.x, t.clientY - dpend.y) > 10) dcancel(); }
+  }, { passive: false });
+  box.addEventListener('contextmenu', e => { if (drag || dpend) e.preventDefault(); });
+  box.addEventListener('keydown', e => {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const row = rowAt(e); if (!row) return;
+    e.preventDefault(); moveRow(row, e.key === 'ArrowUp' ? -1 : 1);
+  });
+}
+addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  if (drag && !drag.touch) { drag.y = e.clientY; return; }
+  if (dpend && !dpend.touch && Math.hypot(e.clientX - dpend.x, e.clientY - dpend.y) > 6) { const p = dpend; dpend = null; if (p.row.isConnected) dragStart(p.row, p.y, e.clientY, false); }
+});
+addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') return; if (dpend && !dpend.touch) dpend = null; if (drag && !drag.touch) dragEnd(true); });
+addEventListener('touchend', () => { dcancel(); if (drag && drag.touch) dragEnd(true); });
+addEventListener('touchcancel', () => { dcancel(); if (drag && drag.touch) dragEnd(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && drag) { e.stopPropagation(); dragEnd(false); } }, true);
+addEventListener('blur', () => { dcancel(); if (drag) dragEnd(false); });
+// the click that ends a drag does nothing else
+document.addEventListener('click', e => { if (drag || Date.now() - dragEndAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 /* ---------- groups and activities ---------- */
 function nextOrder(parent) { const sib = nodes().filter(x => (x.parent || null) === (parent || null)); return Math.max(-1, ...sib.map(x => x.o || 0)) + 1; }
-function move(id, dir) {
-  const a = S.nodes.get(id); if (!a) return;
-  const sib = kidsMap().get(a.parent && S.nodes.has(a.parent) ? a.parent : '') || [];
-  const i = sib.findIndex(x => x.id === id), j = i + dir;
-  if (i < 0 || j < 0 || j >= sib.length) return;
-  const order = [...sib]; [order[i], order[j]] = [order[j], order[i]];
-  order.forEach((x, n) => { if (x.o !== n) Store.putNode({ ...x, o: n }); });
-}
 function deleteNode(id, withSessions) {
   const a = S.nodes.get(id); if (!a) return;
-  for (const c of nodes().filter(x => parentsOf(x).includes(id))) { const rest = parentsOf(c).filter(p => p !== id); Store.putNode(withParents(c, rest.length ? rest : parentsOf(a).filter(p => p !== c.id))); }
+  for (const c of nodes().filter(x => parentsOf(x).includes(id))) { const rest = parentsOf(c).filter(p => p !== id); putNode(withParents(c, rest.length ? rest : parentsOf(a).filter(p => p !== c.id))); }
   for (const t of runList().filter(t => t.a === id)) { if (withSessions) Store.delTimer(t.id); else stopTimer(t.id); }
   if (withSessions) for (const r of [...S.sessions.values()]) if (r.a === id) Store.delSession(r.id);
-  for (const k of [...S.tasks.values()]) if (actsOf(k).includes(id)) Store.putTask(withActs(k, actsOf(k).filter(x => x !== id)));
+  for (const k of [...S.tasks.values()]) if (actsOf(k).includes(id)) putTask(withActs(k, actsOf(k).filter(x => x !== id)));
   for (const n of [...S.notes.values()]) if (linksOf(n).includes(id)) Store.putNote(withLinks(n, linksOf(n).filter(x => x !== id)));
   Store.delNode(id);
 }
@@ -281,7 +429,7 @@ function askDeleteNode(id) {
   const subTxt = subs ? ' What’s inside it (' + subs + ') moves up one level.' : '';
   const back = () => showDetails(id);
   if (n) confirmSheet('Delete “' + a.name + '”?', 'It has ' + plural(n, 'session') + ', and deleting it deletes them too. Archiving hides it and keeps its history.' + subTxt,
-    [{ label: 'Delete with its sessions', cls: 'warn', fn: () => deleteNode(id, true) }, { label: 'Archive instead', cls: 'pri', fn: () => Store.putNode({ ...a, arch: true }) }], back);
+    [{ label: 'Delete with its sessions', cls: 'warn', fn: () => deleteNode(id, true) }, { label: 'Archive instead', cls: 'pri', fn: () => putNode({ ...a, arch: true }) }], back);
   else confirmSheet('Delete “' + a.name + '”?', 'It has no sessions.' + subTxt, [{ label: 'Delete', cls: 'warn', fn: () => deleteNode(id, false) }], back);
 }
 
@@ -467,14 +615,15 @@ function editNode(id, preset) {
         o: a && (a.parent || null) === parent ? a.o : nextOrder(parent) };
       for (const x of parents) ui.open[x] = true;
       onCloseFn = null; closeSheet();
-      Store.putNode(n);
+      putNode(n);
       if (!a) toast((group ? (nature === 'project' ? 'Project' : 'Category') : 'Activity') + ' added: ' + name);
     });
   });
 }
 
-function nodeMenu(id) {
+function nodeMenu(id, row) {
   const a = S.nodes.get(id); if (!a) return;
+  const mv = row && row.dataset.p !== undefined && dragOK(row.parentNode) ? rowMoves(row) : null, kind = row && row.dataset.k, p = row && row.dataset.p;
   const items = [];
   if (!isGroup(a)) items.push([runList().some(t => t.a === id && !t.k) ? 'Stop the timer' : 'Start the timer', () => toggleActivity(id)]);
   items.push(['Details, tasks and notes', () => showDetails(id)]);
@@ -483,9 +632,10 @@ function nodeMenu(id) {
   if (isGroup(a)) items.push(['Choose its activities', () => chooseActivities(id)], ['Choose its tasks', () => chooseTasks(id)]);
   items.push(['Add a note', () => openNote(null, { link: id })]);
   items.push(['Edit', () => editNode(id)]);
-  if (isProject(a)) items.push([a.finished ? 'Reopen the project' : 'Mark the project as finished', () => Store.putNode({ ...a, finished: a.finished ? null : now() })]);
-  items.push(['Move up', () => move(id, -1)], ['Move down', () => move(id, 1)]);
-  items.push([a.arch ? 'Unarchive' : 'Archive', () => Store.putNode({ ...a, arch: !a.arch })]);
+  if (isProject(a)) items.push([a.finished ? 'Reopen the project' : 'Mark the project as finished', () => putNode({ ...a, finished: a.finished ? null : now() })]);
+  if (mv && mv.up) items.push(['Move up', () => reorder(kind, id, p, mv.up[0], mv.up[1])]);
+  if (mv && mv.down) items.push(['Move down', () => reorder(kind, id, p, mv.down[0], mv.down[1])]);
+  items.push([a.arch ? 'Unarchive' : 'Archive', () => putNode({ ...a, arch: !a.arch })]);
   items.push(['Delete', () => askDeleteNode(id), 'warn']);
   menuSheet(a.name, items);
 }
@@ -537,10 +687,10 @@ function chooseActivities(gid, back) {
     const willIn = id => now.has(id);
     for (const a of acts) {
       const ps = parentsOf(a), viaAct = ps.some(x => { const p = S.nodes.get(x); return p && !isGroup(p) && willIn(p.id); });
-      if (!was.has(a.id) && willIn(a.id)) { if (viaAct) continue; before.push({ ...a }); Store.putNode(withParents(a, [...ps, gid])); }
-      else if (was.has(a.id) && !willIn(a.id)) { if (!ps.includes(gid)) continue; before.push({ ...a }); Store.putNode(withParents(a, ps.filter(x => x !== gid))); }
+      if (!was.has(a.id) && willIn(a.id)) { if (viaAct) continue; before.push({ ...a }); putNode(withParents(a, [...ps, gid])); }
+      else if (was.has(a.id) && !willIn(a.id)) { if (!ps.includes(gid)) continue; before.push({ ...a }); putNode(withParents(a, ps.filter(x => x !== gid))); }
     }
-    if (before.length) toast(plural(before.length, 'activity', 'activities') + ' changed.', 'Undo', () => { for (const a of before) Store.putNode(a); toast('Moves undone.'); });
+    if (before.length) toast(plural(before.length, 'activity', 'activities') + ' changed.', 'Undo', () => { for (const a of before) putNode(a); toast('Moves undone.'); });
   }, back);
 }
 function chooseTasks(gid, back) {
@@ -554,10 +704,10 @@ function chooseTasks(gid, back) {
   pickSheet('Tasks of ' + g.name, 'Tick the tasks that belong to this ' + (isProject(g) ? 'project' : 'category') + '. A task can belong to several things: ticking adds this one, unticking takes it out of this one (and of what’s inside it).', items, was, now => {
     const before = [];
     for (const [t] of out) {
-      if (!was.has(t.id) && now.has(t.id)) { before.push({ ...t }); Store.putTask(withActs(t, [...actsOf(t), gid])); }
-      else if (was.has(t.id) && !now.has(t.id)) { before.push({ ...t }); Store.putTask(withActs(t, actsOf(t).filter(x => x !== gid && !insideOf(x, gid)))); }
+      if (!was.has(t.id) && now.has(t.id)) { before.push({ ...t }); putTask(withActs(t, [...actsOf(t), gid])); }
+      else if (was.has(t.id) && !now.has(t.id)) { before.push({ ...t }); putTask(withActs(t, actsOf(t).filter(x => x !== gid && !insideOf(x, gid)))); }
     }
-    if (before.length) toast(plural(before.length, 'task') + ' changed.', 'Undo', () => { for (const t of before) Store.putTask(t); toast('Changes undone.'); });
+    if (before.length) toast(plural(before.length, 'task') + ' changed.', 'Undo', () => { for (const t of before) putTask(t); toast('Changes undone.'); });
   }, back);
 }
 
@@ -570,7 +720,7 @@ function showDetails(id) {
       const back = () => showDetails(id);
       if (d === 'timer') toggleActivity(id);
       else if (d === 'edit') editNode(id);
-      else if (d === 'finish') { const n = S.nodes.get(id); Store.putNode({ ...n, finished: n.finished ? null : now() }); }
+      else if (d === 'finish') { const n = S.nodes.get(id); putNode({ ...n, finished: n.finished ? null : now() }); }
       else if (d === 'addtask') editTask(null, { a: id }, back);
       else if (d === 'addnote') openNote(null, { link: id }, back);
       else if (d === 'note') openNote(x, null, back);
@@ -618,7 +768,7 @@ function detailsHTML(id) {
     '<button type="button" class="btn" data-do="edit">Edit</button><button type="button" class="btn" data-do="menu" aria-label="More options">' + dotsSVG + '</button></div>' +
     (isGroup(a) ? '<div class="dsec">Activities <button type="button" class="btn sm" data-do="pickacts">Choose activities</button></div>' + groupActs(id, kids) : '') +
     '<div class="dsec">Tasks <span class="dbtns">' + (isGroup(a) ? '<button type="button" class="btn sm" data-do="picktasks">Choose tasks</button>' : '') + '<button type="button" class="btn sm" data-do="addtask">Add a task</button></span></div>' +
-    (open.length ? open.sort((x, y) => (x.o || 0) - (y.o || 0)).map(t => taskRow(t, 0, tt, false, true)).join('') : '<p class="hint">No open tasks.</p>') +
+    (open.length ? open.sort(byKey('')).map(t => taskRow(t, 0, tt, false, true)).join('') : '<p class="hint">No open tasks.</p>') +
     '<div class="dsec">Notes <button type="button" class="btn sm" data-do="addnote">Add a note</button></div>' +
     (notes.length ? notes.map(x => '<button type="button" class="nlink" data-do="note" data-id="' + esc(x.id) + '"><b>' + esc(x.title || 'Untitled note') + '</b><small>' + esc(T.notePreview(x.body, 90)) + '</small></button>').join('') : '<p class="hint">No notes linked here yet.</p>') +
     '<div class="btns"><button type="button" class="btn" data-x>Close</button></div>';
@@ -665,7 +815,7 @@ function editTask(id, preset, back) {
         confirmSheet('Delete “' + k.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' are deleted too. ' : '') + 'Time already tracked on it stays in your history. To mark it as done instead, tick it.',
           [{ label: 'Delete', cls: 'warn', fn: () => deleteTask(k.id) }], back);
       });
-      q('#kSub').addEventListener('click', () => { const v = read(); if (v.title) Store.putTask({ ...k, ...v }); editTask(null, { parents: [k.id], parent: k.id, acts: v.acts, a: v.a, timed: v.timed }, back); });
+      q('#kSub').addEventListener('click', () => { const v = read(); if (v.title) putTask({ ...k, ...v }); editTask(null, { parents: [k.id], parent: k.id, acts: v.acts, a: v.a, timed: v.timed }, back); });
     }
     q('form').addEventListener('submit', e => {
       e.preventDefault();
@@ -675,14 +825,14 @@ function editTask(id, preset, back) {
       const done = q('#kDone').checked;
       if (done && at > now() + 60000) { q('#kErr').textContent = 'The finish time is in the future.'; q('#kErr').hidden = false; return; }
       onCloseFn = null; closeSheet();
-      const saved = k ? Store.putTask({ ...k, ...v }) : addTask(v);
+      const saved = k ? putTask({ ...k, ...v }) : addTask(v);
       if (done && saved) tick(saved.id, at);
       if (back) back();
     });
   }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
 }
 
-function taskRow(t, depth, tt, hasKids, noSel) {
+function taskRow(t, depth, tt, hasKids, noSel, p) {
   const run = runList().find(r => r.k === t.id);
   const st = T.dueStatus(t, now());
   const meta = [];
@@ -693,7 +843,7 @@ function taskRow(t, depth, tt, hasKids, noSel) {
   if (t.timed) meta.push('⏱ ' + (spent ? T.fmtDur(spent) : 'timed'));
   if (t.note) meta.push('has details');
   const closed = ui.tclosed[t.id], sel = ui.ksel && !noSel;
-  return '<div class="task" style="--d:' + Math.min(depth, 6) + '" data-id="' + esc(t.id) + '"' + (sel ? ' aria-selected="' + ui.ksel.has(t.id) + '"' : '') + '>' +
+  return '<div class="task" style="--d:' + Math.min(depth, 6) + '" data-id="' + esc(t.id) + '"' + (p !== undefined ? ' data-k="k" data-p="' + esc(p) + '" data-d="' + depth + '"' : '') + (sel ? ' aria-selected="' + ui.ksel.has(t.id) + '"' : '') + '>' +
     (sel ? '<button type="button" class="tick ksel" data-do="ksel" data-id="' + esc(t.id) + '" aria-pressed="' + ui.ksel.has(t.id) + '" aria-label="Select “' + esc(t.title) + '”"><span class="box"></span></button>'
       : '<button type="button" class="tick" data-do="tick" data-id="' + esc(t.id) + '" aria-label="Mark “' + esc(t.title) + '” as done"><i></i></button>') +
     (hasKids ? '<button type="button" class="chev" data-do="tchev" data-id="' + esc(t.id) + '" aria-expanded="' + !closed + '" aria-label="Show subtasks">' + chevSVG + '</button>' : '') +
@@ -1346,6 +1496,7 @@ let rq = 0;
 function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; draw(); }); }
 Store.on(render);
 function draw() {
+  if (drag) return; // dragEnd draws
   drawSync();
   if (ui.view === 'track') { drawNow(); drawTree(); drawToday(); }
   else if (ui.view === 'groups') drawGroups();
@@ -1354,6 +1505,11 @@ function draw() {
   else if (ui.view === 'history') drawHist();
   else if (ui.view === 'totals') drawTotals();
   else drawData();
+  if (refocus) {
+    const r = refocus; refocus = null;
+    const el = [...document.querySelectorAll('#' + r.box + ' > [data-id]')].find(x => x.dataset.id === r.id && x.dataset.p === r.p);
+    if (el) (el.querySelector('.hit,.tb') || el).focus();
+  }
   if (detailsId && !$('modal').hidden) {
     if (!S.nodes.has(detailsId)) closeSheet();
     else { const sh = $('sheet'); const y = sh.scrollTop; sh.innerHTML = detailsHTML(detailsId); sh.scrollTop = y; }
@@ -1419,13 +1575,13 @@ function hiddenBy(a, seen) {
   const ps = parentsOf(a).map(x => S.nodes.get(x)).filter(Boolean);
   return ps.length > 0 && ps.every(p => hiddenBy(p, new Set(seen)));
 }
-function activityRow(a, d, ch, open, tot, runAct, runUp, openTasks, sub0) {
+function activityRow(a, d, ch, open, tot, runAct, runUp, openTasks, sub0, p) {
   const on = runAct.has(a.id), inside = !on && runUp.has(a.id) && !open, sel = ui.asel;
   const tt = tot.get(a.id) || 0;
   const sub = sub0 ? [sub0] : [];
   if (a.ps || a.pe) sub.push('Planned ' + (a.ps ? T.fmtDate(a.ps) : '…') + ' → ' + (a.pe ? T.fmtDate(a.pe) : '…'));
   if (openTasks.get(a.id)) sub.push(plural(openTasks.get(a.id), 'task'));
-  return '<div class="node' + (on ? ' on' : '') + (a.arch ? ' arch' : '') + '" data-id="' + esc(a.id) + '" style="--d:' + Math.min(d, 8) + '">' +
+  return '<div class="node' + (on ? ' on' : '') + (a.arch ? ' arch' : '') + '" data-id="' + esc(a.id) + '"' + (p !== undefined ? ' data-k="n" data-p="' + esc(p) + '" data-d="' + d + '"' : '') + ' style="--d:' + Math.min(d, 8) + '">' +
     (ch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
     (sel ? '<button type="button" class="hit" data-act="asel" aria-pressed="' + sel.has(a.id) + '"><span class="box"></span>' + ico(a)
       : '<button type="button" class="hit" data-act="go" title="' + (on ? 'Stop the timer' : 'Start the timer') + '">' + ico(a)) +
@@ -1464,7 +1620,7 @@ function drawTree() {
       if (!visible(a)) continue;
       const ch = (kids.get(a.id) || []).filter(visible);
       const open = q ? true : !!ui.open[a.id];
-      out.push(activityRow(a, d, ch.length, open, tot, runAct, runUp, openTasks));
+      out.push(activityRow(a, d, ch.length, open, tot, runAct, runUp, openTasks, '', p));
       if (open) walk(a.id, d + 1);
     }
   };
@@ -1540,8 +1696,8 @@ function bulkActs(w) {
   const n = list.length, what = plural(n, 'activity', 'activities');
   if (w === 'arch') {
     const to = !list.every(a => a.arch), before = list.map(a => ({ ...a }));
-    for (const a of list) Store.putNode({ ...a, arch: to });
-    toast(what + (to ? ' archived.' : ' unarchived.'), 'Undo', () => { for (const a of before) Store.putNode(a); toast('Undone.'); });
+    for (const a of list) putNode({ ...a, arch: to });
+    toast(what + (to ? ' archived.' : ' unarchived.'), 'Undo', () => { for (const a of before) putNode(a); toast('Undone.'); });
   } else if (w === 'move') {
     const bad = new Set(); for (const a of list) { bad.add(a.id); for (const d of T.descendants(a.id, kidsMap())) bad.add(d); }
     openSheet('<h3 id="sheetTitle">Move ' + esc(what) + '</h3><form novalidate><p class="hint">Sub-activities move with their activity.</p>' +
@@ -1551,9 +1707,9 @@ function bulkActs(w) {
         ev.preventDefault();
         const to = sh.querySelector('#mvTo').value || null, before = [];
         onCloseFn = null; closeSheet();
-        for (const a of list) { if (parentsOf(a).some(p => ids.has(p))) continue; before.push({ ...a }); Store.putNode({ ...withParents(a, to ? [to] : []), o: nextOrder(to) }); }
+        for (const a of list) { if (parentsOf(a).some(p => ids.has(p))) continue; before.push({ ...a }); putNode({ ...withParents(a, to ? [to] : []), o: nextOrder(to) }); }
         if (to) ui.open[to] = true;
-        toast(what + ' moved.', 'Undo', () => { for (const a of before) Store.putNode(a); toast('Moves undone.'); });
+        toast(what + ' moved.', 'Undo', () => { for (const a of before) putNode(a); toast('Moves undone.'); });
       });
     });
   } else if (w === 'del') {
@@ -1563,7 +1719,7 @@ function bulkActs(w) {
     const done = () => { ui.asel.clear(); };
     if (ses) confirmSheet('Delete ' + what + '?', 'They have ' + plural(ses, 'session') + ', and deleting them deletes those too. Archiving hides them and keeps their history.' + extra,
       [{ label: 'Delete with their sessions', cls: 'warn', fn: () => { for (const a of list) deleteNode(a.id, true); done(); toast(what + ' deleted.'); } },
-       { label: 'Archive instead', cls: 'pri', fn: () => { for (const a of list) Store.putNode({ ...a, arch: true }); toast(what + ' archived.'); } }]);
+       { label: 'Archive instead', cls: 'pri', fn: () => { for (const a of list) putNode({ ...a, arch: true }); toast(what + ' archived.'); } }]);
     else confirmSheet('Delete ' + what + '?', 'They have no sessions.' + extra, [{ label: 'Delete', cls: 'warn', fn: () => { for (const a of list) deleteNode(a.id, false); done(); toast(what + ' deleted.'); } }]);
   }
 }
@@ -1584,8 +1740,8 @@ function bulkTasks(w) {
         ev.preventDefault();
         const a = sh.querySelector('#mvTo').value || null, before = list.map(t => ({ ...t }));
         onCloseFn = null; closeSheet();
-        for (const t of list) Store.putTask({ ...t, a });
-        toast(what + ' moved.', 'Undo', () => { for (const t of before) Store.putTask(t); toast('Undone.'); });
+        for (const t of list) putTask({ ...t, a });
+        toast(what + ' moved.', 'Undo', () => { for (const t of before) putTask(t); toast('Undone.'); });
       });
     });
   } else if (w === 'dates') {
@@ -1598,8 +1754,8 @@ function bulkTasks(w) {
         if (ps && pe && pe < ps) { const er = sh.querySelector('#bdErr'); er.textContent = 'The end is before the start.'; er.hidden = false; return; }
         const before = list.map(t => ({ ...t }));
         onCloseFn = null; closeSheet();
-        for (const t of list) Store.putTask({ ...t, ps, pe });
-        toast('Dates set for ' + what + '.', 'Undo', () => { for (const t of before) Store.putTask(t); toast('Undone.'); });
+        for (const t of list) putTask({ ...t, ps, pe });
+        toast('Dates set for ' + what + '.', 'Undo', () => { for (const t of before) putTask(t); toast('Undone.'); });
       });
     });
   } else if (w === 'del') {
@@ -1608,7 +1764,7 @@ function bulkTasks(w) {
       const before = all.map(t => ({ ...t }));
       for (const t of list) deleteTask(t.id);
       ui.ksel.clear();
-      toast('Deleted ' + plural(before.length, 'task') + '.', 'Undo', () => { for (const t of before) Store.putTask(t); toast('Tasks restored.'); });
+      toast('Deleted ' + plural(before.length, 'task') + '.', 'Undo', () => { for (const t of before) putTask(t); toast('Tasks restored.'); });
     } }]);
   }
 }
@@ -1630,42 +1786,94 @@ function groupInfo(g, kids) {
   if (open) bits.push(plural(open, 'open task'));
   return bits.join(' · ');
 }
+// Groups tab: Projects, then Categories, then activities in no group. Groups open like folders, with their
+// activities inside. Something with several parents shows under each of them.
+const gShown = x => !(x.arch && !ui.arch) && !(isProject(x) && x.finished && !ui.fin);
+function groupKeys() { // every row of the Groups tab that has something inside (for “Open all”)
+  const kids = kidsMap(), keys = {};
+  const walk = (x, key, n) => { const ch = (kids.get(x.id) || []).filter(gShown); const k = key + '/' + x.id; if (ch.length && n < 4000) { keys[k] = true; for (const c of ch) n = walk(c, k, n + 1); } return n; };
+  let n = 0;
+  for (const x of projRoots().filter(gShown)) n = walk(x, 'p', n);
+  for (const x of catRoots().filter(gShown)) n = walk(x, 'c', n);
+  for (const x of (kids.get('') || []).filter(x => !isGroup(x) && gShown(x))) n = walk(x, 'l', n);
+  return keys;
+}
+function addNew(n) {
+  if (!guard()) return;
+  if (n === 'activity') editNode(null, { kind: 'activity' });
+  else if (n) editNode(null, { kind: 'group', nature: n });
+  else menuSheet('Add', [['A project', () => addNew('project')], ['A category', () => addNew('category')], ['An activity', () => addNew('activity')]]);
+}
 function drawGroups() {
   const box = $('gtree');
   for (const b of $('gKind').children) b.setAttribute('aria-pressed', String((ui.gk || '') === b.dataset.k));
-  $('gArch').checked = !!ui.arch; $('gFin').checked = !!ui.fin;
+  const nArch = nodes().filter(x => x.arch).length, nFin = nodes().filter(x => isProject(x) && x.finished).length;
+  $('gArch').setAttribute('aria-pressed', String(!!ui.arch)); $('gArch').innerHTML = 'Archived' + (nArch ? ' <span>' + nArch + '</span>' : '');
+  $('gFin').setAttribute('aria-pressed', String(!!ui.fin)); $('gFin').innerHTML = 'Finished' + (nFin ? ' <span>' + nFin + '</span>' : '');
+  const exp = ui.gexp || (ui.gexp = {});
+  $('gAll').textContent = Object.keys(exp).length ? 'Close all' : 'Open all';
   if (!S.ready) { box.innerHTML = ''; return; }
   const kids = kidsMap();
   const tot = totalsOnce(liveSessions(), T.weekStart(now()), now() + 1);
   const q = $('gfind').value.trim().toLowerCase();
   const kind = ui.gk || '';
-  const ok = g => isGroup(g) && !hiddenBy(g) && (!kind || (kind === 'project') === isProject(g));
-  const row = (g, d, ch, open, flat) => {
-    const tt = tot.get(g.id) || 0;
-    return '<div class="node grp' + (g.arch ? ' arch' : '') + (g.finished ? ' fin' : '') + '" data-id="' + esc(g.id) + '" style="--d:' + Math.min(d, 8) + '">' +
-      (ch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(g.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
-      '<button type="button" class="hit" data-act="det" title="Details, tasks and notes">' + ico(g) +
-      '<span class="nm">' + esc(g.name) + listNo(g) + ' ' + (isProject(g) ? '<span class="badge proj">Project</span>' + (g.finished ? ' <span class="badge fin">Finished</span>' : '') : '<span class="badge">Category</span>') +
-      '<small>' + esc((flat && parentsOf(g).some(x => S.nodes.has(x)) ? 'In ' + parentsOf(g).filter(x => S.nodes.has(x)).map(x => path(x).join(' › ')).join(' · ') + ' · ' : '') + groupInfo(g, kids)) + '</small></span>' +
+  const runAct = new Set(runList().filter(t => !t.k).map(t => t.a));
+  const openTasks = new Map(); for (const k of S.tasks.values()) for (const x of actsOf(k)) openTasks.set(x, (openTasks.get(x) || 0) + 1);
+  const inLine = x => { const ps = parentsOf(x).filter(y => S.nodes.has(y)); return ps.length ? 'In ' + ps.map(y => path(y).join(' › ')).join(' · ') : ''; };
+  const row = (x, d, p, key, nch, open, line) => {
+    const g = isGroup(x), tt = tot.get(x.id) || 0, on = !g && runAct.has(x.id);
+    const sub = line ? [line] : [];
+    if (g) sub.push(groupInfo(x, kids));
+    else { if (x.ps || x.pe) sub.push('Planned ' + (x.ps ? T.fmtDate(x.ps) : '…') + ' → ' + (x.pe ? T.fmtDate(x.pe) : '…')); if (openTasks.get(x.id)) sub.push(plural(openTasks.get(x.id), 'open task')); }
+    return '<div class="node ' + (g ? 'grp' : 'act') + (x.arch ? ' arch' : '') + (x.finished ? ' fin' : '') + (on ? ' on' : '') + '" data-id="' + esc(x.id) + '"' +
+      (p !== null ? ' data-k="n" data-p="' + esc(p) + '" data-d="' + d + '"' : '') + (key ? ' data-key="' + esc(key) + '"' : '') + ' style="--d:' + Math.min(d, 8) + '">' +
+      (nch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Close ' : 'Open ') + esc(x.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
+      '<button type="button" class="hit" data-act="det" title="Details, tasks and notes">' + ico(x) +
+      '<span class="nm">' + (on ? '<span class="dot" title="Running"></span>' : '') + esc(x.name) + listNo(x) +
+      (g ? ' ' + (isProject(x) ? '<span class="badge proj">Project</span>' + (x.finished ? ' <span class="badge fin">Finished</span>' : '') : '<span class="badge">Category</span>') : '') +
+      (x.arch ? ' <span class="badge">Archived</span>' : '') + (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</span>' +
       '<span class="td">' + (tt ? T.fmtDur(tt) : '') + '</span></button>' +
-      '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(g.name) + '">' + dotsSVG + '</button></div>';
+      '<button type="button" class="more" data-act="menu" aria-label="Options for ' + esc(x.name) + '">' + dotsSVG + '</button></div>';
   };
   const out = [];
-  if (q || kind) { // a flat list
-    for (const g of nodes().filter(ok).filter(g => !q || g.name.toLowerCase().includes(q)).sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')))) out.push(row(g, 0, 0, false, true));
-  } else {
-    const walk = (p, d) => {
-      for (const g of kids.get(p) || []) {
-        if (!ok(g)) continue;
-        const ch = (kids.get(g.id) || []).filter(ok);
-        const open = !(ui.gclosed && ui.gclosed[g.id]);
-        out.push(row(g, d, ch.length, open, false));
-        if (open) walk(g.id, d + 1);
-      }
-    };
-    walk('', 0);
+  let weekShown = false;
+  const head = (title, n, add, addLabel) => {
+    const h = '<div class="gsec"><span class="gst">' + title + '</span><span class="gsn">' + n + '</span>' +
+      (add ? '<button type="button" class="gadd" data-act="add" data-n="' + add + '" aria-label="' + addLabel + '" title="' + addLabel + '">+</button>' : '') +
+      (weekShown ? '' : '<span class="gsw">This week</span>') + '</div>';
+    weekShown = true; return h;
+  };
+  if (q) { // a flat list of what matches
+    const hits = nodes().filter(x => gShown(x) && (!kind ? true : kind === 'project' ? isProject(x) : isCat(x)) && x.name.toLowerCase().includes(q))
+      .sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')));
+    if (hits.length) out.push(head('Found', hits.length));
+    for (const x of hits) out.push(row(x, 0, null, '', 0, false, inLine(x)));
+    box.innerHTML = out.length ? out.join('') : '<p class="empty">Nothing matches “' + esc(q) + '”.</p>';
+    return;
   }
-  box.innerHTML = out.length ? out.join('') : '<p class="empty">' + (q ? 'No group matches “' + esc(q) + '”.' : kind === 'project' ? 'No projects yet.' : kind === 'category' ? 'No categories yet.' : 'No groups yet. Add a category or a project.') + '</p>';
+  if (!nodes().length) {
+    box.innerHTML = '<div class="gintro"><p>A <b>category</b> is a permanent area, like Cooking or Health. A <b>project</b> has a beginning and an end, and planned dates. Activities go inside them, and a group can hold other groups.</p>' +
+      '<div class="acts"><button type="button" class="btn pri" data-act="add" data-n="project">Add a project</button><button type="button" class="btn" data-act="add" data-n="category">Add a category</button></div></div>';
+    return;
+  }
+  const walk = (x, d, p, key, line) => {
+    const ch = (kids.get(x.id) || []).filter(gShown);
+    const k = key + '/' + x.id, open = ch.length > 0 && !!exp[k];
+    out.push(row(x, d, p, k, ch.length, open, line));
+    if (open) for (const c of ch) walk(c, d + 1, x.id, k);
+  };
+  const section = (sk, title, list, rootKey, add, addLabel, empty) => {
+    out.push(head(title, list.length, add, addLabel));
+    if (!list.length) out.push('<p class="gempty">' + empty + '</p>');
+    for (const x of list) walk(x, 0, rootKey, sk, inLine(x));
+  };
+  if (kind !== 'category') section('p', 'Projects', projRoots().filter(gShown), '#proj', 'project', 'Add a project', nFin && !ui.fin ? 'No open projects. Tap “Finished” above to see the finished ones.' : 'No projects yet.');
+  if (kind !== 'project') section('c', 'Categories', catRoots().filter(gShown), '#cat', 'category', 'Add a category', 'No categories yet.');
+  if (!kind) {
+    const loose = (kids.get('') || []).filter(x => !isGroup(x) && gShown(x));
+    if (loose.length) { out.push(head('Not in a group', loose.length, 'activity', 'Add an activity')); for (const x of loose) walk(x, 0, '', 'l'); }
+  }
+  box.innerHTML = out.join('');
 }
 
 function sesHTML(r, sel) {
@@ -1696,19 +1904,17 @@ function drawTasks() {
   const ids = new Set(open.map(t => t.id));
   const kids = new Map();
   for (const [p, l] of T.childrenMap(open)) kids.set(p, l.filter(t => ids.has(t.id)));
-  for (const l of kids.values()) l.sort((a, b) => (a.o || 0) - (b.o || 0));
   const tt = taskTime();
   const n = now();
-  const due = t => t.pe || t.ps || '9999';
   const sections = { overdue: [], today: [], later: [], none: [] };
   for (const t of kids.get('') || []) sections[T.dueStatus(t, n)].push(t);
-  sections.overdue.sort((a, b) => due(a).localeCompare(due(b))); sections.later.sort((a, b) => due(a).localeCompare(due(b)));
-  const rows = (t, d) => { const ch = kids.get(t.id) || []; return taskRow(t, d, tt, ch.length > 0) + (ch.length && !ui.tclosed[t.id] ? ch.map(c => rows(c, d + 1)).join('') : ''); };
+  // inside each section the tasks keep the order you give them (drag them, or Alt+↑/↓)
+  const rows = (t, d, p) => { const ch = kids.get(t.id) || []; return taskRow(t, d, tt, ch.length > 0, false, p) + (ch.length && !ui.tclosed[t.id] ? ch.map(c => rows(c, d + 1, t.id)).join('') : ''); };
   const names = { overdue: 'Overdue', today: 'Today', later: 'Coming up', none: 'No date' };
   let html = '';
   for (const k of ['overdue', 'today', 'later', 'none']) {
     if (!sections[k].length) continue;
-    html += '<div class="sec' + (k === 'overdue' ? ' over' : '') + '">' + names[k] + ' <span>' + sections[k].length + '</span></div>' + sections[k].map(t => rows(t, 0)).join('');
+    html += '<div class="sec' + (k === 'overdue' ? ' over' : '') + '">' + names[k] + ' <span>' + sections[k].length + '</span></div>' + sections[k].map(t => rows(t, 0, '')).join('');
   }
   $('tlist').innerHTML = html || '<p class="empty">' + (!S.ready ? 'Loading…' : filterIds ? 'No open tasks here.' : 'No open tasks. Add one above, written however you like.') + '</p>';
   if (ui.showDone) {
@@ -2016,21 +2222,23 @@ $('tree').addEventListener('click', e => {
   const id = b.closest('.node').dataset.id;
   if (b.dataset.act === 'chev') { ui.open[id] = !ui.open[id]; saveUI(); render(); }
   else if (b.dataset.act === 'go') toggleActivity(id);
-  else nodeMenu(id);
+  else nodeMenu(id, b.closest('.node'));
 });
 $('gtree').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  const id = b.closest('.node').dataset.id;
-  if (b.dataset.act === 'chev') { ui.gclosed = ui.gclosed || {}; ui.gclosed[id] = !ui.gclosed[id]; saveUI(); render(); }
+  if (b.dataset.act === 'add') { addNew(b.dataset.n); return; }
+  const row = b.closest('.node'), id = row.dataset.id;
+  if (b.dataset.act === 'chev') { const k = row.dataset.key, ex = ui.gexp || (ui.gexp = {}); if (ex[k]) delete ex[k]; else ex[k] = true; saveUI(); render(); }
   else if (b.dataset.act === 'det') showDetails(id);
-  else nodeMenu(id);
+  else nodeMenu(id, row);
 });
 $('gfind').addEventListener('input', render);
 $('gKind').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; ui.gk = b.dataset.k; saveUI(); render(); });
-$('addCat').addEventListener('click', () => { if (guard()) editNode(null, { kind: 'group', nature: 'category' }); });
-$('addProj').addEventListener('click', () => { if (guard()) editNode(null, { kind: 'group', nature: 'project' }); });
-$('gArch').addEventListener('change', e => { ui.arch = e.target.checked; $('showArch').checked = ui.arch; saveUI(); render(); });
-$('gFin').addEventListener('change', e => { ui.fin = e.target.checked; $('showFin').checked = ui.fin; saveUI(); render(); });
+$('gNew').addEventListener('click', () => addNew());
+$('gArch').addEventListener('click', () => { ui.arch = !ui.arch; $('showArch').checked = ui.arch; saveUI(); render(); });
+$('gFin').addEventListener('click', () => { ui.fin = !ui.fin; $('showFin').checked = ui.fin; saveUI(); render(); });
+$('gAll').addEventListener('click', () => { ui.gexp = Object.keys(ui.gexp || {}).length ? {} : groupKeys(); saveUI(); render(); });
+dragWire($('gtree')); dragWire($('tree')); dragWire($('tlist'));
 $('now').addEventListener('click', e => {
   const b = e.target.closest('[data-do]'); if (!b) return;
   const id = b.closest('.run').dataset.id;
