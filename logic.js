@@ -472,6 +472,24 @@
     return withLayout(x, e.layout);
   }
 
+  // something you deleted, kept in the Trash until you restore it or delete it forever (2.17)
+  const TRASH_KINDS = ['nodes', 'tasks', 'done', 'notes', 'sessions', 'tags', 'dbs', 'entries'];
+  function trash(x) {
+    const items = (Array.isArray(x.items) ? x.items : []).slice(0, 20000)
+      .filter(i => i && TRASH_KINDS.includes(i.k) && i.v && typeof i.v === 'object' && typeof i.v.id === 'string')
+      .map(i => ({ k: i.k, v: i.v }));
+    const ids = l => (Array.isArray(l) ? l : []).filter(a => typeof a === 'string').slice(0, 200).map(safeId);
+    const refs = (Array.isArray(x.refs) ? x.refs : []).slice(0, 5000)
+      .filter(r => r && TRASH_KINDS.includes(r.k) && typeof r.id === 'string' && ['parents', 'links', 'acts', 'tags', 'props'].includes(r.f))
+      .map(r => {
+        const o = { k: r.k, id: safeId(r.id), f: r.f, add: ids(r.add) };
+        if (Array.isArray(r.drop) && r.drop.length) o.drop = ids(r.drop);
+        if (r.f === 'props') o.props = (Array.isArray(r.props) ? r.props : []).slice(0, 150).map(propDef).filter(Boolean);
+        return o;
+      });
+    return { id: safeId(x.id), at: num(x.at) ?? 0, what: str(x.what, 40), label: str(x.label, 300), items, refs };
+  }
+
   /* ---------- formulas ---------- */
   // A safe formula language, like Notion's (formulas 2.0): prop("Name"), numbers, "text", true/false, [lists],
   // + - * / % ^, == != < > <= >=, and/or/not, functions such as if(), round(), dateBetween(), concat(),
@@ -986,6 +1004,6 @@
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
-    propsMap, propDef, dbdef, entry, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
+    propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

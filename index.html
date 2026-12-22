@@ -323,15 +323,27 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 @media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mut);font-size:13px}}
 </style>
 <section id="v-totals" class="view" hidden>
-  <div class="seg" id="tRange" role="group" aria-label="Period"></div>
+  <div class="rfilters">
+    <div class="seg" id="tRange" role="group" aria-label="Period"></div>
+    <div class="rstep" id="tStep"><button type="button" class="rarrow" id="tPrev" aria-label="The period before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b id="tLabel" aria-live="polite"></b><button type="button" class="rarrow" id="tNext" aria-label="The period after"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+    <div class="seg" id="tMetric" role="group" aria-label="What to count"><button type="button" data-m="time">Time</button><button type="button" data-m="tasks">Tasks done</button></div>
+  </div>
   <div id="tCustom" class="row" hidden>
     <label>From <input type="date" id="tFrom"></label>
     <label>To <input type="date" id="tTo"></label>
   </div>
-  <div id="tSum" class="sum"></div>
-  <div id="tTree"></div>
+  <nav class="rcrumbs" id="tCrumbs" aria-label="Where you are in the report"></nav>
+  <div id="tSum" class="rkpis"></div>
+  <section class="rcard" aria-labelledby="tChartTitle">
+    <div class="rhead"><h2 id="tChartTitle"></h2><div class="rtypes" id="tTypes" role="group" aria-label="Chart"></div></div>
+    <div id="tChart" class="rchart"></div>
+    <p class="hint" id="tNote" hidden></p>
+  </section>
+  <h2 class="rh2">In a table</h2>
+  <div id="tTable"></div>
   <h2 style="margin-top:34px">Projects</h2>
   <div id="projects"></div>
+  <div class="rtip" id="tTip" role="status" hidden></div>
 </section>
 
 <style>
@@ -354,6 +366,7 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 <section id="v-page" class="view" hidden>
   <div class="pgtop" id="pgTop"><button type="button" class="pgback" data-pg="back" aria-label="Back"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <nav class="pgcrumbs" id="pgCrumbs" aria-label="Where this page is"></nav>
+    <button type="button" class="pgmenu pgpanelb" id="pgPanelBtn" data-pg="panelbtn" aria-pressed="false" aria-label="Put the properties in a panel" title="Put the properties in a panel"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14.5 4.5v15" stroke="currentColor" stroke-width="1.8"/><path class="pf" d="M14.5 4.5h3.5a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5h-3.5z" fill="currentColor" opacity=".3"/></svg></button>
     <button type="button" class="pgmenu" data-pg="menu" aria-label="Page options"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button></div>
   <div id="pg"></div>
 </section>
@@ -1412,6 +1425,120 @@ select.natsel{position:absolute!important;width:1px!important;height:1px!importa
 #lyProps .lyrow{padding-left:14px}
 /* parents and children: a new subtask typed right under its parent in the Tasks table */
 input.dbin.dbsubin{display:block;width:min(440px,calc(100% - var(--sd,1) * 20px - 62px));margin:4px 0 4px calc(var(--sd,1) * 20px + 62px);min-height:34px;font-size:14px}
+/* Totals: the report */
+.rfilters{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:2px 0 10px}
+.rfilters .seg{margin:0}
+.rstep{display:flex;align-items:center;gap:4px}
+.rstep[hidden]{display:none}
+.rstep b{min-width:118px;text-align:center;font-size:15px}
+.rarrow{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--bg);display:grid;place-items:center;color:var(--ink)}
+.rarrow svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.rarrow:disabled{opacity:.35}
+.rcrumbs{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:6px 0 10px}
+.rcrumbs ol{display:flex;flex-wrap:wrap;align-items:center;gap:2px;list-style:none;margin:0;padding:0}
+.rcrumbs li{display:flex;align-items:center;gap:2px}
+.rcrumbs li>span{color:var(--mut);padding:0 2px}
+.rcrumbs li button{border:0;background:none;padding:4px 6px;border-radius:6px;font-size:15px;color:var(--sea2,var(--sea));font-weight:500}
+.rcrumbs li button:hover{background:var(--hover,var(--soft))}
+.rcrumbs li button[aria-current]{color:var(--ink);font-weight:700}
+.rkpis{display:flex;flex-wrap:wrap;gap:10px 30px;align-items:flex-end;margin:4px 0 16px}
+.rk{display:flex;flex-direction:column;gap:1px;min-width:0}
+.rk small{color:var(--mut);font-size:13px}
+.rkv{font-size:20px;font-weight:600}
+.rkv small{font-size:13px;font-weight:500}
+.rhero .big{font-size:44px;font-weight:650;line-height:1.05;letter-spacing:-.01em}
+.rcard{border:1px solid var(--line);border-radius:16px;padding:14px 16px 16px;margin:0 0 8px}
+.rhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:12px}
+.rhead h2{margin:0;font-size:17px}
+.rtypes{display:flex;gap:4px;flex-wrap:wrap}
+.rtypes button{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 9px;border-radius:8px;border:1px solid transparent;background:none;color:var(--mut);font-size:13px;font-weight:500}
+.rtypes button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rtypes button:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.rtypes button[aria-pressed=true]{border-color:var(--line);background:var(--soft);color:var(--ink)}
+.rchart{min-height:120px;position:relative}
+.rsvg{display:block;max-width:100%;height:auto;overflow:visible}
+.rsvg text{font-family:inherit}
+.rgrid{stroke:var(--line);stroke-width:1}
+.rtick{fill:var(--mut);font-size:11.5px;font-variant-numeric:tabular-nums}
+.rseg,.rslice,.rtile{cursor:pointer;transition:opacity .12s}
+.rslice{stroke:var(--bg);stroke-width:2}
+.rplot:hover .rseg{opacity:.92}
+.rseg:hover,.rslice:hover,.rslice:focus-visible,.rtile:hover rect,.rtile:focus-visible rect{filter:brightness(1.08)}
+.rslice:focus-visible,.rtile:focus-visible{outline:none;stroke:var(--ink);stroke-width:2.5}
+.rtile:focus-visible rect{stroke:var(--ink);stroke-width:2.5}
+[data-nodrill]{cursor:default}
+.rline{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.rarea{opacity:.12}
+.rdot{stroke:var(--bg);stroke-width:2}
+.rcross{fill:var(--ink);opacity:.06}
+.rcrossl{stroke:var(--mut);stroke-width:1}
+.rplot:focus-visible{outline:2px solid var(--focus);outline-offset:4px;border-radius:6px}
+.rin{font-size:12.5px;font-weight:600;pointer-events:none}
+.rctr{font-size:19px;font-weight:650;fill:var(--ink)}
+.rctr2{font-size:12px;fill:var(--mut)}
+.rhub{fill:var(--bg)}
+.rhub.up{cursor:pointer}
+.rhub.up:hover{fill:var(--soft)}
+.rtl{font-size:13px;font-weight:600;pointer-events:none}
+.rtv{font-size:12px;pointer-events:none;opacity:.9}
+.rround{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center}
+.rround .rlegend{flex:1 1 220px}
+.rlegend{display:flex;flex-direction:column;gap:2px;margin-top:10px}
+.rplot+.rlegend{flex-direction:row;flex-wrap:wrap;gap:4px 6px}
+.rlg{display:flex;align-items:center;gap:8px;border:0;background:none;padding:5px 8px;border-radius:8px;text-align:left;color:var(--ink);font-size:14px;min-height:32px}
+.rlg span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rplot+.rlegend .rlg span{flex:0 1 auto}
+.rlg b{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rlg small{color:var(--mut);font-variant-numeric:tabular-nums;min-width:38px;text-align:right}
+.rlg:not(.leaf):hover{background:var(--hover,var(--soft))}
+.rlg.leaf{cursor:default}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
+.rbars{display:flex;flex-direction:column;gap:2px}
+.rbb{display:grid;grid-template-columns:minmax(110px,34%) 1fr 22px;align-items:center;gap:10px;width:100%;border:0;background:none;padding:6px 6px;border-radius:8px;text-align:left;color:var(--ink);min-height:38px}
+.rbb:not(.leaf):hover{background:var(--hover,var(--soft))}
+.rbb.leaf{cursor:default}
+.rbn{display:flex;align-items:center;gap:8px;min-width:0;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rbnt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.rbt{display:flex;align-items:center;gap:8px;min-width:0}
+.rbt i{display:block;height:16px;min-width:2px;border-radius:0 4px 4px 0}
+.rbt b{font-weight:600;font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rgo svg{width:16px;height:16px;color:var(--mut)}
+.rdone{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:0 5px}
+.rcalw{overflow-x:auto;padding-bottom:4px}
+.rday{cursor:pointer}
+.rday:hover{stroke:var(--ink);stroke-width:1.5}
+.rscale{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mut);margin-top:8px}
+.rscale i{width:13px;height:13px;border-radius:3px;display:inline-block}
+.rhours{display:flex;gap:3px;flex-wrap:wrap}
+.rhour{height:46px;border-radius:5px;position:relative;cursor:default}
+.rhour small{position:absolute;bottom:-17px;left:0;font-size:11px;color:var(--mut)}
+.rhours+.rscale{margin-top:24px}
+.rtip{position:fixed;z-index:40;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.16);padding:8px 10px;font-size:13px;max-width:280px}
+.rtt{display:block;font-weight:600;font-size:12.5px;color:var(--mut);margin-bottom:4px}
+.rtr{display:flex;align-items:center;gap:7px;line-height:1.5}
+.rtr i{width:12px;height:3px;border-radius:2px;flex:none}
+.rtr strong{font-weight:700;font-variant-numeric:tabular-nums}
+.rtr span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rh2{margin:22px 0 8px;font-size:17px}
+.rtab{width:100%;border-collapse:collapse;font-size:14.5px}
+.rtab th,.rtab td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rtab thead th{font-size:12.5px;color:var(--mut);font-weight:600}
+.rtab th[scope=row],.rtab thead th:first-child{text-align:left;font-weight:500}
+.rtab tfoot th,.rtab tfoot td{font-weight:700;border-bottom:0}
+.rtn{display:inline-flex;align-items:center;gap:8px;white-space:normal}
+.rgo2 .btn svg{width:14px;height:14px}
+.rdn{font-size:11.5px;font-weight:600;pointer-events:none;fill-opacity:.85}
+.rcalw{color:var(--mut)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:600px){.rfilters #tRange{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none;padding-bottom:2px}.rfilters #tRange::-webkit-scrollbar{display:none}.rfilters #tRange button{flex:none}.rhero .big{font-size:38px}.rkpis{gap:8px 22px}.rtypes{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}.rtypes::-webkit-scrollbar{display:none}.rtypes button{flex:none}.rcard{padding:12px 10px}.rbb{grid-template-columns:minmax(90px,38%) 1fr 18px;gap:8px}.rstep b{min-width:96px}}
+/* the page's panel: a button to show or hide it */
+.pgpanelb[aria-pressed=true]{color:var(--sea2,var(--sea));background:var(--soft)}
+.pgpanelb .pf{opacity:0}
+.pgpanelb[aria-pressed=true] .pf{opacity:.35}
+.pglay.wide.shut .pgside{display:none}
+.pglay.two.wide.shut{grid-template-columns:minmax(0,1fr)}
+.lyall{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 0;padding:0 4px 0 14px}
+.lyall span:first-child{font-size:14px;color:var(--mut)}
 @media (min-width:900px){
   body.peek #v-page{position:fixed;top:0;right:0;bottom:0;width:min(660px,50vw);max-width:none;overflow-y:auto;z-index:40;background:var(--bg);border-left:1px solid var(--line);box-shadow:-14px 0 36px rgba(0,0,0,.14);padding:0 18px;margin:0}
 }

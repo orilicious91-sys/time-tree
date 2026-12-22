@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.15.0';
+const APP_VERSION = '2.16.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -16,7 +16,7 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'))
 
 /* ---------- screen state (remembered on this device) ---------- */
 const ui = { view: 'track', open: {}, topen: {}, tclosed: {}, arch: false, fin: false, hAct: '', hDays: 14, range: 'today', from: '', to: '',
-  tFilter: '', showDone: false, doneN: 40, nq: '', qAct: '', qTimed: false };
+  tFilter: '', showDone: false, doneN: 40, nq: '', qAct: '', qTimed: false, rscope: [], rchart: 'bars', rmetric: 'time', roff: 0 };
 try { Object.assign(ui, JSON.parse(localStorage.getItem('time-tree.ui') || '{}')); } catch (e) { /* defaults */ }
 ui.sel = null; ui.selLast = null; ui.asel = null; ui.ksel = null;
 ui.view = 'track'; ui.hDays = 14; ui.doneN = 40;
@@ -5371,6 +5371,21 @@ function arrange(parent, list) {
   for (const k of kids) if (!list.includes(k)) k.remove();
   list.forEach((n, i) => { if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null); });
 }
+// the button at the top of a page: shows or hides the panel; with nothing in it yet, puts every property there
+function pagePanelButton() {
+  const x = pageItem(pg.id); if (!x) return;
+  if (!pg.el.side.hidden) { ui.pgPanelShut = !ui.pgPanelShut; saveUI(); render(); return; }
+  if (allPropsTo(x, true)) { ui.pgPanelShut = false; saveUI(); toast('All the properties are in the panel now. “Customize page” in ⋯ changes what goes there.'); }
+}
+function allPropsTo(x, side) { // in the layout this page follows: its own, or the one of its kind
+  const dbId = dbIdOf(x), L = pageLay(x) || { order: [], side: [], pside: [] }, t = document.createElement('template');
+  t.innerHTML = pageProps(x);
+  const keys = [...t.content.querySelectorAll('.pgprop[data-pk]')].map(r => r.dataset.pk);
+  const nl = { order: L.order || [], side: L.side || [], pside: side ? [...new Set([...(L.pside || []), ...keys])] : (L.pside || []).filter(k => !keys.includes(k) && k !== 'b:inside' && k !== 'b:belongs-to') };
+  if (x.layout) { putAny(x, { layout: nl }); return true; }
+  if (!unlocked(dbId)) return false;
+  saveDb(dbId, { layout: nl }); return true;
+}
 function placePage(x, parts) {
   const E = pg.el, L = pageLay(x), side = new Set(L ? L.side : []);
   const keys = ['props', ...parts.map(p => p[0]), 'body'], order = layOrder(L, keys);
@@ -5386,6 +5401,8 @@ function placePage(x, parts) {
   $('v-page').classList.toggle('haspanel', has);
   const t = E.side.querySelector('.pgsidet'); t.setAttribute('aria-expanded', String(!shut));
   t.title = shut ? 'Show the panel' : 'Hide the panel';
+  const pb = $('pgPanelBtn');
+  if (pb) { pb.setAttribute('aria-pressed', String(has && !shut)); pb.setAttribute('aria-label', !has ? 'Put the properties in a panel' : shut ? 'Show the panel' : 'Hide the panel'); pb.title = pb.getAttribute('aria-label'); }
   fitPanel();
 }
 // beside the page when there's room for both, otherwise a box that folds at the top
@@ -5418,6 +5435,8 @@ function customizePage() {
     const ps = props();
     sh.querySelector('#lyProps').innerHTML = ps.length ? ps.map(([k, n]) => '<div class="lyrow"><span class="lyn">' + esc(n) + '</span>' + seg('data-lyq', k, n, pside.has(k)) + '</div>').join('') : '<p class="pgnone">This page has no properties.</p>';
     sh.querySelector('[data-ly="reset"]').hidden = scope === 'shared' && !(dbDef(dbId) || {}).layout;
+    const qs = [...sh.querySelectorAll('[data-lyq][data-to="side"]')], inSide = qs.filter(o => o.getAttribute('aria-pressed') === 'true').length;
+    for (const o of sh.querySelectorAll('[data-lyall]')) o.setAttribute('aria-pressed', String(qs.length > 0 && (o.dataset.lyall === 'side' ? inSide === qs.length : inSide === 0)));
   };
   // what the sheet shows is the layout: read it back and save it where it belongs
   const read = () => {
@@ -5435,7 +5454,7 @@ function customizePage() {
     '<div class="seg lyscope" role="group" aria-label="Which pages"><button type="button" data-scope="shared">All pages of ' + esc(kind) + '</button><button type="button" data-scope="own">Only this page</button></div>' +
     '<p class="hint lyhint"></p>' +
     '<h4 class="lyh">Order, and what goes in the panel</h4><p class="hint">Drag <span aria-hidden="true">⠿</span> to change the order. “Panel” puts it in the column on the right (at the top, folded, on a phone).</p>' +
-    '<div class="lylist" id="lyParts"></div><h4 class="lyh">Properties</h4><div class="lylist" id="lyProps"></div>' +
+    '<div class="lylist" id="lyParts"></div><h4 class="lyh">Properties</h4><div class="lyall"><span>Every property at once</span><span class="seg lyseg" role="group" aria-label="Where every property goes"><button type="button" data-lyall="main">Page</button><button type="button" data-lyall="side">Panel</button></span></div><div class="lylist" id="lyProps"></div>' +
     '<div class="btns"><button type="button" class="btn" data-ly="reset">Back to the usual layout</button><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
     draw();
     sh.addEventListener('click', e => {
@@ -5447,7 +5466,9 @@ function customizePage() {
         draw(); return;
       }
       const b = e.target.closest('[data-to]');
-      if (b) { for (const o of b.parentNode.children) o.setAttribute('aria-pressed', String(o === b)); save(read()); return; }
+      if (b) { for (const o of b.parentNode.children) o.setAttribute('aria-pressed', String(o === b)); save(read()); draw(); return; }
+      const all = e.target.closest('[data-lyall]');
+      if (all) { for (const o of $('sheet').querySelectorAll('[data-lyq]')) o.setAttribute('aria-pressed', String(o.dataset.to === all.dataset.lyall)); save(read()); draw(); return; }
       if (e.target.closest('[data-ly="reset"]')) { save(scope === 'own' ? { order: [], side: [], pside: [] } : null); draw(); }
     });
     // drag a row by its handle (mouse or finger), or move it with the arrow keys
@@ -5551,6 +5572,7 @@ function drawPage() {
     const L = pageLay(x), pside = psideOf(L), t = document.createElement('template');
     t.innerHTML = pageProps(x);
     E.propsS.replaceChildren(...[...t.content.querySelectorAll('.pgprop[data-pk]')].filter(r => pside.has(r.dataset.pk)));
+    if (E.propsS.childElementCount && !t.content.querySelector('.pgprop[data-pk]')) E.propsS.append(...t.content.children);
     E.props.replaceChildren(t.content);
     if (task) { planWire($('pg'), 'pgPs', 'Planned start', () => pageDates()); planWire($('pg'), 'pgPe', 'Due', () => pageDates()); }
     if (was) { const el = [...$('pg').querySelectorAll('.pgprops [data-pg], .pgprops [id]')].find(e => (e.dataset.pg || e.id) === was && (e.dataset.id || '') === wasId); if (el) el.focus({ preventScroll: true }); }
@@ -5612,6 +5634,7 @@ $('pgTop').addEventListener('click', e => {
   const d = b.dataset.pg;
   if (d === 'home' || d === 'back') pageBack();
   else if (d === 'open') { pageFlush(); openPage(b.dataset.id); }
+  else if (d === 'panelbtn') pagePanelButton();
   else if (d === 'menu') { const x = pageItem(pg.id); if (x) { menuFirst = [['Customize page', () => customizePage()]]; try { if (isTaskItem(x)) taskMenu(x.id); else if (isEntry(x)) entryMenu(x.id); else nodeMenu(x.id); } finally { menuFirst = null; } } }
   else if (d === 'opendb') { const x = pageItem(pg.id); if (x) { pageFlush(); openDb(dbIdOf(x)); } }
 });
@@ -6339,7 +6362,404 @@ function rangeBounds() {
     }
   }
 }
+/* ---------- Totals: an interactive report ---------- */
+// A period (step back and forth through earlier ones), time or tasks done, and a chart. Click anything to go inside:
+// groups → their groups and activities → an activity's tasks → a task's subtasks. Every chart has its table below.
+const REP_CHARTS = [['bars', 'Bars'], ['columns', 'Columns'], ['lines', 'Lines'], ['pie', 'Pie'], ['donut', 'Donut'], ['sunburst', 'Sunburst'], ['treemap', 'Treemap'], ['calendar', 'Calendar']];
+const REP_ICONS = {
+  bars: '<path d="M4 6h11M4 12h16M4 18h7"/>', columns: '<path d="M6 20v-8M12 20V5M18 20v-5"/>', lines: '<path d="M3 17l5-6 4 3 7-8"/>',
+  pie: '<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.4a9 9 0 0 1 5.6 5.6H15z"/>', donut: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/>',
+  sunburst: '<circle cx="12" cy="12" r="3"/><path d="M12 3a9 9 0 0 1 9 9M3 12a9 9 0 0 1 9-9M12 21a9 9 0 0 1-9-9M21 12a9 9 0 0 1-9 9"/>',
+  treemap: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M12 12h9"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>' };
+// tasks have no colour of their own: they take these, in a fixed order (by ID number), never by rank
+const REP_PAL = { light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'], dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'] };
+const hexRGB = h => { h = String(h).replace('#', ''); if (h.length === 3) h = h.replace(/./g, c => c + c); const n = parseInt(h.slice(0, 6), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgbHex = a => '#' + a.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+const cssHex = c => { const m = /rgba?\(([^)]+)\)/.exec(c || ''); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return p.length > 3 && p[3] === 0 ? null : rgbHex(p.slice(0, 3)); };
+const lum = h => { const [r, g, b] = hexRGB(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const mixHex = (a, b, p) => { const x = hexRGB(a), y = hexRGB(b); return rgbHex(x.map((v, i) => v * p + y[i] * (1 - p))); };
+const inkOn = h => lum(h) > 0.4 ? '#1a1a1a' : '#ffffff'; // text set inside a coloured fill
+function repTheme() {
+  const bg = cssHex(getComputedStyle($('v-totals')).backgroundColor) || cssHex(getComputedStyle(document.body).backgroundColor) || cssHex(getComputedStyle(document.documentElement).backgroundColor) || '#ffffff', dark = lum(bg) < 0.25;
+  return { bg, dark, pal: dark ? REP_PAL.dark : REP_PAL.light, other: dark ? '#6f6f6f' : '#b9b9b9', self: dark ? '#7d8a97' : '#8794a1' };
+}
+
+// the period, its name, and the period before it (to compare)
+function repPeriod() {
+  const n = now(), o = ui.roff || 0, M = (y, m) => new Date(y, m, 1).getTime();
+  const fmt = (ms, opt) => new Date(ms).toLocaleDateString([], opt);
+  let f, t, label;
+  switch (ui.range) {
+    case 'today': f = T.addDays(T.dayStart(n), o); t = T.addDays(f, 1);
+      label = o === 0 ? 'Today' : o === -1 ? 'Yesterday' : fmt(f, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); break;
+    case 'week': f = T.addDays(T.weekStart(n), 7 * o); t = T.addDays(f, 7);
+      label = o === 0 ? 'This week' : o === -1 ? 'Last week' : fmt(f, { day: 'numeric', month: 'short' }) + ' – ' + fmt(T.addDays(t, -1), { day: 'numeric', month: 'short', year: 'numeric' }); break;
+    case 'month': { const d = new Date(T.monthStart(n)); f = M(d.getFullYear(), d.getMonth() + o); const e = new Date(f); t = M(e.getFullYear(), e.getMonth() + 1); label = fmt(f, { month: 'long', year: 'numeric' }); break; }
+    case 'year': { const y = new Date(n).getFullYear() + o; f = M(y, 0); t = M(y + 1, 0); label = String(y); break; }
+    case 'all': { let m = n; for (const r of S.sessions.values()) if (r.s < m) m = r.s; for (const x of S.done.values()) if (x.done < m) m = x.done; for (const x of runList()) if (x.s < m) m = x.s;
+      f = T.dayStart(m); t = T.addDays(T.dayStart(n), 1); label = 'All time'; break; }
+    default: {
+      let a = T.dateMs(ui.from), b = T.dateMs(ui.to);
+      if (!Number.isFinite(a)) a = T.monthStart(n); if (!Number.isFinite(b)) b = T.dayStart(n); if (b < a) [a, b] = [b, a];
+      f = a; t = T.addDays(b, 1); label = a === b ? fmt(a, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : fmt(a, { day: 'numeric', month: 'short' }) + ' – ' + fmt(b, { day: 'numeric', month: 'short', year: 'numeric' });
+    }
+  }
+  const days = Math.max(1, Math.round((t - f) / T.DAY));
+  let pf = null, pt = null, before = '';
+  if (ui.range === 'month') { const d = new Date(f); pf = M(d.getFullYear(), d.getMonth() - 1); pt = f; before = o === 0 ? 'last month' : 'the month before'; }
+  else if (ui.range === 'year') { pf = M(new Date(f).getFullYear() - 1, 0); pt = f; before = o === 0 ? 'last year' : 'the year before'; }
+  else if (ui.range !== 'all') { pf = T.addDays(f, -days); pt = f; before = ui.range === 'today' ? (o === 0 ? 'yesterday' : 'the day before') : ui.range === 'week' ? (o === 0 ? 'last week' : 'the week before') : 'the ' + plural(days, 'day') + ' before'; }
+  return { f, t, label, pf, pt, before, steps: ui.range !== 'all' && ui.range !== 'custom', elapsed: Math.max(1, Math.ceil((Math.min(t, n) - f) / T.DAY)) };
+}
+
+// what happened in the period: time records (sessions, and timers still running) or tasks done
+function repRecs(f, t, tasks) {
+  const out = [];
+  if (tasks) { for (const x of S.done.values()) if (x.done >= f && x.done < t) out.push({ acts: actsOf(x).filter(a => S.nodes.has(a)), k: x.id, s: x.done, e: x.done, v: 1, n: 0 }); return out; }
+  for (const r of [...S.sessions.values(), ...runList().map(x => ({ a: x.a, k: x.k, s: x.s, e: Math.max(now(), x.s) }))]) {
+    const v = Math.min(r.e, t) - Math.max(r.s, f);
+    if (v > 0) out.push({ acts: sesActs(r).filter(a => S.nodes.has(a)), k: r.k || null, s: r.s, e: r.e, v, n: 1 });
+  }
+  return out;
+}
+function repCtx() {
+  const kids = kidsMap(), anc = new Map(), tanc = new Map(), roots = new Set((kids.get('') || []).map(x => x.id));
+  const taskOf = id => S.tasks.get(id) || S.done.get(id);
+  const ancOf = id => {
+    let s = anc.get(id); if (s) return s;
+    s = new Set(); anc.set(id, s);
+    const q = parentsOf(S.nodes.get(id)).slice();
+    while (q.length) { const p = q.pop(); if (!S.nodes.has(p) || s.has(p)) continue; s.add(p); q.push(...parentsOf(S.nodes.get(p))); }
+    return s;
+  };
+  const tps = id => { const t = taskOf(id); return t ? taskParentIds(t) : []; };
+  const tAncOf = id => {
+    let s = tanc.get(id); if (s) return s;
+    s = new Set(); tanc.set(id, s);
+    const q = tps(id).slice();
+    while (q.length) { const p = q.pop(); if (s.has(p)) continue; s.add(p); q.push(...tps(p)); }
+    return s;
+  };
+  const rootTask = id => { let x = id; const seen = new Set([x]); for (;;) { const p = tps(x)[0]; if (!p || seen.has(p)) return x; seen.add(p); x = p; } };
+  const toward = (K, k) => { // the direct subtask of K on the way up from k
+    const q = [k], seen = new Set([k]);
+    while (q.length) { const x = q.shift(); for (const p of tps(x)) { if (p === K) return x; if (!seen.has(p)) { seen.add(p); q.push(p); } } }
+    return null;
+  };
+  return { kids, roots, taskOf, ancOf, tAncOf, rootTask, toward };
+}
+// which parts of the scope a record counts for (a record can count for two, when an activity has two parents)
+function repKeys(C, scope, r) {
+  if (!scope) {
+    if (!r.acts.length) return ['none'];
+    const ks = new Set();
+    for (const a of r.acts) { if (C.roots.has(a)) ks.add(a); for (const p of C.ancOf(a)) if (C.roots.has(p)) ks.add(p); }
+    return ks.size ? [...ks] : ['none'];
+  }
+  if (scope.startsWith('k:')) {
+    const K = scope.slice(2);
+    if (!r.k) return [];
+    if (r.k === K) return ['self'];
+    const c = C.toward(K, r.k); return c ? ['k:' + c] : [];
+  }
+  const ks = new Set(), kids = C.kids.get(scope) || [];
+  for (const a of r.acts) {
+    if (a === scope) ks.add(r.k ? 'k:' + C.rootTask(r.k) : 'self');
+    else if (C.ancOf(a).has(scope)) for (const c of kids) if (c.id === a || C.ancOf(a).has(c.id)) ks.add(c.id);
+  }
+  return [...ks];
+}
+function repItems(C, scope, recs) {
+  const m = new Map(); let total = 0, count = 0;
+  for (const r of recs) {
+    const ks = repKeys(C, scope, r); if (!ks.length) continue;
+    total += r.v; count += r.n;
+    for (const k of ks) { const x = m.get(k); if (x) { x.v += r.v; x.n += r.n; } else m.set(k, { v: r.v, n: r.n }); }
+  }
+  return { m, total, count };
+}
+const repName = (C, key) => !key ? 'Everything' : key.startsWith('k:') ? ((C.taskOf(key.slice(2)) || {}).title || 'Deleted task') : (S.nodes.get(key) || {}).name || 'Deleted item';
+function repScope(C) {
+  const st = Array.isArray(ui.rscope) ? ui.rscope : [];
+  let i = 0;
+  for (; i < st.length; i++) { const k = st[i]; if (typeof k !== 'string' || (k.startsWith('k:') ? !C.taskOf(k.slice(2)) : !S.nodes.has(k))) break; }
+  if (i < st.length || !Array.isArray(ui.rscope)) ui.rscope = st.slice(0, i);
+  return ui.rscope.length ? ui.rscope[ui.rscope.length - 1] : '';
+}
+
+function repModel() {
+  const P = repPeriod(), C = repCtx(), scope = repScope(C), time = ui.rmetric !== 'tasks', TH = repTheme();
+  const tRecs = repRecs(P.f, P.t, false), dRecs = repRecs(P.f, P.t, true), recs = time ? tRecs : dRecs;
+  const A = repItems(C, scope, recs), At = time ? A : repItems(C, scope, tRecs), Ad = time ? repItems(C, scope, dRecs) : A;
+  const prev = P.pf == null ? null : repItems(C, scope, repRecs(P.pf, P.pt, !time)).total;
+  // a task keeps its colour: its place among the tasks of the same parent, by ID number
+  const sib = scope.startsWith('k:') ? [...S.tasks.values(), ...S.done.values()].filter(t => taskParentIds(t).includes(scope.slice(2)))
+    : scope ? [...S.tasks.values(), ...S.done.values()].filter(t => actsOf(t).includes(scope) && !taskParentIds(t).length) : [];
+  sib.sort((a, b) => (a.no || 0) - (b.no || 0) || (a.created || 0) - (b.created || 0));
+  const slot = new Map(sib.map((t, i) => ['k:' + t.id, i % 8]));
+  const drillMemo = new Map(), all = [...tRecs, ...dRecs];
+  const drill = k => {
+    if (k === 'self' || k === 'none' || k === 'other') return false;
+    if (!drillMemo.has(k)) { const s = repItems(C, k, all); drillMemo.set(k, [...s.m.keys()].some(x => x !== 'self')); }
+    return drillMemo.get(k);
+  };
+  const meta = k => {
+    if (k === 'other') return { name: 'Other', color: TH.other, drill: false };
+    if (k === 'none') return { name: 'No activity', color: TH.self, drill: false };
+    if (k === 'self') return { name: scope.startsWith('k:') ? 'On the task itself' : 'Directly on ' + repName(C, scope), color: TH.self, drill: false };
+    if (k.startsWith('k:')) { const t = C.taskOf(k.slice(2)); return { name: t ? t.title || 'Untitled task' : 'Deleted task', color: TH.pal[slot.has(k) ? slot.get(k) : Math.abs([...k].reduce((h, c) => h * 31 + c.charCodeAt(0) | 0, 7)) % 8], drill: drill(k), task: t, done: t && S.done.has(t.id) }; }
+    const n = S.nodes.get(k); return { name: n ? n.name : 'Deleted item', color: n ? T.safeColor(n.color) : TH.other, drill: drill(k), node: n };
+  };
+  const keys = [...A.m.keys()].sort((a, b) => A.m.get(b).v - A.m.get(a).v);
+  return { P, C, scope, time, TH, tRecs, dRecs, recs, A, At, Ad, prev, keys, meta, drill };
+}
+const repVal = (M, v) => M.time ? T.fmtDur(v) : String(Math.round(v));
+const repPct = (v, tot) => tot ? (v / tot * 100 >= 10 ? Math.round(v / tot * 100) : Math.round(v / tot * 1000) / 10) + '%' : '—';
+// the biggest parts, and the rest folded into “Other”
+function repTop(M, n) {
+  const top = M.keys.slice(0, n), rest = M.keys.slice(n);
+  const items = top.map(k => ({ k, v: M.A.m.get(k).v, ...M.meta(k) }));
+  if (rest.length) items.push({ k: 'other', v: rest.reduce((a, k) => a + M.A.m.get(k).v, 0), ...M.meta('other'), more: rest.length });
+  return items;
+}
+
+/* time buckets for the charts over time */
+function repBuckets(f, t) {
+  const len = t - f, D = T.DAY, list = [];
+  const unit = len <= D + 3600e3 ? 'hour' : len <= 35 * D ? 'day' : len <= 200 * D ? 'week' : len <= 4 * 366 * D ? 'month' : 'year';
+  const next = s => { const d = new Date(s); return unit === 'hour' ? s + 3600e3 : unit === 'day' ? T.addDays(s, 1) : unit === 'week' ? T.addDays(s, 7) : unit === 'month' ? new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() : new Date(d.getFullYear() + 1, 0, 1).getTime(); };
+  let s = unit === 'week' ? T.weekStart(f) : unit === 'month' ? T.monthStart(f) : unit === 'year' ? T.yearStart(f) : f;
+  const years = new Date(f).getFullYear() !== new Date(t - 1).getFullYear();
+  while (s < t && list.length < 400) {
+    const e = next(s), d = new Date(s);
+    const short = unit === 'hour' ? pad2(d.getHours()) : unit === 'day' ? String(d.getDate()) : unit === 'week' ? d.toLocaleDateString([], { day: 'numeric', month: 'short' })
+      : unit === 'month' ? d.toLocaleDateString([], years ? { month: 'short', year: '2-digit' } : { month: 'short' }) : String(d.getFullYear());
+    const long = unit === 'hour' ? pad2(d.getHours()) + ':00 – ' + pad2((d.getHours() + 1) % 24) + ':00' : unit === 'day' ? d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })
+      : unit === 'week' ? 'Week of ' + d.toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' }) : unit === 'month' ? d.toLocaleDateString([], { month: 'long', year: 'numeric' }) : String(d.getFullYear());
+    list.push({ s: Math.max(s, f), e: Math.min(e, t), short, long }); s = e;
+  }
+  return { unit, list };
+}
+const pad2 = n => String(n).padStart(2, '0');
+// adds a record to the buckets it covers (a time record is shared out by the time in each; a task done is a point)
+function repSpread(B, r, f, t, add) {
+  const L = B.list, s = Math.max(r.s, f), e = r.n ? Math.min(r.e, t) : r.s;
+  let lo = 0, hi = L.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (L[m].e <= s) lo = m + 1; else hi = m; }
+  if (!r.n) { if (L[lo] && s >= L[lo].s && s < L[lo].e) add(lo, r.v); return; }
+  for (let i = lo; i < L.length && L[i].s < e; i++) { const v = Math.min(e, L[i].e) - Math.max(s, L[i].s); if (v > 0) add(i, v); }
+}
+function repSeries(M, n) {
+  const B = repBuckets(M.P.f, M.P.t), items = repTop(M, n), idx = new Map(items.map((x, i) => [x.k, i]));
+  const vals = items.map(() => new Float64Array(B.list.length)), totals = new Float64Array(B.list.length), oi = idx.get('other');
+  for (const r of M.recs) {
+    const ks = repKeys(M.C, M.scope, r); if (!ks.length) continue;
+    const into = new Set(ks.map(k => idx.has(k) ? idx.get(k) : oi).filter(i => i != null));
+    repSpread(B, r, M.P.f, M.P.t, (b, v) => { totals[b] += v; for (const i of into) vals[i][b] += v; });
+  }
+  return { B, items: items.map((x, i) => ({ ...x, vals: vals[i] })), totals };
+}
+// round ticks for an axis of time or of counts
+function repTicks(max, time) {
+  const H = 3600e3, steps = time ? [60e3, 5 * 60e3, 10 * 60e3, 15 * 60e3, 30 * 60e3, H, 2 * H, 3 * H, 4 * H, 6 * H, 12 * H, 24 * H, 48 * H, 120 * H, 240 * H, 480 * H, 1200 * H, 2400 * H]
+    : [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+  let step = steps.find(s => max / s <= 5); if (!step) step = steps[steps.length - 1] * Math.ceil(max / steps[steps.length - 1] / 5);
+  const top = Math.max(step, Math.ceil(max / step) * step), out = [];
+  for (let v = 0; v <= top + 1e-9; v += step) out.push(v);
+  return { top, ticks: out };
+}
+const repTick = (v, time) => !time ? String(v) : v === 0 ? '0' : v >= 3600e3 ? Math.round(v / 3600e3 * 10) / 10 + 'h' : Math.round(v / 60e3) + 'm';
+
+/* ---------- the charts ---------- */
+const markAttrs = (M, it, label) => ' data-k="' + esc(it.k) + '" tabindex="0" role="' + (it.drill ? 'button' : 'img') + '" aria-label="' + esc(label) + '"' + (it.drill ? '' : ' data-nodrill="1"');
+const itemLabel2 = (M, it) => it.name + ': ' + repVal(M, it.v) + ', ' + repPct(it.v, M.A.total) + (it.drill ? '. Opens what’s inside.' : '');
+function repBars(M) {
+  const items = M.keys.map(k => ({ k, v: M.A.m.get(k).v, ...M.meta(k) })), max = items.reduce((a, x) => Math.max(a, x.v), 0) || 1;
+  return '<div class="rbars" role="list">' + items.map(it => '<div class="rbar" role="listitem"><button type="button" class="rbb' + (it.drill ? '' : ' leaf') + '" data-k="' + esc(it.k) + '"' + (it.drill ? '' : ' data-nodrill="1"') + ' aria-label="' + esc(itemLabel2(M, it)) + '">' +
+    '<span class="rbn"><i class="sw" style="background:' + it.color + '"></i><span class="rbnt">' + esc(it.name) + '</span>' + (it.done ? ' <small class="rdone">done</small>' : '') + '</span>' +
+    '<span class="rbt"><i style="width:calc((100% - 92px) * ' + (it.v / max).toFixed(4) + ');background:' + it.color + '"></i><b>' + repVal(M, it.v) + '</b></span>' +
+    '<span class="rgo" aria-hidden="true">' + (it.drill ? chevSVG : '') + '</span></button></div>').join('') + '</div>';
+}
+function repAxis(M, W, H, ml, mt, pw, ph, top, ticks, B) {
+  let h = '';
+  for (const v of ticks) { const y = mt + ph - v / top * ph; h += '<line class="rgrid" x1="' + ml + '" x2="' + (ml + pw) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '"/><text class="rtick" x="' + (ml - 6) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end">' + repTick(v, M.time) + '</text>'; }
+  const slotW = pw / B.list.length, every = Math.max(1, Math.ceil(38 / slotW));
+  B.list.forEach((b, i) => { if (i % every === 0) h += '<text class="rtick" x="' + (ml + slotW * (i + 0.5)).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(b.short) + '</text>'; });
+  return h;
+}
+function repColumns(M, W) {
+  const S0 = repSeries(M, 7), B = S0.B, nb = B.list.length, H = 260, ml = 46, mr = 8, mt = 10, mb = 26, pw = W - ml - mr, ph = H - mt - mb;
+  let max = 0; for (let b = 0; b < nb; b++) max = Math.max(max, S0.items.reduce((a, it) => a + it.vals[b], 0));
+  const { top, ticks } = repTicks(max || (M.time ? 3600e3 : 1), M.time), slotW = pw / nb, cw = Math.min(24, Math.max(2, slotW * 0.64));
+  let h = repAxis(M, W, H, ml, mt, pw, ph, top, ticks, B);
+  for (let b = 0; b < nb; b++) {
+    let y = mt + ph; const x = ml + slotW * b + (slotW - cw) / 2;
+    const segs = S0.items.map((it, i) => ({ it, v: it.vals[b] })).filter(s => s.v > 0), last = segs.length - 1;
+    segs.forEach((s, j) => {
+      const hh = s.v / top * ph, g = j < last ? Math.min(2, hh / 2) : 0, y0 = y - hh, r = j === last ? Math.min(4, cw / 2, hh) : 0;
+      const hgt = Math.max(0.5, hh - g);
+      h += '<path class="rseg" data-k="' + esc(s.it.k) + '" d="M' + x.toFixed(1) + ' ' + (y0 + hgt).toFixed(1) + 'V' + (y0 + r).toFixed(1) + (r ? 'Q' + x.toFixed(1) + ' ' + y0.toFixed(1) + ' ' + (x + r).toFixed(1) + ' ' + y0.toFixed(1) + 'H' + (x + cw - r).toFixed(1) + 'Q' + (x + cw).toFixed(1) + ' ' + y0.toFixed(1) + ' ' + (x + cw).toFixed(1) + ' ' + (y0 + r).toFixed(1) : 'H' + (x + cw).toFixed(1)) +
+        'V' + (y0 + hgt).toFixed(1) + 'Z" fill="' + s.it.color + '"/>';
+      y = y0;
+    });
+  }
+  h += '<rect class="rcross" x="0" y="' + mt + '" width="' + slotW.toFixed(1) + '" height="' + ph + '" hidden/>';
+  return { html: '<svg class="rsvg rplot" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" tabindex="0" role="img" aria-label="' + esc((M.time ? 'Time' : 'Tasks done') + ' by ' + B.unit + ', stacked by part. Use the arrow keys to read each ' + B.unit + '.') + '" data-plot="columns" data-ml="' + ml + '" data-sw="' + slotW + '">' + h + '</svg>' + repLegend(M, S0.items), S0 };
+}
+function repLines(M, W) {
+  const S0 = repSeries(M, 5), B = S0.B, nb = B.list.length, H = 260, ml = 46, mr = 12, mt = 12, mb = 26, pw = W - ml - mr, ph = H - mt - mb;
+  const single = S0.items.length <= 1, lines = single ? [{ k: S0.items[0] ? S0.items[0].k : 'all', name: S0.items[0] ? S0.items[0].name : 'Total', color: S0.items[0] ? S0.items[0].color : M.TH.self, vals: S0.totals }] : S0.items;
+  const max = lines.reduce((m, l) => Math.max(m, ...l.vals), 0), { top, ticks } = repTicks(max || (M.time ? 3600e3 : 1), M.time), slotW = pw / nb;
+  const X = i => ml + slotW * (i + 0.5), Y = v => mt + ph - v / top * ph;
+  let h = repAxis(M, W, H, ml, mt, pw, ph, top, ticks, B);
+  for (const l of lines) {
+    const pts = [...l.vals].map((v, i) => X(i).toFixed(1) + ' ' + Y(v).toFixed(1));
+    if (single) h += '<path class="rarea" d="M' + X(0).toFixed(1) + ' ' + Y(0).toFixed(1) + 'L' + pts.join('L') + 'L' + X(nb - 1).toFixed(1) + ' ' + Y(0).toFixed(1) + 'Z" fill="' + l.color + '"/>';
+    h += '<path class="rline" d="M' + pts.join('L') + '" stroke="' + l.color + '"/>';
+    const lv = l.vals[nb - 1]; h += '<circle class="rdot" cx="' + X(nb - 1).toFixed(1) + '" cy="' + Y(lv).toFixed(1) + '" r="4" fill="' + l.color + '"/>';
+  }
+  h += '<line class="rcrossl" x1="0" x2="0" y1="' + mt + '" y2="' + (mt + ph) + '" hidden/>';
+  return { html: '<svg class="rsvg rplot" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" tabindex="0" role="img" aria-label="' + esc((M.time ? 'Time' : 'Tasks done') + ' by ' + B.unit + '. Use the arrow keys to read each ' + B.unit + '.') + '" data-plot="lines" data-ml="' + ml + '" data-sw="' + slotW + '">' + h + '</svg>' + (single ? '' : repLegend(M, S0.items)), S0: single ? { ...S0, items: lines } : S0 };
+}
+function repLegend(M, items, sum) {
+  const of = sum || M.A.total;
+  return '<div class="rlegend" role="list">' + items.map(it => '<button type="button" class="rlg' + (it.drill ? '' : ' leaf') + '" role="listitem" data-k="' + esc(it.k) + '"' + (it.drill ? '' : ' data-nodrill="1"') + ' aria-label="' + esc(itemLabel2(M, it)) + '"><i class="sw" style="background:' + it.color + '"></i><span>' + esc(it.name) + (it.more ? ' (' + it.more + ' more)' : '') + '</span><b>' + repVal(M, it.v) + '</b><small>' + repPct(it.v, of) + '</small></button>').join('') + '</div>';
+}
+const arcPath = (cx, cy, r0, r1, a0, a1) => {
+  if (a1 - a0 >= Math.PI * 2 - 1e-6) { // a whole ring
+    const m = a0 + Math.PI;
+    return arcPath(cx, cy, r0, r1, a0, m) + arcPath(cx, cy, r0, r1, m, a1);
+  }
+  const p = (r, a) => (cx + r * Math.cos(a)).toFixed(2) + ' ' + (cy + r * Math.sin(a)).toFixed(2), big = a1 - a0 > Math.PI ? 1 : 0;
+  return 'M' + p(r1, a0) + 'A' + r1 + ' ' + r1 + ' 0 ' + big + ' 1 ' + p(r1, a1) + (r0 > 0 ? 'L' + p(r0, a1) + 'A' + r0 + ' ' + r0 + ' 0 ' + big + ' 0 ' + p(r0, a0) : 'L' + cx + ' ' + cy) + 'Z';
+};
+function repPie(M, W, donut) {
+  const items = repTop(M, 7), sum = items.reduce((a, x) => a + x.v, 0) || 1, D = Math.min(W, 300), R = D / 2 - 4, c = D / 2, r0 = donut ? R * 0.6 : 0;
+  let a = -Math.PI / 2, h = '';
+  for (const it of items) {
+    const a1 = a + it.v / sum * Math.PI * 2;
+    h += '<path class="rslice" d="' + arcPath(c, c, r0, R, a, a1) + '" fill="' + it.color + '"' + markAttrs(M, it, itemLabel2(M, it)) + '/>';
+    if (it.v / sum >= 0.07) { const am = (a + a1) / 2, rr = donut ? (r0 + R) / 2 : R * 0.64, hex = it.color.startsWith('#') ? it.color : M.TH.other;
+      h += '<text class="rin" x="' + (c + rr * Math.cos(am)).toFixed(1) + '" y="' + (c + rr * Math.sin(am) + 4).toFixed(1) + '" text-anchor="middle" fill="' + inkOn(hex) + '">' + Math.round(it.v / sum * 100) + '%</text>'; }
+    a = a1;
+  }
+  if (donut) h += '<text class="rctr" x="' + c + '" y="' + (c - 2) + '" text-anchor="middle">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 18) + '" text-anchor="middle">' + (M.time ? 'in total' : 'tasks done') + '</text>';
+  return { html: '<div class="rround"><svg class="rsvg" viewBox="0 0 ' + D + ' ' + D + '" width="' + D + '" height="' + D + '" role="group" aria-label="' + (donut ? 'Donut' : 'Pie') + ' chart">' + h + '</svg>' + repLegend(M, items, sum) + '</div>', sum };
+}
+function repSunburst(M, W) {
+  const items = repTop(M, 10), sum = items.reduce((a, x) => a + x.v, 0) || 1, D = Math.min(W, 340), R = D / 2 - 4, c = D / 2, r0 = R * 0.3, r1 = R * 0.66;
+  let a = -Math.PI / 2, h = '';
+  for (const it of items) {
+    const a1 = a + it.v / sum * Math.PI * 2, hex = it.color.startsWith('#') ? it.color : M.TH.other;
+    h += '<path class="rslice" d="' + arcPath(c, c, r0, r1, a, a1) + '" fill="' + it.color + '"' + markAttrs(M, it, itemLabel2(M, it)) + '/>';
+    if (it.drill && a1 - a > 0.02) { // the next level, in the outer ring
+      const sub = repItems(M.C, it.k, M.recs), ks = [...sub.m.keys()].sort((x, y) => sub.m.get(y).v - sub.m.get(x).v), ss = ks.reduce((s, k) => s + sub.m.get(k).v, 0) || 1;
+      let b = a;
+      ks.forEach((k, j) => {
+        const v = sub.m.get(k).v, b1 = b + v / ss * (a1 - a), n = S.nodes.get(k);
+        const col = n ? T.safeColor(n.color) : mixHex(hex, M.TH.bg, j % 2 ? 0.55 : 0.75);
+        const nm = k === 'self' ? 'Directly on ' + it.name : k.startsWith('k:') ? ((M.C.taskOf(k.slice(2)) || {}).title || 'Task') : n ? n.name : '';
+        h += '<path class="rslice rout" d="' + arcPath(c, c, r1, R, b, b1) + '" fill="' + col + '" data-k="' + esc(it.k) + '" data-sub="' + esc(nm) + '" data-sv="' + v + '" role="img" aria-label="' + esc(nm + ' (in ' + it.name + '): ' + repVal(M, v)) + '"/>';
+        b = b1;
+      });
+    }
+    a = a1;
+  }
+  const up = M.scope ? ' data-up="' + (ui.rscope.length - 2) + '" tabindex="0" role="button" aria-label="Back up to ' + esc(ui.rscope.length > 1 ? repName(M.C, ui.rscope[ui.rscope.length - 2]) : 'everything') + '"' : '';
+  h += '<circle class="rhub' + (M.scope ? ' up' : '') + '" cx="' + c + '" cy="' + c + '" r="' + (r0 - 3).toFixed(1) + '"' + up + '/>' +
+    '<text class="rctr" x="' + c + '" y="' + (c - 1) + '" text-anchor="middle" pointer-events="none">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 16) + '" text-anchor="middle" pointer-events="none">' + (M.scope ? '↑ back' : M.time ? 'in total' : 'tasks') + '</text>';
+  return { html: '<div class="rround"><svg class="rsvg" viewBox="0 0 ' + D + ' ' + D + '" width="' + D + '" height="' + D + '" role="group" aria-label="Sunburst: the parts, and what’s inside them in the outer ring">' + h + '</svg>' + repLegend(M, items, sum) + '</div>', sum };
+}
+// rectangles as close to squares as possible, biggest first
+function squarify(vals, x, y, w, h) {
+  const out = [], tot = vals.reduce((a, b) => a + b, 0) || 1, area = vals.map(v => v / tot * w * h);
+  let i = 0;
+  while (i < area.length) {
+    const short = Math.min(w, h); let row = [area[i]], j = i + 1;
+    const worst = r => { const s = r.reduce((a, b) => a + b, 0), mx = Math.max(...r), mn = Math.min(...r); return Math.max(short * short * mx / (s * s), s * s / (short * short * mn)); };
+    while (j < area.length && worst([...row, area[j]]) <= worst(row)) { row.push(area[j]); j++; }
+    const s = row.reduce((a, b) => a + b, 0);
+    if (w >= h) { const cw = s / h; let yy = y; for (const a of row) { const hh = a / cw; out.push([x, yy, cw, hh]); yy += hh; } x += cw; w -= cw; }
+    else { const ch = s / w; let xx = x; for (const a of row) { const ww = a / ch; out.push([xx, y, ww, ch]); xx += ww; } y += ch; h -= ch; }
+    i = j;
+  }
+  return out;
+}
+function repTreemap(M, W) {
+  const items = repTop(M, 14).filter(x => x.v > 0), H = Math.max(220, Math.min(380, W * 0.55)), rects = squarify(items.map(x => x.v), 0, 0, W, H);
+  let h = '';
+  items.forEach((it, i) => {
+    const [x, y, w, hh] = rects[i], g = 1, hex = it.color.startsWith('#') ? it.color : M.TH.other, ink = inkOn(hex);
+    h += '<g' + markAttrs(M, it, itemLabel2(M, it)) + ' class="rtile"><rect x="' + (x + g).toFixed(1) + '" y="' + (y + g).toFixed(1) + '" width="' + Math.max(0, w - 2 * g).toFixed(1) + '" height="' + Math.max(0, hh - 2 * g).toFixed(1) + '" rx="4" fill="' + it.color + '"/>';
+    if (w > 64 && hh > 36) {
+      const max = Math.floor((w - 16) / 7.2), nm = it.name.length > max ? it.name.slice(0, Math.max(1, max - 1)) + '…' : it.name;
+      h += '<text x="' + (x + 9).toFixed(1) + '" y="' + (y + 21).toFixed(1) + '" fill="' + ink + '" class="rtl">' + esc(nm) + '</text><text x="' + (x + 9).toFixed(1) + '" y="' + (y + 38).toFixed(1) + '" fill="' + ink + '" class="rtv">' + esc(repVal(M, it.v)) + '</text>';
+    }
+    h += '</g>';
+  });
+  return { html: '<svg class="rsvg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="group" aria-label="Treemap: each part as a rectangle, sized by ' + (M.time ? 'time' : 'tasks done') + '">' + h + '</svg>' + repLegend(M, items, items.reduce((a, x) => a + x.v, 0)) };
+}
+function repCalendar(M, W) {
+  const P = M.P, inScope = M.recs.filter(r => repKeys(M.C, M.scope, r).length), hue = M.scope && S.nodes.has(M.scope) ? T.safeColor(S.nodes.get(M.scope).color) : M.TH.pal[0];
+  const steps = [0.22, 0.45, 0.7, 1].map(p => mixHex(hue, M.TH.bg, p)), empty = M.TH.dark ? mixHex('#ffffff', M.TH.bg, 0.08) : mixHex('#000000', M.TH.bg, 0.06);
+  const level = (v, max) => v <= 0 ? empty : steps[Math.min(3, Math.floor(v / max * 4 - 1e-9))];
+  const legend = '<div class="rscale" aria-hidden="true"><span>Less</span>' + [empty, ...steps].map(c => '<i style="background:' + c + '"></i>').join('') + '<span>More</span></div>';
+  if (P.t - P.f <= T.DAY + 3600e3) { // one day: its hours
+    const B = repBuckets(P.f, P.t), v = new Float64Array(B.list.length);
+    for (const r of inScope) repSpread(B, r, P.f, P.t, (b, x) => { v[b] += x; });
+    const max = Math.max(...v) || 1, cw = Math.max(12, Math.min(34, (W - 8) / 24 - 3));
+    return '<div class="rhours" role="list">' + B.list.map((b, i) => '<div class="rhour" role="listitem" tabindex="0" data-tipt="' + esc(b.long) + '" data-tipv="' + esc(repVal(M, v[i])) + '" aria-label="' + esc(b.long + ': ' + repVal(M, v[i])) + '" style="width:' + cw + 'px;background:' + level(v[i], max) + '"><small>' + (i % 3 === 0 ? b.short : '') + '</small></div>').join('') + '</div>' + legend;
+  }
+  let f = P.f; const t = P.t; let note = '';
+  if (t - f > 371 * T.DAY) { f = T.addDays(T.dayStart(t - 1), -370); note = '<p class="hint">The calendar shows the last 53 weeks of the period.</p>'; }
+  const days = new Map();
+  const B = { list: [] }; for (let d = T.dayStart(f); d < t; d = T.addDays(d, 1)) B.list.push({ s: d, e: T.addDays(d, 1) });
+  for (const r of inScope) repSpread(B, r, f, t, (b, x) => days.set(b, (days.get(b) || 0) + x));
+  const dn = ms => Math.round((ms - w0) / T.DAY), max = Math.max(0, ...days.values()) || 1, w0 = T.weekStart(f);
+  const weeks = Math.floor(dn(B.list[B.list.length - 1].s) / 7) + 1, ml = 30, mt = 18, g = 3, c = Math.max(14, Math.min(40, Math.floor((W - ml - 4) / weeks) - g));
+  const Wd = ml + weeks * (c + g), Hd = mt + 7 * (c + g);
+  let h = '', lastM = -1;
+  B.list.forEach((d, i) => {
+    const dd = new Date(d.s), wk = Math.floor(dn(d.s) / 7), wd = (dd.getDay() + 6) % 7, x = ml + wk * (c + g), y = mt + wd * (c + g), v = days.get(i) || 0;
+    if (dd.getMonth() !== lastM && (dd.getDate() <= 7 || i === 0)) { lastM = dd.getMonth(); h += '<text class="rtick" x="' + x + '" y="11">' + esc(dd.toLocaleDateString([], { month: 'short' })) + '</text>'; }
+    const fill = level(v, max);
+    h += '<rect class="rday" x="' + x + '" y="' + y + '" width="' + c + '" height="' + c + '" rx="' + (c > 24 ? 6 : 3) + '" fill="' + fill + '" data-day="' + T.dayKey(d.s) + '" data-tipt="' + esc(dd.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) + '" data-tipv="' + esc(repVal(M, v)) + '"/>';
+    if (c >= 26) h += '<text class="rdn" x="' + (x + c / 2) + '" y="' + (y + c / 2 + 4) + '" text-anchor="middle" fill="' + (v > 0 ? inkOn(fill) : 'currentColor') + '">' + dd.getDate() + '</text>';
+  });
+  ['Mon', '', 'Wed', '', 'Fri', '', ''].forEach((l, i) => { if (l) h += '<text class="rtick" x="0" y="' + (mt + i * (c + g) + c / 2 + 4) + '">' + l + '</text>'; });
+  return '<div class="rcalw"><svg class="rsvg" viewBox="0 0 ' + Wd + ' ' + Hd + '" width="' + Wd + '" height="' + Hd + '" role="img" aria-label="Calendar: ' + esc((M.time ? 'time' : 'tasks done') + ' each day; the table below has the numbers. Click a day to see only that day.') + '">' + h + '</svg></div>' + legend + note;
+}
+function repTable(M) {
+  const ks = [...new Set([...M.At.m.keys(), ...M.Ad.m.keys()])], v = k => (M.A.m.get(k) || { v: 0 }).v;
+  ks.sort((a, b) => v(b) - v(a) || ((M.At.m.get(b) || { v: 0 }).v - (M.At.m.get(a) || { v: 0 }).v));
+  if (!ks.length) return '';
+  const row = k => { const m = M.meta(k), t = M.At.m.get(k) || { v: 0, n: 0 }, d = M.Ad.m.get(k) || { v: 0 };
+    return '<tr><th scope="row"><span class="rtn"><i class="sw" style="background:' + m.color + '"></i>' + esc(m.name) + (m.done ? ' <small class="rdone">done</small>' : '') + '</span></th><td>' + T.fmtDur(t.v) + '</td><td>' + repPct(v(k), M.A.total) + '</td><td>' + t.n + '</td><td>' + d.v + '</td>' +
+      '<td class="rgo2">' + (m.drill ? '<button type="button" class="btn sm" data-k="' + esc(k) + '" aria-label="Open what’s inside ' + esc(m.name) + '">Inside ' + chevSVG + '</button>' : '') + '</td></tr>'; };
+  return '<div class="scroll"><table class="rtab"><thead><tr><th scope="col">' + (M.scope ? 'Inside ' + esc(repName(M.C, M.scope)) : 'Top groups') + '</th><th scope="col">Time</th><th scope="col">Share</th><th scope="col">Sessions</th><th scope="col">Tasks done</th><th scope="col"><span class="vh">Open</span></th></tr></thead><tbody>' +
+    ks.map(row).join('') + '</tbody><tfoot><tr><th scope="row">Total</th><td>' + T.fmtDur(M.At.total) + '</td><td>100%</td><td>' + M.At.count + '</td><td>' + M.Ad.total + '</td><td></td></tr></tfoot></table></div>';
+}
+function repKpis(M) {
+  const P = M.P, tot = M.A.total;
+  let delta = '';
+  if (M.prev != null) {
+    const d = tot - M.prev, pct = M.prev ? Math.round(Math.abs(d) / M.prev * 100) : null;
+    delta = '<div class="rk"><span class="rkv">' + (d === 0 ? 'Same' : (d > 0 ? '↑ ' : '↓ ') + (M.time ? T.fmtDur(Math.abs(d)) : Math.abs(d)) + (pct != null ? ' <small>(' + pct + '%)</small>' : '')) + '</span><small>' + (d > 0 ? 'more than ' : d < 0 ? 'less than ' : 'as ') + esc(P.before) + '</small></div>';
+  }
+  // the busiest day of the period
+  const inScope = M.tRecs.filter(r => repKeys(M.C, M.scope, r).length), B = { list: [] };
+  for (let d = T.dayStart(P.f); d < P.t && B.list.length < 4000; d = T.addDays(d, 1)) B.list.push({ s: d, e: T.addDays(d, 1) });
+  const days = new Float64Array(B.list.length); for (const r of inScope) repSpread(B, r, P.f, P.t, (b, x) => { days[b] += x; });
+  let bi = -1; days.forEach((v, i) => { if (v > 0 && (bi < 0 || v > days[bi])) bi = i; });
+  return '<div class="rk rhero"><span class="big">' + esc(repVal(M, tot)) + '</span><small>' + (M.time ? 'tracked' : 'tasks done') + (M.scope ? ' in ' + esc(repName(M.C, M.scope)) : '') + '</small></div>' + delta +
+    '<div class="rk"><span class="rkv">' + M.At.count + '</span><small>' + (M.At.count === 1 ? 'session' : 'sessions') + '</small></div>' +
+    '<div class="rk"><span class="rkv">' + M.Ad.total + '</span><small>' + (M.Ad.total === 1 ? 'task done' : 'tasks done') + '</small></div>' +
+    (P.t - P.f > T.DAY + 3600e3 ? '<div class="rk"><span class="rkv">' + T.fmtDur(M.At.total / P.elapsed) + '</span><small>a day on average</small></div>' : '') +
+    (bi >= 0 && P.t - P.f > T.DAY + 3600e3 ? '<div class="rk"><span class="rkv">' + T.fmtDur(days[bi]) + '</span><small>busiest day, ' + esc(new Date(B.list[bi].s).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + '</small></div>' : '');
+}
+let repSig = '', repLast = null;
 function drawTotals() {
+  const W = Math.max(260, Math.floor(($('tChart').clientWidth || $('v-totals').clientWidth || 640)));
   $('tRange').innerHTML = RANGES.map(([k, l]) => '<button type="button" data-r="' + k + '" aria-pressed="' + (ui.range === k) + '">' + l + '</button>').join('');
   $('tCustom').hidden = ui.range !== 'custom';
   if (ui.range === 'custom') {
@@ -6348,49 +6768,89 @@ function drawTotals() {
     if (document.activeElement !== $('tFrom')) $('tFrom').value = ui.from;
     if (document.activeElement !== $('tTo')) $('tTo').value = ui.to;
   }
-  const [f, t] = rangeBounds();
-  const ses = liveSessions();
-  const own = T.ownTotals(ses, f, t, sesActs);
-  const kids = kidsMap();
-  const tot = totalsOnce(ses, f, t);
-  const cnt = T.rollupOnce(S.nodes, [...S.done.values()].filter(x => x.done >= f && x.done < t).map(x => ({ ids: actsOf(x), v: 1 })));
-  const grand = ses.reduce((a, r) => a + Math.max(0, Math.min(r.e, t) - Math.max(r.s, f)), 0);
-  const nSes = ses.filter(r => Math.min(r.e, t) > Math.max(r.s, f)).length;
-  const nDone = [...S.done.values()].filter(x => x.done >= f && x.done < t).length;
-  const has = id => (tot.get(id) || 0) > 0 || (cnt.get(id) || 0) > 0;
-  const top = (kids.get('') || []).filter(a => has(a.id)).sort((a, b) => (tot.get(b.id) || 0) - (tot.get(a.id) || 0));
-  const best = top[0];
-  $('tSum').innerHTML = '<div><span class="big">' + T.fmtDur(grand) + '</span><small>tracked</small></div>' +
-    '<div><span class="big mid">' + nSes + '</span><small>' + (nSes === 1 ? 'session' : 'sessions') + '</small></div>' +
-    '<div><span class="big mid">' + nDone + '</span><small>tasks done</small></div>' +
-    (best && tot.get(best.id) ? '<div><span class="big mid">' + esc(best.name) + '</span><small>largest, ' + T.fmtDur(tot.get(best.id)) + '</small></div>' : '');
-  const out = [];
-  const walk = (list, d) => {
-    for (const a of list) {
-      const tv = tot.get(a.id) || 0, cv = cnt.get(a.id) || 0;
-      const ch = (kids.get(a.id) || []).filter(c => has(c.id)).sort((x, y) => (tot.get(y.id) || 0) - (tot.get(x.id) || 0));
-      const open = !!ui.topen[a.id];
-      const pct = grand ? Math.round(1000 * tv / grand) / 10 : 0;
-      const ownT = own.get(a.id) || 0;
-      const small = [pct + '%'];
-      if (cv) small.push(plural(cv, 'task') + ' done');
-      if (ch.length && ownT) small.push(T.fmtDur(ownT) + ' directly');
-      out.push('<div class="tn" data-id="' + esc(a.id) + '" style="--d:' + Math.min(d, 8) + ';--c:' + T.safeColor(a.color) + '">' +
-        (ch.length ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(a.name) + '">' + chevSVG + '</button>' : '<span></span>') +
-        '<span class="tl">' + ico(a, true) + esc(a.name) + '</span><span class="tv">' + T.fmtDur(tv) + '<small>' + esc(small.join(' · ')) + '</small></span>' +
-        '<span class="barw"><i style="width:' + Math.max(pct, 0.5) + '%"></i></span></div>');
-      if (open) walk(ch, d + 1);
-    }
-  };
-  walk(top, 0);
-  const loose = ses.filter(r => !sesActs(r).some(x => S.nodes.has(x))).reduce((a, r) => a + Math.max(0, Math.min(r.e, t) - Math.max(r.s, f)), 0);
-  if (loose) out.push('<div class="tn" style="--c:#888"><span></span><span class="tl">' + ico({ name: '?' }, true) + 'No activity</span><span class="tv">' + T.fmtDur(loose) + '</span><span class="barw"><i style="width:' + Math.max(grand ? 100 * loose / grand : 0, 0.5) + '%"></i></span></div>');
-  $('tTree').innerHTML = out.length ? out.join('') : '<p class="empty">' + (S.ready ? 'Nothing tracked in this period.' : 'Loading…') + '</p>';
-
+  if (!REP_CHARTS.some(c => c[0] === ui.rchart)) ui.rchart = 'bars';
+  const M = repModel(); repLast = M;
+  $('tStep').hidden = !M.P.steps; $('tLabel').textContent = M.P.label; $('tNext').disabled = (ui.roff || 0) >= 0;
+  for (const b of $('tMetric').querySelectorAll('[data-m]')) b.setAttribute('aria-pressed', String((ui.rmetric || 'time') === b.dataset.m));
+  // where you are
+  const st = ui.rscope;
+  $('tCrumbs').innerHTML = '<ol><li><button type="button" data-up="-1"' + (st.length ? '' : ' aria-current="page"') + '>Everything</button></li>' +
+    st.map((k, i) => '<li><span aria-hidden="true">›</span><button type="button" data-up="' + i + '"' + (i === st.length - 1 ? ' aria-current="page"' : '') + '>' + esc(repName(M.C, k)) + '</button></li>').join('') + '</ol>' +
+    (st.length ? '<button type="button" class="btn sm" data-open="' + esc(st[st.length - 1].replace(/^k:/, '')) + '">Open its page</button>' : '');
+  $('tSum').innerHTML = repKpis(M);
+  $('tTypes').innerHTML = REP_CHARTS.map(([k, l]) => '<button type="button" data-ct="' + k + '" aria-pressed="' + (ui.rchart === k) + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + REP_ICONS[k] + '</svg><span>' + l + '</span></button>').join('');
+  $('tChartTitle').textContent = (M.time ? 'Time' : 'Tasks done') + (M.scope ? ' in ' + repName(M.C, M.scope) : ' by group');
+  let html = '', note = '';
+  if (!M.A.total) html = '<p class="empty">' + (S.ready ? (M.time ? 'Nothing tracked' : 'No task done') + (M.scope ? ' in ' + esc(repName(M.C, M.scope)) : '') + ' in this period.' : 'Loading…') + '</p>';
+  else {
+    const c = ui.rchart, r = c === 'bars' ? { html: repBars(M) } : c === 'columns' ? repColumns(M, W) : c === 'lines' ? repLines(M, W) : c === 'pie' ? repPie(M, W, false) : c === 'donut' ? repPie(M, W, true)
+      : c === 'sunburst' ? repSunburst(M, W) : c === 'treemap' ? repTreemap(M, W) : { html: repCalendar(M, W) };
+    html = r.html; repLast.series = r.S0 || null;
+    const parts = M.keys.reduce((a, k) => a + M.A.m.get(k).v, 0);
+    if (parts > M.A.total * 1.001 && c !== 'calendar' && c !== 'lines') note = 'Some of it counts twice: an activity with two parents counts in both, so the parts add up to more than the total.';
+  }
+  const sig = W + '|' + html;
+  if (sig !== repSig) {
+    const fk = document.activeElement && document.activeElement.closest && document.activeElement.closest('#tChart [data-k]') ? document.activeElement.dataset.k : null;
+    $('tChart').innerHTML = html; repSig = sig; tipHide();
+    if (fk) { const el = $('tChart').querySelector('[data-k="' + CSS.escape(fk) + '"]'); if (el) el.focus({ preventScroll: true }); }
+  }
+  $('tNote').hidden = !note; $('tNote').textContent = note;
+  const tb = repTable(M); if ($('tTable').dataset.sig !== tb) { $('tTable').innerHTML = tb || '<p class="hint">Nothing in this period.</p>'; $('tTable').dataset.sig = tb; }
+  drawProjects();
+}
+// the tooltip: the value first, then what it is
+function tipShow(x, y, title, rows) {
+  const t = $('tTip'); t.replaceChildren();
+  if (title) { const h = document.createElement('b'); h.className = 'rtt'; h.textContent = title; t.append(h); }
+  for (const r of rows) {
+    const d = document.createElement('div'); d.className = 'rtr';
+    if (r.color) { const k = document.createElement('i'); k.style.background = r.color; d.append(k); }
+    const v = document.createElement('strong'); v.textContent = r.v; const n = document.createElement('span'); n.textContent = r.n;
+    d.append(v, n); t.append(d);
+  }
+  t.hidden = false;
+  const W = innerWidth, H = innerHeight, bw = t.offsetWidth, bh = t.offsetHeight;
+  t.style.left = Math.max(6, Math.min(x + 14, W - bw - 6)) + 'px';
+  t.style.top = Math.max(6, y + bh + 20 > H ? y - bh - 12 : y + 16) + 'px';
+}
+function tipHide() { const t = $('tTip'); if (t) t.hidden = true; for (const x of document.querySelectorAll('#tChart .rcross, #tChart .rcrossl')) x.setAttribute('hidden', ''); }
+function repTipFor(el, x, y) {
+  const M = repLast; if (!M) return;
+  if (el.dataset.tipt) { tipShow(x, y, el.dataset.tipt, [{ v: el.dataset.tipv, n: M.time ? 'tracked' : 'tasks done' }]); return; }
+  if (el.dataset.sub != null) { tipShow(x, y, '', [{ v: repVal(M, +el.dataset.sv), n: el.dataset.sub }]); return; }
+  const k = el.dataset.k; if (!k) return;
+  const n = { treemap: 14, sunburst: 10, lines: 5 }[ui.rchart] || 7, ot = k === 'other' ? repTop(M, n).find(i => i.k === 'other') : null;
+  const it = M.A.m.get(k), m = M.meta(k), v = ot ? ot.v : it ? it.v : 0;
+  const t = M.At.m.get(k), d = M.Ad.m.get(k), rows = [{ color: m.color, v: repVal(M, v), n: m.name }, { v: repPct(v, M.A.total), n: 'of ' + (M.scope ? repName(M.C, M.scope) : 'everything') }];
+  if (M.time && d && d.v) rows.push({ v: String(d.v), n: d.v === 1 ? 'task done' : 'tasks done' });
+  if (!M.time && t && t.v) rows.push({ v: T.fmtDur(t.v), n: 'tracked' });
+  if (m.drill) rows.push({ v: '', n: 'Click to see what’s inside' });
+  tipShow(x, y, '', rows);
+}
+function repTipBucket(svg, b, x, y) {
+  const M = repLast, S0 = M && M.series; if (!S0 || !S0.B.list[b]) return;
+  const ml = +svg.dataset.ml, sw = +svg.dataset.sw, scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+  const cr = svg.querySelector('.rcross'), cl = svg.querySelector('.rcrossl');
+  if (cr) { cr.setAttribute('x', (ml + sw * b).toFixed(1)); cr.removeAttribute('hidden'); }
+  if (cl) { const cx = (ml + sw * (b + 0.5)).toFixed(1); cl.setAttribute('x1', cx); cl.setAttribute('x2', cx); cl.removeAttribute('hidden'); }
+  const rows = S0.items.map(it => ({ color: it.color, v: repVal(M, it.vals[b]), n: it.name, raw: it.vals[b] })).filter(r => r.raw > 0).sort((p, q) => q.raw - p.raw);
+  if (S0.items.length > 1) rows.push({ v: repVal(M, S0.totals[b]), n: 'in all' });
+  if (!rows.length) rows.push({ v: repVal(M, 0), n: '' });
+  const r = svg.getBoundingClientRect();
+  tipShow(x != null ? x : r.left + (ml + sw * (b + 0.5)) * scale, y != null ? y : r.top + 20, S0.B.list[b].long, rows);
+}
+function repDrill(k) {
+  const M = repLast; if (!M || !k || !M.meta(k).drill) return false;
+  ui.rscope = [...ui.rscope, k]; saveUI(); tipHide(); render();
+  requestAnimationFrame(() => { const c = $('tCrumbs').querySelector('[aria-current]'); if (c) c.focus({ preventScroll: true }); });
+  return true;
+}
+function drawProjects() {
   const projects = nodes().filter(isProject).sort((a, b) => (a.finished ? 1 : 0) - (b.finished ? 1 : 0) || (b.finished || 0) - (a.finished || 0) || a.name.localeCompare(b.name));
-  const allTot = totalsOnce(ses, 0, now() + 1);
+  const allTot = totalsOnce(liveSessions(), 0, now() + 1);
   const span = (a, b) => plural(Math.max(1, Math.round((b - a) / T.DAY) + 1), 'day');
-  $('projects').innerHTML = projects.length ? '<div class="scroll"><table class="pj stack"><thead><tr><th>Project</th><th>Status</th><th>Planned</th><th>Actual</th><th>Time</th></tr></thead><tbody>' +
+  const h = projects.length ? '<div class="scroll"><table class="pj stack"><thead><tr><th>Project</th><th>Status</th><th>Planned</th><th>Actual</th><th>Time</th></tr></thead><tbody>' +
     projects.map(p => {
       const planned = p.ps || p.pe ? (p.ps ? T.fmtDate(p.ps, true) : '…') + ' → ' + (p.pe ? T.fmtDate(p.pe, true) : '…') + (p.ps && p.pe ? '<small>' + span(T.dateMs(p.ps), T.dateMs(p.pe)) + '</small>' : '') : '—';
       const st = p.started ? T.dateMs(p.started) : NaN;
@@ -6399,6 +6859,52 @@ function drawTotals() {
       const status = p.finished ? '<span class="badge fin">Finished</span>' : (p.pe && T.dateMs(p.pe) < T.dayStart(now()) ? '<span class="badge" style="color:var(--coralink)">Past planned end</span>' : '<span class="badge proj">In progress</span>');
       return '<tr><td data-l="Project"><b>' + esc(p.name) + '</b></td><td data-l="Status">' + status + '</td><td data-l="Planned">' + planned + '</td><td data-l="Actual">' + actual + '</td><td data-l="Time">' + T.fmtDur(allTot.get(p.id) || 0) + '</td></tr>';
     }).join('') + '</tbody></table></div>' : '<p class="hint">No projects yet. To make one, add a group and choose “Project”.</p>';
+  if ($('projects').dataset.sig !== h) { $('projects').innerHTML = h; $('projects').dataset.sig = h; }
+}
+{ // the report's controls
+  const V = $('v-totals');
+  V.addEventListener('click', e => {
+    const r = e.target.closest('[data-r]'); if (r) { ui.range = r.dataset.r; ui.roff = 0; saveUI(); render(); return; }
+    if (e.target.closest('#tPrev')) { ui.roff = (ui.roff || 0) - 1; saveUI(); render(); return; }
+    if (e.target.closest('#tNext')) { ui.roff = Math.min(0, (ui.roff || 0) + 1); saveUI(); render(); return; }
+    const m = e.target.closest('[data-m]'); if (m) { ui.rmetric = m.dataset.m; saveUI(); render(); return; }
+    const ct = e.target.closest('[data-ct]'); if (ct) { ui.rchart = ct.dataset.ct; saveUI(); render(); return; }
+    const up = e.target.closest('[data-up]'); if (up) { ui.rscope = ui.rscope.slice(0, +up.dataset.up + 1); saveUI(); tipHide(); render(); return; }
+    const op = e.target.closest('[data-open]'); if (op) { openPage(op.dataset.open); return; }
+    const day = e.target.closest('[data-day]'); if (day) { ui.range = 'custom'; ui.from = ui.to = day.dataset.day; ui.roff = 0; saveUI(); render(); return; }
+    const k = e.target.closest('[data-k]'); if (k && !k.dataset.nodrill) repDrill(k.dataset.k);
+  });
+  V.addEventListener('keydown', e => {
+    const k = e.target.closest && e.target.closest('#tChart [data-k], #tChart [data-up]');
+    if (k && (e.key === 'Enter' || e.key === ' ') && k.tagName !== 'BUTTON') { e.preventDefault(); if (k.dataset.up != null) { ui.rscope = ui.rscope.slice(0, +k.dataset.up + 1); saveUI(); render(); } else repDrill(k.dataset.k); return; }
+    const plot = e.target.closest && e.target.closest('.rplot');
+    if (plot && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
+      e.preventDefault(); const n = repLast && repLast.series ? repLast.series.B.list.length : 0; if (!n) return;
+      let b = plot._b == null ? (e.key === 'ArrowLeft' ? n : -1) : plot._b;
+      b = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : Math.max(0, Math.min(n - 1, b + (e.key === 'ArrowLeft' ? -1 : 1)));
+      plot._b = b; repTipBucket(plot, b);
+    }
+    if (e.key === 'Escape') tipHide();
+  });
+  const chart = $('tChart');
+  chart.addEventListener('pointermove', e => {
+    const plot = e.target.closest('.rplot');
+    if (plot) {
+      const r = plot.getBoundingClientRect(), sc = r.width / plot.viewBox.baseVal.width, x = (e.clientX - r.left) / sc;
+      const n = repLast && repLast.series ? repLast.series.B.list.length : 0, b = Math.floor((x - +plot.dataset.ml) / +plot.dataset.sw);
+      if (b >= 0 && b < n) { plot._b = b; repTipBucket(plot, b, e.clientX, e.clientY); } else tipHide();
+      return;
+    }
+    const el = e.target.closest('[data-k], [data-tipt], [data-sub]');
+    if (el && chart.contains(el)) repTipFor(el, e.clientX, e.clientY); else tipHide();
+  });
+  chart.addEventListener('pointerleave', tipHide);
+  chart.addEventListener('focusin', e => {
+    const el = e.target.closest('[data-k], [data-tipt]'); if (!el || el.classList.contains('rplot')) return;
+    const r = el.getBoundingClientRect(); repTipFor(el, r.left + r.width / 2, r.bottom);
+  });
+  chart.addEventListener('focusout', () => tipHide());
+  if (window.ResizeObserver) { let w0 = 0; new ResizeObserver(() => { const w = chart.clientWidth; if (Math.abs(w - w0) > 16 && ui.view === 'totals') { w0 = w; render(); } }).observe(chart); }
 }
 
 function drawData() {
@@ -6529,10 +7035,8 @@ $('hBar').addEventListener('click', e => {
 });
 $('hMore').addEventListener('click', () => { ui.hDays += 14; render(); });
 
-$('tRange').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return; ui.range = b.dataset.r; saveUI(); render(); });
 $('tFrom').addEventListener('change', e => { ui.from = e.target.value; saveUI(); render(); });
 $('tTo').addEventListener('change', e => { ui.to = e.target.value; saveUI(); render(); });
-$('tTree').addEventListener('click', e => { const b = e.target.closest('[data-act=chev]'); if (!b) return; const id = b.closest('.tn').dataset.id; ui.topen[id] = !ui.topen[id]; saveUI(); render(); });
 
 $('account').addEventListener('click', e => {
   if (e.target.closest('#ghConnect')) connectSheet(S.link ? S.link.repo : '');

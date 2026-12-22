@@ -8,7 +8,7 @@
   const API = 'https://api.github.com';
   const DIR = 'time-tree/';
   const DB_NAME = 'time-tree', DB_STORE = 'kv', LS_FALLBACK = 'time-tree.v3', LS_OLD = 'time-tree.v2';
-  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry };
+  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry, trash: T.trash };
   const MAPS = Object.keys(CLEAN);
   const KEEP_DEAD = 400 * 86400000;   // how long a deletion is remembered
   const PUSH_GAP = 30000;              // at most one upload every 30 seconds
@@ -17,6 +17,7 @@
   const S = {
     nodes: new Map(), tasks: new Map(), tags: new Map(), notes: new Map(),
     sessions: new Map(), done: new Map(), running: new Map(), settings: { stop: true },
+    trash: new Map(),                     // things you deleted, until you restore them or delete them forever
     dbs: new Map(), entries: new Map(),   // your own databases (and the properties you added to each type), their entries
     ready: false,
     link: null,      // { repo: 'owner/name', branch } once a repository is connected
@@ -42,6 +43,7 @@
     if (kind === 'done') return Number.isFinite(v.done);
     if (kind === 'running') return Number.isFinite(v.s);
     if (kind === 'entries') return typeof v.db === 'string' && !!v.db;
+    if (kind === 'trash') return Array.isArray(v.items);
     return true;
   }
   function clean(kind, id, v) {
@@ -60,8 +62,10 @@
   const SER_KINDS = { group: ['nodes'], activity: ['nodes'], task: ['tasks', 'done'], session: ['sessions'], tag: ['tags'] };
   let maxNo = null, numbered = false;
   function seriesItems(ser, fn) { for (const kind of SER_KINDS[ser]) for (const [id, v] of S[kind]) if (T.series(kind, v) === ser) fn(kind, id, v); }
+  // numbers of things in the Trash stay taken, so a restored item keeps its number
+  function trashMax(ser) { let m = 0; for (const t of S.trash.values()) for (const i of t.items) if (SER_KINDS[ser].includes(i.k) && T.posInt(i.v.no) && T.series(i.k, i.v) === ser && i.v.no > m) m = i.v.no; return m; }
   function nextNo(ser) {
-    if (!maxNo) { maxNo = new Map(); for (const x of Object.keys(SER_KINDS)) { let m = 0; seriesItems(x, (k, id, v) => { if (v.no > m) m = v.no; }); maxNo.set(x, m); } }
+    if (!maxNo) { maxNo = new Map(); for (const x of Object.keys(SER_KINDS)) { let m = trashMax(x); seriesItems(x, (k, id, v) => { if (v.no > m) m = v.no; }); maxNo.set(x, m); } }
     const n = (maxNo.get(ser) || 0) + 1; maxNo.set(ser, n); return n;
   }
   // Gives a number to every item without one and settles two items sharing a number (from two devices adding
@@ -80,7 +84,7 @@
         const c = NOS.get(ser + ':' + x.id) || T.sttNo(x.id);
         if (c && !used.has(c)) { used.set(c, x); x.set = c; } else need.push(x);
       }
-      let max = 0; for (const n of used.keys()) if (n > max) max = n;
+      let max = trashMax(ser); for (const n of used.keys()) if (n > max) max = n;
       for (const x of need.sort(order)) x.set = ++max;
       for (const x of items) if (x.set && x.set !== x.v.no) { change(x.kind, x.id, { ...x.v, no: x.set }); fixed++; }
     }
@@ -98,6 +102,7 @@
     if (kind === 'tags') return DIR + 'tags.json';
     if (kind === 'dbs') return DIR + 'databases.json';
     if (kind === 'entries') return DIR + 'entries/' + id + '.json';
+    if (kind === 'trash') return DIR + 'trash/' + id + '.json';
     return DIR + 'state.json'; // running timers and settings
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -193,7 +198,7 @@
   const dataRecord = () => ({
     v: 3, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    dbs: [...S.dbs.values()], entries: [...S.entries.values()],
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()],
     U: [...U], D: [...D], N: [...NOS], clock
   });
   const syncRecord = () => ({ cfg, meta, dirty: [...dirty] });
@@ -302,7 +307,7 @@
     let i = 0;
     await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const x = list[i++]; await fn(x); } }));
   }
-  const README = '# Time tree data\n\nThis private repository holds the data of your Time tree app: groups, activities, sessions, tasks, notes, tags and your own databases.\n' +
+  const README = '# Time tree data\n\nThis private repository holds the data of your Time tree app: groups, activities, sessions, tasks, notes, tags, your own databases and the Trash.\n' +
     'The app reads and writes these files by itself. Editing them by hand can break the sync.\n' +
     'Every sync is a commit, so the history of this repository keeps every earlier version of your data.\n';
 
@@ -325,6 +330,8 @@
     for (const n of S.nodes.values()) if (n.body) for (const id of T.noteImages(n.body)) u.add(id);
     for (const m of [S.tasks, S.done]) for (const t of m.values()) if (t.note) for (const id of T.noteImages(t.note)) u.add(id);
     for (const e of S.entries.values()) if (e.body) for (const id of T.noteImages(e.body)) u.add(id);
+    // pictures of things in the Trash stay until the Trash is emptied
+    for (const t of S.trash.values()) for (const i of t.items) { const v = i.v; for (const b of [v.body, v.note]) if (typeof b === 'string') for (const id of T.noteImages(b)) u.add(id); if (v.props && typeof v.props === 'object') for (const x of Object.values(v.props)) if (Array.isArray(x)) for (const id of x) if (/^img[a-z0-9]{6,40}$/.test(id)) u.add(id); }
     // pictures kept in a “Pictures” property
     for (const m of [S.nodes, S.tasks, S.done, S.notes, S.entries]) for (const x of m.values()) if (x.props) for (const v of Object.values(x.props)) if (Array.isArray(v)) for (const id of v) if (/^img[a-z0-9]{6,40}$/.test(id)) u.add(id);
     return u;
@@ -654,7 +661,7 @@
   const dump = () => ({
     v: 2, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    dbs: [...S.dbs.values()], entries: [...S.entries.values()]
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()]
   });
 
   async function init() {
@@ -685,6 +692,7 @@
     putSession: put('sessions'), delSession: del('sessions'), putDone: put('done'), delDone: del('done'),
     putTimer, delTimer, setSettings, bulk, dump,
     putDb: put('dbs'), delDb: del('dbs'), putEntry: put('entries'), delEntry: del('entries'),
+    putTrash: put('trash'), delTrash: del('trash'),
     connect, disconnect, syncNow: () => syncNow(true), pairLink, readPairLink, parseRepo,
     addImage, imageURL, hasImage: id => IMG.has(id), onImage: f => imgSubs.add(f), exportImages
   };
