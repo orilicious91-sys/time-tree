@@ -427,12 +427,13 @@
     if (p.hide) d.hide = true; else if (p.auto) d.auto = true;
     return d;
   }
-  const VIEW_TYPES = ['table', 'gallery', 'list'];
+  const VIEW_TYPES = ['table', 'gallery', 'list', 'chart'];
   const vkey = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : '';
   function viewDef(v, i) {
     v = v && typeof v === 'object' ? v : {};
     const pmap = (o, fn) => { const out = {}; if (o && typeof o === 'object' && !Array.isArray(o)) for (const k of Object.keys(o).slice(0, 200)) { if (!pkey(k)) continue; const y = fn(o[k]); if (y != null) out[k] = y; } return out; };
     const g = v.group && typeof v.group === 'object' && pkey(v.group.p) ? v.group : null;
+    const ch = v.chart && typeof v.chart === 'object' ? v.chart : {}, BYS = ['day', 'week', 'month', 'year', 'rel'];
     return {
       id: vkey(v.id) || 'v' + (i || 0), name: str(v.name, 80).trim() || 'Table', type: VIEW_TYPES.includes(v.type) ? v.type : 'table',
       sort: (Array.isArray(v.sort) ? v.sort : []).slice(0, 10).map(s => s && pkey(s.p) ? { p: s.p, dir: s.dir === 'desc' ? 'desc' : 'asc' } : null).filter(Boolean),
@@ -453,7 +454,15 @@
       open: v.open === 'side' ? 'side' : 'page',
       subs: v.subs === 'flat' ? 'flat' : 'nested',
       card: ['s', 'm', 'l'].includes(v.card) ? v.card : 'm', cover: v.cover === 'none' || pkey(v.cover) ? v.cover : '', fit: !!v.fit,
-      show: (Array.isArray(v.show) ? v.show : []).filter(pkey).slice(0, 200)
+      show: (Array.isArray(v.show) ? v.show : []).filter(pkey).slice(0, 200),
+      // the chart view (2.20): what goes along X, what the bars measure, and how it looks
+      chart: { kind: ['bar', 'hbar', 'line', 'donut'].includes(ch.kind) ? ch.kind : 'bar',
+        x: pkey(ch.x), xBy: BYS.includes(ch.xBy) ? ch.xBy : 'month', xSize: Number.isFinite(ch.xSize) && ch.xSize > 0 && ch.xSize < 1e12 ? ch.xSize : 10,
+        y: ch.y === 'count' || !pkey(ch.y) ? 'count' : ch.y, fn: ['sum', 'avg', 'median', 'min', 'max'].includes(ch.fn) ? ch.fn : 'sum',
+        s: pkey(ch.s), sBy: BYS.includes(ch.sBy) ? ch.sBy : 'month', stack: ch.stack !== false,
+        sort: ['x', 'x-desc', 'y', 'y-desc'].includes(ch.sort) ? ch.sort : 'x',
+        zero: !!ch.zero, noNone: !!ch.noNone, labels: !!ch.labels, grid: ch.grid !== false, axes: !!ch.axes, legend: ch.legend !== false, cum: !!ch.cum, smooth: !!ch.smooth,
+        height: ['s', 'm', 'l', 'xl'].includes(ch.height) ? ch.height : 'm', color: ch.color === 'one' ? 'one' : 'auto' }
     };
   }
   function dbdef(d) {

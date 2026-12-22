@@ -382,6 +382,7 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
     <nav class="pgcrumbs" id="dbCrumbs" aria-label="Where you are"></nav>
     <button type="button" class="pgmenu" data-db="menu" aria-label="Database options"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button></div>
   <div id="dbv"></div>
+  <div class="rtip" id="dbTip" role="tooltip" hidden></div>
 </section>
 <section id="v-completed" class="view" hidden>
   <div class="tools">
@@ -1646,6 +1647,49 @@ input.dbin.dbsubin{display:block;width:min(440px,calc(100% - var(--sd,1) * 20px 
 .pglay.two.wide.shut{grid-template-columns:minmax(0,1fr)}
 .lyall{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 0;padding:0 4px 0 14px}
 .lyall span:first-child{font-size:14px;color:var(--mut)}
+/* the chart view of databases (2.20) */
+.dbchart{padding:8px 0 4px;color:var(--ink)}
+.chplot{overflow:hidden}
+.chsvg{display:block;max-width:100%;overflow:visible;font-family:inherit}
+.chsvg .chgrid{stroke:var(--line);stroke-width:1}
+.chsvg .chaxis{stroke:color-mix(in srgb,var(--ink) 35%,transparent);stroke-width:1}
+.chsvg .chhit{fill:transparent;cursor:pointer}
+.chsvg .chm{cursor:pointer;outline:none}
+.chsvg .chm:hover{filter:brightness(1.08) saturate(1.05)}
+.chsvg .chm:focus-visible{stroke:var(--ink);stroke-width:2}
+.chsvg .chcross{stroke:color-mix(in srgb,var(--ink) 40%,transparent);stroke-dasharray:3 3;pointer-events:none}
+.chleg{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px}
+.chleg li{display:flex;align-items:center;gap:6px;min-width:0}
+.chleg i{width:12px;height:12px;border-radius:3px;flex:none}
+.chdonut{display:flex;flex-direction:column;align-items:center;gap:12px}
+.chdonut.wide{flex-direction:row;align-items:center;gap:28px}
+.chlegd{flex-direction:column;flex-wrap:nowrap;gap:2px;min-width:220px;max-width:340px;width:100%;margin:0}
+.chlegd li{display:block}
+.chlegd button{display:grid;grid-template-columns:12px minmax(0,1fr) auto 3.2em;gap:8px;align-items:center;width:100%;border:0;background:none;padding:6px;border-radius:6px;color:inherit;text-align:start;font:inherit}
+.chlegd button:hover{background:var(--hover)}
+.chlegd span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chlegd small{color:var(--mut);text-align:end}
+.chdata{margin-top:12px}
+.chdata summary{cursor:pointer;color:var(--mut);font-size:13px;width:max-content}
+.chtw{overflow-x:auto;margin-top:6px}
+.chdata table{border-collapse:collapse;font-size:13px;min-width:100%}
+.chdata th,.chdata td{border-bottom:1px solid var(--line);padding:5px 10px;text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
+.chdata th:first-child,.chdata td:first-child{text-align:start;white-space:normal}
+.chdata th{color:var(--mut);font-weight:500}
+.chkinds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.chkinds button{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:10px 4px 8px;display:grid;justify-items:center;gap:4px;font-size:12.5px;line-height:1.2}
+.chkinds button[aria-checked=true]{box-shadow:0 0 0 2px var(--accent);border-color:transparent}
+.chkinds svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.chrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:10px}
+#chForm .chk{display:flex;margin:6px 0}
+.chents{display:grid;gap:2px;max-height:55vh;overflow:auto;margin:8px 0}
+.chent{display:flex;align-items:center;gap:8px;border:0;background:none;padding:8px;border-radius:6px;text-align:start;color:inherit;font:inherit}
+.chent:hover{background:var(--hover)}
+.chent span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chent small{color:var(--mut);flex:none}
+.chnote{margin-top:6px}
+[data-db=chart] svg,#voChart svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:-4px}
+@media (max-width:560px){.chkinds{grid-template-columns:repeat(2,minmax(0,1fr))}.chrow{grid-template-columns:minmax(0,1fr)}}
 /* Completed and Trash (2.17) */
 .ckinds{margin:0 0 6px}
 .ckinds .tfc[aria-pressed=true]{background:var(--accent,var(--sea));border-color:transparent;color:#fff}

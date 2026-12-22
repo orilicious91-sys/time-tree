@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.19.0';
+const APP_VERSION = '2.20.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -3562,7 +3562,7 @@ function buildDb(dbId) {
     (mine ? '<textarea class="dbdesc" id="dbDesc" rows="1" maxlength="2000" placeholder="Add a description" aria-label="Description of the database"></textarea>' : '<p class="hint dbnote">These are your ' + esc(d.name.toLowerCase()) + '. Add your own properties here; they show on every ' + esc(dbOne(dbId).toLowerCase()) + '’s page too.</p>') +
     '<div class="dbtabs" id="dbTabs" role="tablist" aria-label="Views"></div>' +
     '<div class="dbbar"><label class="findbox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="search" id="dbFind" placeholder="Search" aria-label="Search this database"></label>' +
-    '<button type="button" class="btn sm" data-db="filter" id="dbFilterB">Filter</button><button type="button" class="btn sm" data-db="sort" id="dbSortB">Sort</button><button type="button" class="btn sm" data-db="group" id="dbGroupB">Group</button>' +
+    '<button type="button" class="btn sm" data-db="filter" id="dbFilterB">Filter</button><button type="button" class="btn sm" data-db="sort" id="dbSortB">Sort</button><button type="button" class="btn sm" data-db="group" id="dbGroupB">Group</button><button type="button" class="btn sm" data-db="chart" id="dbChartB" hidden>' + chartSVG + ' Chart</button>' +
     '<button type="button" class="btn sm" data-db="props">Properties</button><button type="button" class="btn sm" data-db="vopts" aria-label="Options of this view" title="Options of this view">' + dotsSVG + '</button>' +
     '<span class="dbnewb"><button type="button" class="btn sm pri" data-db="new">' + plusSVG + ' New</button>' + (mine ? '<button type="button" class="btn sm pri" data-db="newmenu" aria-label="New from a template">▾</button>' : '') + '</span></div>' +
     '<div class="dbrules" id="dbRules"></div><div class="dbbulk" id="dbBulk" hidden></div>' +
@@ -3586,18 +3586,19 @@ function drawDb() {
   const v = curView(dbId);
   $('dbTabs').innerHTML = d.views.map(w => '<button type="button" role="tab" class="dbtab" data-vt="' + esc(w.id) + '" aria-selected="' + (w.id === v.id) + '">' + vtIco(w.type) + '<span>' + esc(w.name) + '</span>' + (w.id === v.id ? '<span class="dbtabm" aria-hidden="true">▾</span>' : '') + '</button>').join('') +
     '<button type="button" class="dbtab dbtabadd" data-db="addview" aria-label="Add a view" title="Add a view">' + plusSVG + '</button>';
-  const nf = treeCount(v.filter);
+  const nf = treeCount(v.filter), isChart = v.type === 'chart';
+  $('dbSortB').hidden = $('dbGroupB').hidden = isChart; $('dbChartB').hidden = !isChart;
   $('dbFilterB').innerHTML = 'Filter' + (nf ? ' <span class="nb">' + nf + '</span>' : '');
   $('dbSortB').innerHTML = 'Sort' + (v.sort.length ? ' <span class="nb">' + v.sort.length + '</span>' : '');
   $('dbGroupB').innerHTML = 'Group' + (v.group ? ' <span class="nb">1</span>' : '');
   const simple = v.filter.op === 'and' && v.filter.rules.every(r => !r.rules);
-  $('dbRules').innerHTML = [...v.sort.map((s, i) => { const p = findProp(dbId, s.p); return p ? '<span class="rchip"><button type="button" data-db="sort">' + (s.dir === 'desc' ? '↓ ' : '↑ ') + esc(p.name) + '</button><button type="button" data-rmsort="' + i + '" aria-label="Remove this sort">×</button></span>' : ''; }),
+  $('dbRules').innerHTML = [...(isChart ? [] : v.sort).map((s, i) => { const p = findProp(dbId, s.p); return p ? '<span class="rchip"><button type="button" data-db="sort">' + (s.dir === 'desc' ? '↓ ' : '↑ ') + esc(p.name) + '</button><button type="button" data-rmsort="' + i + '" aria-label="Remove this sort">×</button></span>' : ''; }),
     ...(simple ? v.filter.rules.map((f, i) => ruleSet(f) && findProp(dbId, f.p) ? '<span class="rchip f"><button type="button" data-db="filter">' + esc(ruleText(dbId, f)) + '</button><button type="button" data-rmfilter="' + i + '" aria-label="Remove this filter">×</button></span>' : '')
       : nf ? ['<span class="rchip f"><button type="button" data-db="filter">' + plural(nf, 'rule') + ' (' + (v.filter.op === 'or' ? 'any' : 'all') + ')</button><button type="button" data-rmfilter="all" aria-label="Remove the filter">×</button></span>'] : []),
-    v.group ? '<span class="rchip g"><button type="button" data-db="group">Grouped by ' + esc((findProp(dbId, v.group.p) || {}).name || '…') + '</button><button type="button" data-rmgroup="1" aria-label="Stop grouping">×</button></span>' : ''].join('');
+    v.group && !isChart ? '<span class="rchip g"><button type="button" data-db="group">Grouped by ' + esc((findProp(dbId, v.group.p) || {}).name || '…') + '</button><button type="button" data-rmgroup="1" aria-label="Stop grouping">×</button></span>' : ''].join('');
   drawBulk(dbId);
   if (document.activeElement && document.activeElement.matches('#dbWrap .dbin')) return; // typing in a cell
-  if (v.type === 'gallery') drawGallery(dbId, v); else if (v.type === 'list') drawList(dbId, v); else drawTable(dbId, v);
+  if (v.type === 'chart') drawChart(dbId, v); else if (v.type === 'gallery') drawGallery(dbId, v); else if (v.type === 'list') drawList(dbId, v); else drawTable(dbId, v);
   if (v.type !== 'table') drawCellBar();
   drawFxBar();
 }
@@ -3615,6 +3616,7 @@ let shownW = 0;
 addEventListener('resize', () => { // turning a phone or resizing the window: redraw only when the width changed
   const w = $('dbWrap') ? $('dbWrap').clientWidth : 0; if (!w || Math.abs(w - shownW) < 2) return; shownW = w;
   if (dbState.id && !$('v-db').hidden && curView(dbState.id).type === 'table' && !document.querySelector('#dbWrap .dbin')) drawTable(dbState.id, curView(dbState.id));
+  else if (dbState.id && !$('v-db').hidden && curView(dbState.id).type === 'chart') drawChart(dbState.id, curView(dbState.id));
 });
 function drawTable(dbId, v) {
   GUT = COARSE.matches ? 34 : 46;
@@ -3822,6 +3824,7 @@ function viewOptions(dbId, vid) {
     const tab = w.type === 'table', files = customProps(dbId).filter(p => p.type === 'files');
     return '<h3 id="sheetTitle">View options</h3><form id="voForm"><label class="f">Name<input type="text" id="voName" maxlength="80" value="' + esc(w.name) + '"></label>' +
       '<label class="f">Layout<select id="voType">' + Object.entries(VT_NAMES).map(([a, b]) => '<option value="' + a + '"' + (w.type === a ? ' selected' : '') + '>' + b + '</option>').join('') + '</select></label>' +
+      (w.type === 'chart' ? '<p><button type="button" class="btn sm" id="voChart">' + chartSVG + ' Chart settings…</button></p>' : '') +
       (w.type === 'gallery' ? '<label class="f">Size of the cards<select id="voCard">' + [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']].map(([a, b]) => '<option value="' + a + '"' + (w.card === a ? ' selected' : '') + '>' + b + '</option>').join('') + '</select></label>' +
         '<label class="f">Picture on the cards<select id="voCover"><option value=""' + (!w.cover ? ' selected' : '') + '>The first picture in the page</option>' + files.map(p => '<option value="' + esc(p.id) + '"' + (w.cover === p.id ? ' selected' : '') + '>The first of “' + esc(p.name) + '”</option>').join('') + '<option value="none"' + (w.cover === 'none' ? ' selected' : '') + '>No picture</option></select></label>' +
         '<label class="chk"><input type="checkbox" id="voFit"' + (w.fit ? ' checked' : '') + '> Show the whole picture (don’t crop it)</label>' : '') +
@@ -3842,8 +3845,9 @@ function viewOptions(dbId, vid) {
     const read = () => ({ name: q('#voName').value.trim() || v().name, type: q('#voType').value, limit: +q('#voLimit').value, icons: q('#voIcons').checked, open: q('#voOpen').value,
       ...(q('#voFreeze') ? { freeze: q('#voFreeze').value, wrapAll: q('#voWrap').checked, lines: q('#voLines').checked } : {}),
       ...(q('#voSubs') ? { subs: q('#voSubs').value } : {}), ...(q('#voCard') ? { card: q('#voCard').value, cover: q('#voCover').value, fit: q('#voFit').checked } : {}) });
-    sh.addEventListener('change', e => { if (e.target.id === 'voType') { saveView(dbId, vid, read()); sh.innerHTML = html(); } });
+    sh.addEventListener('change', e => { if (e.target.id === 'voType') { const r = read(); saveView(dbId, vid, x => ({ ...r, ...(r.type === 'chart' && !x.chart.x ? { chart: { ...x.chart, ...chartDefaults(dbId) } } : {}) })); sh.innerHTML = html(); } });
     sh.addEventListener('click', e => {
+      if (e.target.closest('#voChart')) { saveView(dbId, vid, read()); chartSheet(dbId, vid); return; }
       const b = e.target.closest('[data-ce],[data-cx],#voAddC'); if (!b) return;
       const patch = read();
       if (b.dataset.cx != null) { saveView(dbId, vid, x => ({ ...patch, colors: x.colors.filter((c, i) => i !== +b.dataset.cx) })); sh.innerHTML = html(); return; }
@@ -3882,14 +3886,16 @@ function addView(dbId) {
     '<p class="hint">A view is another way to look at the same entries, with its own filters, sorts, groups and order.</p>' +
     '<label class="chk"><input type="checkbox" id="nvCopy"> Start from the settings of “' + esc(curView(dbId).name) + '”</label>' +
     '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button class="btn pri">Make it</button></div></form>', sh => {
-    sh.addEventListener('change', e => { if (e.target.name === 'nvType') { const nm = sh.querySelector('#nvName'); if (/^(Table|Gallery|List)( \d+)?$/.test(nm.value)) nm.value = VT_NAMES[e.target.value] + ' ' + (d.views.length + 1); } });
+    sh.addEventListener('change', e => { if (e.target.name === 'nvType') { const nm = sh.querySelector('#nvName'); if (/^(Table|Gallery|List|Chart)( \d+)?$/.test(nm.value)) nm.value = VT_NAMES[e.target.value] + ' ' + (d.views.length + 1); } });
     sh.querySelector('form').addEventListener('submit', e => {
       e.preventDefault();
       const type = (sh.querySelector('[name=nvType]:checked') || {}).value || 'table', name = sh.querySelector('#nvName').value.trim() || VT_NAMES[type], id = T.uid('v');
       const base = sh.querySelector('#nvCopy').checked ? { ...JSON.parse(JSON.stringify(curView(dbId))), group: curView(dbId).group ? { ...curView(dbId).group } : null } : {};
       closeSheet();
-      saveDb(dbId, { views: [...dbDef(dbId).views, T.viewDef({ ...base, id, name, type })] });
+      const chart = type === 'chart' ? { ...chartDefaults(dbId), ...(base.chart && base.chart.x ? base.chart : {}) } : base.chart;
+      saveDb(dbId, { views: [...dbDef(dbId).views, T.viewDef({ ...base, id, name, type, ...(chart ? { chart } : {}) })] });
       setCurView(dbId, id);
+      if (type === 'chart') setTimeout(() => chartSheet(dbId, id), 0);
     });
   });
 }
@@ -4200,7 +4206,7 @@ $('dbv').addEventListener('click', e => {
     if (k === 'home') { location.hash = '#dbs'; return; }
     if (k === 'icon') { if (!BUILTIN_DB[dbId]) dbIcon(dbId); return; }
     if (k === 'filter') filterSheet(dbId); else if (k === 'sort') sortSheet(dbId); else if (k === 'group') groupSheet(dbId); else if (k === 'props') propsSheet(dbId);
-    else if (k === 'vopts') viewOptions(dbId, v.id); else if (k === 'addview') addView(dbId);
+    else if (k === 'vopts') viewOptions(dbId, v.id); else if (k === 'addview') addView(dbId); else if (k === 'chart') chartSheet(dbId, v.id);
     else if (k === 'new') dbAddNew(dbId); else if (k === 'newmenu') newMenu(dbId); else if (k === 'addprop') propEditor(dbId, null);
     else if (k === 'addrow') addRow(dbId, b.dataset.gk, null); else if (k === 'addsub') addRow(dbId, null, b.dataset.parent); else if (k === 'addcard') addCard(dbId, b.dataset.gk);
     return;
@@ -4953,10 +4959,10 @@ document.addEventListener('cut', e => { if (!cellsFocused()) return; const t = c
 document.addEventListener('paste', e => { if (!cellsFocused()) return; e.preventDefault(); pasteCells(e.clipboardData.getData('text/plain')); });
 
 /* ---------- gallery and list views ---------- */
-const VT_NAMES = { table: 'Table', gallery: 'Gallery', list: 'List' };
+const VT_NAMES = { table: 'Table', gallery: 'Gallery', list: 'List', chart: 'Chart' };
 const galSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7.5" height="7" rx="1.5"/><rect x="13" y="4" width="7.5" height="7" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7" rx="1.5"/><rect x="13" y="13" width="7.5" height="7" rx="1.5"/></svg>';
 const listSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></svg>';
-const vtIco = t => t === 'gallery' ? galSVG : t === 'list' ? listSVG : tableSVG;
+const vtIco = t => t === 'gallery' ? galSVG : t === 'list' ? listSVG : t === 'chart' ? chartSVG : tableSVG;
 // the properties a view shows: the table's columns, or the ones chosen for cards and lists
 function viewProps(dbId, v) {
   if (v.type === 'table') return dbColumns(dbId, v);
@@ -4990,6 +4996,374 @@ function cardHTML(x, dbId, v, props, gk) {
       return '<div class="dbcp t-' + p.type + '" title="' + esc(p.name) + '">' + label + valHTML(val, p, dbId, x) + (p.type === 'check' ? '<span>' + esc(p.name) + '</span>' : '') + '</div>';
     }).join('') + '</div></div>';
 }
+/* ---------- the chart view (2.20), like Notion's: bars, horizontal bars, a line or a donut ---------- */
+const chartSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="6.5" rx="1"/><rect x="10.5" y="6" width="3" height="11.5" rx="1"/><rect x="15.5" y="9" width="3" height="8.5" rx="1"/></svg>';
+const CH_KINDS = [['bar', 'Vertical bars'], ['hbar', 'Horizontal bars'], ['line', 'Line'], ['donut', 'Donut']];
+const CH_KIND_SVG = {
+  bar: '<path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="6.5" rx="1"/><rect x="10.5" y="6" width="3" height="11.5" rx="1"/><rect x="15.5" y="9" width="3" height="8.5" rx="1"/>',
+  hbar: '<path d="M4 4v16"/><rect x="6.5" y="5.5" width="10" height="3" rx="1"/><rect x="6.5" y="10.5" width="13" height="3" rx="1"/><rect x="6.5" y="15.5" width="6" height="3" rx="1"/>',
+  line: '<path d="M4 20h16"/><path d="M4.5 15.5l4.5-5 4 3 6.5-7.5"/>',
+  donut: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 4.5V8.5M18.5 15.8l-3.4-2"/>'
+};
+const CH_FNS = [['sum', 'Sum'], ['avg', 'Average'], ['median', 'Median'], ['min', 'Smallest'], ['max', 'Largest']];
+const CH_H = { s: 220, m: 320, l: 440, xl: 580 };
+const OPT_HEX = { gray: '#8c8c8c', brown: '#a0705a', orange: '#e07b24', yellow: '#d5a413', green: '#3f9a5c', blue: '#3a7fd2', purple: '#8e5cc5', pink: '#d0569c', red: '#d8504a' };
+const CH_REL = ['relation', 'nodes', 'tasks', 'items'];
+const chXProps = dbId => allProps(dbId).filter(p => p.id === '$title' || GROUPABLE(p));
+const chYProps = dbId => allProps(dbId).filter(p => p.type !== 'title' && calcFns(p).includes('sum'));
+const chDateProp = (p, rows, dbId) => ['date', 'created', 'edited'].includes(p.type) || (p.type === 'rollup' && filterKind(p) === 'date') ||
+  (p.type === 'formula' && rows.slice(0, 20).some(x => { const v = pval(x, p, dbId); return isTyped(v) && (v.rt === 'date' || v.v instanceof Date); }));
+// a chart for a new view: along X a choice property if there is one, else a relation, else when entries were made
+function chartDefaults(dbId) {
+  const ps = chXProps(dbId);
+  const x = ps.find(p => p.type === 'status') || ps.find(p => p.type === 'select') || ps.find(p => p.type === 'multi') || ps.find(p => CH_REL.includes(p.type) && !p.builtin) || ps.find(p => p.type === 'created') || ps.find(p => CH_REL.includes(p.type)) || ps[0];
+  return { kind: 'bar', x: x ? x.id : '', xBy: 'month', y: 'count', fn: 'sum' };
+}
+// the dates between the first and the last bucket, so a line over time has no holes
+function chFillDates(keys, by) {
+  const ks = keys.filter(k => k).sort(); if (ks.length < 2) return keys;
+  const out = [], last = ks[ks.length - 1];
+  let k = ks[0];
+  const next = k2 => by === 'year' ? String(+k2 + 1) : by === 'month' ? (() => { let [y, m] = k2.split('-').map(Number); m++; if (m > 12) { m = 1; y++; } return y + '-' + String(m).padStart(2, '0'); })()
+    : T.dayKey(T.addDays(T.dateMs(k2), by === 'week' ? 7 : 1));
+  while (k <= last && out.length < 400) { out.push(k); k = next(k); }
+  return keys.includes('') ? ['', ...out] : out;
+}
+function chLabel(key, p, by, rows, dbId) {
+  if (p.id === '$title') return itemName(anyItem(key)) || 'Untitled';
+  if (key === '') return 'No ' + p.name;
+  if (OPT_TYPES.includes(p.type)) { const o = optOf(p, key); return o ? o.name : 'Deleted option'; }
+  if (p.type === 'check') return key === '1' ? 'Checked' : 'Unchecked';
+  if (CH_REL.includes(p.type)) return itemName(anyItem(key)) || 'Deleted';
+  if (key[0] === '#') { const n = +key.slice(1); return p.type === 'dur' ? T.fmtDur(n) + ' – ' + T.fmtDur(n + (p.size || 10) * 3600000) : fmtNum(n) + ' – ' + fmtNum(n + (p.size || 10)); }
+  if (by === 'rel' && REL_GROUPS[key]) return REL_GROUPS[key];
+  if (/^\d{4}$/.test(key)) return key;
+  if (/^\d{4}-\d{2}$/.test(key)) return new Date(+key.slice(0, 4), +key.slice(5) - 1, 1).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  if (/^\d{4}-\d{2}-\d{2}$/.test(key)) { const d = new Date(T.dateMs(key)); return (by === 'week' ? 'Week of ' : '') + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); }
+  const x = rows && rows[0]; return x ? (valText(x, p, dbId) || key) : key;
+}
+const chOptHex = (p, key) => { if (!p || !OPT_TYPES.includes(p.type)) return null; const o = optOf(p, key); return o && OPT_HEX[o.color] || null; };
+// works out what the chart shows: the buckets along X, the series, and a value for each
+function chartData(dbId, v) {
+  const c = v.chart, rows = dbRows(dbId, v);
+  const xp = findProp(dbId, c.x);
+  if (!xp) return { rows, err: 'Choose what goes along the X axis.' };
+  const yp = c.y === 'count' ? null : findProp(dbId, c.y);
+  const sp = c.kind !== 'donut' && c.s && c.s !== c.x ? findProp(dbId, c.s) : null;
+  const value = list => { if (!yp) return { rt: 'number', v: list.length }; const r = aggregate(list.map(x => pval(x, yp, dbId)), yp, c.fn); return { ...r, v: Number.isFinite(r.v) ? r.v : 0 }; };
+  // along X
+  let cats;
+  if (xp.id === '$title') cats = rows.map(x => ({ key: x.id, rows: [x] }));
+  else {
+    const g = groupRows(rows, dbId, { group: { p: xp.id, by: c.xBy, size: c.xSize, hideEmpty: false, dir: '', closed: [] } });
+    cats = g ? g.groups : [];
+    if (chDateProp(xp, rows, dbId) && c.xBy !== 'rel' && !c.zero) { const m = new Map(cats.map(g2 => [g2.key, g2.rows])); cats = chFillDates(cats.map(g2 => g2.key), c.xBy).map(k => ({ key: k, rows: m.get(k) || [] })); }
+  }
+  let undated = 0;
+  cats = cats.filter(g => g.key !== '' || (g.rows.length && !c.noNone));
+  if (xp.id !== '$title' && chDateProp(xp, rows, dbId) && c.xBy !== 'rel') {
+    const none = cats.find(g => g.key === '');
+    if (none) { cats = cats.filter(g => g !== none); if (c.kind === 'line') undated = none.rows.length; else cats.push(none); }
+  }
+  // the series (“Group by”), at most 8 and the rest together, so each keeps its own colour
+  let series = [{ key: '*', name: yp ? (CH_FNS.find(f => f[0] === c.fn) || ['', ''])[1] + ' of ' + yp.name : 'Count', ids: null }];
+  if (sp) {
+    const g = groupRows(rows, dbId, { group: { p: sp.id, by: c.sBy, size: 10, hideEmpty: true, dir: '', closed: [] } });
+    let ss = (g ? g.groups : []).filter(s => s.rows.length && !(c.noNone && s.key === ''));
+    const other = ss.length > 8 ? ss.slice(7) : [];
+    if (other.length) ss = ss.slice(0, 7);
+    series = ss.map((s, i) => ({ key: s.key, name: chLabel(s.key, sp, c.sBy, s.rows, dbId), ids: new Set(s.rows.map(x => x.id)), hex: chOptHex(sp, s.key), slot: i }));
+    if (other.length) series.push({ key: '\u0000other', name: 'Other (' + other.length + ')', ids: new Set(other.flatMap(s => s.rows.map(x => x.id))), other: true });
+  }
+  let rt = 'number', fmt = '', cur = '';
+  for (const cat of cats) {
+    cat.name = chLabel(cat.key, xp, c.xBy, cat.rows, dbId);
+    cat.hex = chOptHex(xp, cat.key);
+    cat.vals = series.map(s => { const r = value(s.ids ? cat.rows.filter(x => s.ids.has(x.id)) : cat.rows); if (r.rt) rt = r.rt; if (r.fmt) fmt = r.fmt; if (r.cur) cur = r.cur; return r.v; });
+    cat.total = c.fn === 'avg' || c.fn === 'median' || c.fn === 'min' || c.fn === 'max' ? (sp ? cat.vals.reduce((a, b) => a + b, 0) : cat.vals[0]) : cat.vals.reduce((a, b) => a + b, 0);
+  }
+  if (c.zero) cats = cats.filter(g => g.rows.length && g.total !== 0);
+  if (c.sort === 'x-desc') cats.reverse();
+  else if (c.sort === 'y' || c.sort === 'y-desc') cats.sort((a, b) => (a.total - b.total) * (c.sort === 'y' ? 1 : -1));
+  const all = cats.length;
+  if (c.kind === 'donut') {
+    cats = cats.filter(g => g.total > 0);
+    if (cats.length > 8) {
+      const keep = [...cats].sort((a, b) => b.total - a.total).slice(0, 7), set = new Set(keep), rest = cats.filter(g => !set.has(g));
+      cats = cats.filter(g => set.has(g));
+      cats.push({ key: '\u0000other', name: 'Other (' + rest.length + ')', other: true, rows: rest.flatMap(g => g.rows), vals: [rest.reduce((a, g) => a + g.total, 0)], total: rest.reduce((a, g) => a + g.total, 0) });
+    }
+  } else if (cats.length > 100) cats = cats.slice(0, 100);
+  if (c.kind === 'line' && c.cum) { const run = series.map(() => 0); for (const cat of cats) { cat.vals = cat.vals.map((x, i) => (run[i] += x)); cat.total = cat.vals.reduce((a, b) => a + b, 0); } }
+  return { rows, xp, yp, sp, cats, series, rt, fmt, cur, cut: all - (c.kind === 'donut' ? all : cats.length), undated, whole: !yp || ['count'].includes(c.fn) || (rt === 'number' && fmt === 'int') };
+}
+const chFmt = (D, v) => D.rt === 'dur' ? (!v ? '0' : v >= 3600000 ? T.fmtDur(v) : v >= 60000 ? Math.round(v / 60000) + 'm' : Math.round(v / 1000) + 's') : D.rt === 'pct' ? fmtNum(v, '1') + '%' : fmtNum(Math.round(v * 100) / 100, D.fmt, D.cur);
+function chTicks(max, dur, whole) {
+  if (dur) return repTicks(max, true);
+  if (!(max > 0)) return { top: 1, ticks: [0, 1] };
+  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+  let step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+  if (whole) step = Math.max(1, Math.round(step)); // counts go 0, 1, 2…, never 0.5
+  const top = Math.ceil(max / step - 1e-9) * step, ticks = [];
+  for (let t = 0; t <= top + step / 2; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
+  return { top, ticks };
+}
+const chTick = (D, v) => D.rt === 'dur' ? repTick(v, true) : Math.abs(v) >= 1e6 ? fmtNum(Math.round(v / 1e5) / 10) + 'M' : Math.abs(v) >= 1e4 ? fmtNum(Math.round(v / 100) / 10) + 'k' : fmtNum(v);
+const chEsc = s => esc(String(s));
+const chCut = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+// a bar with its far end rounded (4px), anchored square on the axis
+function chBarPath(x, y, w, h, r, horiz) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (!r) return 'M' + x + ' ' + y + 'h' + w + 'v' + h + 'h' + -w + 'Z';
+  return horiz ? 'M' + x + ' ' + y + 'h' + (w - r) + 'a' + r + ' ' + r + ' 0 0 1 ' + r + ' ' + r + 'v' + (h - 2 * r) + 'a' + r + ' ' + r + ' 0 0 1 ' + -r + ' ' + r + 'h' + -(w - r) + 'Z'
+    : 'M' + x + ' ' + (y + h) + 'v' + -(h - r) + 'a' + r + ' ' + r + ' 0 0 1 ' + r + ' ' + -r + 'h' + (w - 2 * r) + 'a' + r + ' ' + r + ' 0 0 1 ' + r + ' ' + r + 'v' + (h - r) + 'Z';
+}
+let chLast = null; // what the chart on screen shows, for tooltips and clicks
+function drawChart(dbId, v) {
+  const c = v.chart, D = chartData(dbId, v), wrap = $('dbWrap');
+  dbCount(dbId, D.rows);
+  const set = '<button type="button" class="btn sm" data-db="chart">' + chartSVG + ' Chart settings</button>';
+  if (D.err || !D.rows.length || !D.cats.length) {
+    chLast = null;
+    wrap.innerHTML = '<div class="dbchart"><p class="empty">' + (D.err ? esc(D.err) : !D.rows.length ? 'Nothing to chart: no entries are in this view.' : 'Nothing to chart with these settings.') + '</p><p style="text-align:center">' + set + '</p></div>';
+    return;
+  }
+  const th = repTheme(), W = Math.max(260, (wrap.clientWidth || 600) - 4), multi = D.series.length > 1;
+  const colorOf = (cat, si) => {
+    const s = D.series[si];
+    if (multi) return s.other ? th.other : c.color === 'auto' && s.hex ? s.hex : th.pal[s.slot % th.pal.length];
+    if (c.kind === 'donut') return cat.other ? th.other : c.color === 'auto' && cat.hex ? cat.hex : th.pal[D.cats.indexOf(cat) % th.pal.length];
+    return c.color === 'auto' && cat.hex ? cat.hex : 'var(--accent)';
+  };
+  D.colorOf = colorOf;
+  const font = 'font-size="11.5" fill="currentColor"';
+  let svg = '', H, legend = multi || c.kind === 'donut';
+  const yName = D.series.length === 1 ? D.series[0].name : (D.yp ? (CH_FNS.find(f => f[0] === c.fn) || ['', ''])[1] + ' of ' + D.yp.name : 'Count');
+  if (c.kind === 'donut') {
+    H = CH_H[c.height];
+    const wide = W >= 560, size = Math.min(H, wide ? W * 0.5 : W), R = size / 2 - 6, r0 = R * 0.62, cx = wide ? size / 2 : W / 2, cy = size / 2;
+    const tot = D.cats.reduce((a, g) => a + g.total, 0);
+    let a = -Math.PI / 2, paths = '';
+    D.cats.forEach((g, i) => {
+      const da = tot ? g.total / tot * Math.PI * 2 : 0, col = colorOf(g, 0);
+      paths += '<path class="chm" data-ci="' + i + '" d="' + arcPath(cx, cy, r0, R, a, a + da) + '" style="fill:' + col + '" stroke="' + th.bg + '" stroke-width="2" tabindex="0" role="button" aria-label="' + chEsc(g.name + ': ' + chFmt(D, g.total) + ', ' + Math.round(g.total / tot * 100) + '%') + '"/>';
+      if (c.labels && da > 0.35) { const m = a + da / 2, lr = (R + r0) / 2, col2 = col.startsWith('var') ? '#ffffff' : inkOn(col); paths += '<text x="' + (cx + lr * Math.cos(m)).toFixed(1) + '" y="' + (cy + lr * Math.sin(m) + 4).toFixed(1) + '" text-anchor="middle" font-size="11.5" font-weight="600" fill="' + col2 + '" pointer-events="none">' + Math.round(g.total / tot * 100) + '%</text>'; }
+      a += da;
+    });
+    svg = '<svg class="chsvg" width="' + (wide ? size : W) + '" height="' + size + '" viewBox="0 0 ' + (wide ? size : W) + ' ' + size + '" role="group" aria-label="' + chEsc(yName + ' by ' + D.xp.name) + '">' + paths +
+      '<text x="' + cx + '" y="' + (cy - 2) + '" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">' + chEsc(chFmt(D, tot)) + '</text><text x="' + cx + '" y="' + (cy + 18) + '" text-anchor="middle" ' + font + ' opacity=".7">' + chEsc(chCut(yName, 22)) + '</text></svg>';
+    const leg = '<ul class="chleg chlegd">' + D.cats.map((g, i) => '<li><button type="button" data-ci="' + i + '"><i style="background:' + colorOf(g, 0) + '"></i><span>' + chEsc(g.name) + '</span><b>' + chEsc(chFmt(D, g.total)) + '</b><small>' + (tot ? Math.round(g.total / tot * 100) : 0) + '%</small></button></li>').join('') + '</ul>';
+    wrap.innerHTML = '<div class="dbchart"><div class="chdonut' + (wide ? ' wide' : '') + '">' + svg + (c.legend ? leg : '') + '</div>' + chTable(D) + chNote(D) + '</div>';
+    chLast = { dbId, vid: v.id, D };
+    return;
+  }
+  const stacked = multi && (c.kind !== 'line') && c.stack;
+  const max = Math.max(0, ...D.cats.map(g => stacked ? g.vals.reduce((a, b) => a + Math.max(0, b), 0) : Math.max(...g.vals)));
+  const tk = chTicks(max, D.rt === 'dur', D.whole), tickW = Math.max(...tk.ticks.map(t => chTick(D, t).length)) * 6.6 + 10;
+  if (c.kind === 'hbar') {
+    const n = D.cats.length, row = multi && !stacked ? Math.max(26, 10 + D.series.length * 10) : 28;
+    const lw = Math.min(Math.round(W * 0.36), Math.max(60, Math.max(...D.cats.map(g => Math.min(g.name.length, 28))) * 6.6 + 12));
+    const top = 6 + (c.axes ? 18 : 0), padR = c.labels ? 56 : 16, pw = W - lw - padR;
+    H = top + n * row + 26;
+    const X = val => lw + (tk.top ? val / tk.top * pw : 0);
+    let g = '';
+    if (c.grid) g += tk.ticks.map(t => '<line x1="' + X(t).toFixed(1) + '" x2="' + X(t).toFixed(1) + '" y1="' + top + '" y2="' + (top + n * row) + '" class="chgrid"/>').join('');
+    g += tk.ticks.map(t => '<text x="' + X(t).toFixed(1) + '" y="' + (top + n * row + 16) + '" text-anchor="middle" ' + font + ' opacity=".7">' + chEsc(chTick(D, t)) + '</text>').join('');
+    D.cats.forEach((cat, i) => {
+      const y0 = top + i * row;
+      g += '<rect class="chhit" data-ci="' + i + '" x="0" y="' + y0 + '" width="' + W + '" height="' + row + '"/>';
+      g += '<text x="' + (lw - 8) + '" y="' + (y0 + row / 2 + 4) + '" text-anchor="end" ' + font + '>' + chEsc(chCut(cat.name, 28)) + '</text>';
+      if (stacked) {
+        let acc = 0; const bh = 18, by = y0 + (row - bh) / 2, last = cat.vals.reduce((l, x, k) => x > 0 ? k : l, -1);
+        cat.vals.forEach((val, si) => { if (val <= 0) return; const x0 = X(acc), w = X(acc + val) - x0 - (si === last ? 0 : 2); acc += val; if (w > 0.5) g += '<path class="chm" data-ci="' + i + '" data-si="' + si + '" d="' + chBarPath(x0, by, w, bh, si === last ? 4 : 0, true) + '" style="fill:' + colorOf(cat, si) + '"/>'; });
+      } else {
+        const k = cat.vals.length, bh = k > 1 ? Math.max(6, (row - 8) / k - 2) : 18;
+        cat.vals.forEach((val, si) => { const w = X(Math.max(0, val)) - lw, by = y0 + (row - (bh + 2) * k + 2) / 2 + si * (bh + 2); if (w > 0.5) g += '<path class="chm" data-ci="' + i + '" data-si="' + si + '" d="' + chBarPath(lw, by, w, bh, 4, true) + '" style="fill:' + colorOf(cat, si) + '"/>'; });
+      }
+      if (c.labels) g += '<text x="' + (X(cat.total) + 6).toFixed(1) + '" y="' + (y0 + row / 2 + 4) + '" ' + font + ' font-weight="600">' + chEsc(chFmt(D, stacked || !multi ? cat.total : Math.max(...cat.vals))) + '</text>';
+    });
+    g += '<line x1="' + lw + '" x2="' + lw + '" y1="' + top + '" y2="' + (top + n * row) + '" class="chaxis"/>';
+    if (c.axes) g += '<text x="' + (lw + pw / 2) + '" y="12" text-anchor="middle" ' + font + ' font-weight="600">' + chEsc(yName) + '</text>';
+    svg = '<svg class="chsvg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="group" aria-label="' + chEsc(yName + ' by ' + D.xp.name) + '">' + g + '</svg>';
+  } else {
+    H = CH_H[c.height];
+    const n = D.cats.length, right = 12;
+    let left = tickW + (c.axes ? 18 : 0), plotW = W - left - right, band = plotW / n;
+    const maxLab = Math.max(...D.cats.map(g => Math.min(g.name.length, 18)));
+    const rot = maxLab * 6.4 + 8 > band;
+    let every = rot ? Math.max(1, Math.ceil(24 / band)) : 1;
+    const bottom = (rot ? Math.min(96, maxLab * 4.6 + 18) : 24) + (c.axes ? 18 : 0), top = c.labels ? 20 : 10, plotH = H - top - bottom;
+    if (rot) { // the first label leans left past the axis: make room for it
+      const need = Math.min(90, Math.min(D.cats[0].name.length, 18) * 6.4 * 0.77 + 6) - band / 2;
+      if (need > left) { left = need; plotW = W - left - right; band = plotW / n; every = Math.max(1, Math.ceil(24 / band)); }
+    }
+    const Y = val => top + plotH - (tk.top ? val / tk.top * plotH : 0);
+    let g = '';
+    if (c.grid) g += tk.ticks.map(t => '<line x1="' + left + '" x2="' + (W - right) + '" y1="' + Y(t).toFixed(1) + '" y2="' + Y(t).toFixed(1) + '" class="chgrid"/>').join('');
+    g += tk.ticks.map(t => '<text x="' + (left - 8) + '" y="' + (Y(t) + 4).toFixed(1) + '" text-anchor="end" ' + font + ' opacity=".7">' + chEsc(chTick(D, t)) + '</text>').join('');
+    D.cats.forEach((cat, i) => {
+      const cx = left + band * (i + 0.5);
+      if (i % every === 0) g += rot ? '<text transform="translate(' + cx.toFixed(1) + ' ' + (top + plotH + 12) + ') rotate(-40)" text-anchor="end" ' + font + '>' + chEsc(chCut(cat.name, 18)) + '</text>'
+        : '<text x="' + cx.toFixed(1) + '" y="' + (top + plotH + 17) + '" text-anchor="middle" ' + font + '>' + chEsc(chCut(cat.name, Math.max(3, Math.floor(band / 6.4)))) + '</text>';
+      g += '<rect class="chhit" data-ci="' + i + '" x="' + (left + band * i).toFixed(1) + '" y="' + top + '" width="' + band.toFixed(1) + '" height="' + plotH + '"/>';
+    });
+    if (c.kind === 'bar') {
+      D.cats.forEach((cat, i) => {
+        const x0 = left + band * i;
+        if (stacked) {
+          const bw = Math.min(56, band * 0.66), bx = x0 + (band - bw) / 2, last = cat.vals.reduce((l, x, k) => x > 0 ? k : l, -1);
+          let acc = 0;
+          cat.vals.forEach((val, si) => { if (val <= 0) return; const y1 = Y(acc + val), h = Y(acc) - y1 - (si === last ? 0 : 2); acc += val; if (h > 0.5) g += '<path class="chm" data-ci="' + i + '" data-si="' + si + '" d="' + chBarPath(bx, y1 + (si === last ? 0 : 2), bw, h, si === last ? 4 : 0) + '" style="fill:' + colorOf(cat, si) + '"/>'; });
+          if (c.labels && cat.total) g += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (Y(acc) - 6).toFixed(1) + '" text-anchor="middle" ' + font + ' font-weight="600">' + chEsc(chFmt(D, cat.total)) + '</text>';
+        } else {
+          const k = cat.vals.length, gw = Math.min(k > 1 ? 22 * k : 56, band * (k > 1 ? 0.84 : 0.66)), bw = (gw - (k - 1) * 2) / k, gx = x0 + (band - gw) / 2;
+          cat.vals.forEach((val, si) => {
+            const bx = gx + si * (bw + 2), y1 = Y(Math.max(0, val)), h = Y(0) - y1;
+            if (h > 0.5) g += '<path class="chm" data-ci="' + i + '" data-si="' + si + '" d="' + chBarPath(bx, y1, bw, h, 4) + '" style="fill:' + colorOf(cat, si) + '"/>';
+            if (c.labels && val && (k === 1 || bw >= 18)) g += '<text x="' + (bx + bw / 2).toFixed(1) + '" y="' + (y1 - 6).toFixed(1) + '" text-anchor="middle" font-size="' + (k > 1 ? 10 : 11.5) + '" fill="currentColor" font-weight="600">' + chEsc(chFmt(D, val)) + '</text>';
+          });
+        }
+      });
+    } else { // line
+      const pts = si => D.cats.map((cat, i) => [left + band * (i + 0.5), Y(Math.max(0, cat.vals[si]))]);
+      const pathOf = p => {
+        if (!c.smooth || p.length < 3) return p.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('');
+        const n2 = p.length, dx = [], m = [], t = [];
+        for (let i = 0; i < n2 - 1; i++) { dx[i] = p[i + 1][0] - p[i][0]; m[i] = (p[i + 1][1] - p[i][1]) / dx[i]; }
+        t[0] = m[0]; t[n2 - 1] = m[n2 - 2];
+        for (let i = 1; i < n2 - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : 2 / (1 / m[i - 1] + 1 / m[i]);
+        let d = 'M' + p[0][0].toFixed(1) + ' ' + p[0][1].toFixed(1);
+        for (let i = 0; i < n2 - 1; i++) d += 'C' + (p[i][0] + dx[i] / 3).toFixed(1) + ' ' + (p[i][1] + t[i] * dx[i] / 3).toFixed(1) + ' ' + (p[i + 1][0] - dx[i] / 3).toFixed(1) + ' ' + (p[i + 1][1] - t[i + 1] * dx[i] / 3).toFixed(1) + ' ' + p[i + 1][0].toFixed(1) + ' ' + p[i + 1][1].toFixed(1);
+        return d;
+      };
+      D.series.forEach((s, si) => {
+        const p = pts(si), col = colorOf(D.cats[0], si), d = pathOf(p);
+        if (!multi) g += '<path d="' + d + 'L' + p[p.length - 1][0].toFixed(1) + ' ' + Y(0).toFixed(1) + 'L' + p[0][0].toFixed(1) + ' ' + Y(0).toFixed(1) + 'Z" style="fill:' + col + '" opacity=".12" pointer-events="none"/>';
+        g += '<path d="' + d + '" fill="none" style="stroke:' + col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" pointer-events="none"/>';
+        if (D.cats.length <= 60) g += p.map((q, i) => '<circle class="chm" data-ci="' + i + '" data-si="' + si + '" cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="4" style="fill:' + col + '" stroke="' + th.bg + '" stroke-width="2"/>').join('');
+        const le = Math.max(1, Math.ceil(30 / band));
+        if (c.labels) g += p.map((q, i) => i % le ? '' : '<text x="' + q[0].toFixed(1) + '" y="' + (q[1] - 9).toFixed(1) + '" text-anchor="middle" font-size="10.5" fill="currentColor" font-weight="600" pointer-events="none">' + chEsc(chFmt(D, D.cats[i].vals[si])) + '</text>').join('');
+      });
+      g += '<line class="chcross" x1="0" x2="0" y1="' + top + '" y2="' + (top + plotH) + '" hidden/>';
+    }
+    g += '<line x1="' + left + '" x2="' + (W - right) + '" y1="' + Y(0).toFixed(1) + '" y2="' + Y(0).toFixed(1) + '" class="chaxis"/>';
+    if (c.axes) g += '<text transform="translate(12 ' + (top + plotH / 2) + ') rotate(-90)" text-anchor="middle" ' + font + ' font-weight="600">' + chEsc(chCut(yName, 40)) + '</text>' +
+      '<text x="' + (left + plotW / 2) + '" y="' + (H - 4) + '" text-anchor="middle" ' + font + ' font-weight="600">' + chEsc(D.xp.name) + '</text>';
+    svg = '<svg class="chsvg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="group" aria-label="' + chEsc(yName + ' by ' + D.xp.name) + '">' + g + '</svg>';
+  }
+  const leg = legend && c.legend ? '<ul class="chleg">' + D.series.map((s, si) => '<li><i style="background:' + colorOf(D.cats[0], si) + '"></i><span>' + chEsc(s.name) + '</span></li>').join('') + '</ul>' : '';
+  wrap.innerHTML = '<div class="dbchart">' + leg + '<div class="chplot">' + svg + '</div>' + chTable(D) + chNote(D) + '</div>';
+  chLast = { dbId, vid: v.id, D };
+}
+function chNote(D) {
+  return (D.cut > 0 ? '<p class="hint chnote">Showing the first ' + D.cats.length + ' of ' + (D.cats.length + D.cut) + '. A filter on this view keeps the chart readable.</p>' : '') +
+    (D.undated ? '<p class="hint chnote">' + plural(D.undated, 'entry', 'entries') + ' without “' + esc(D.xp.name) + '” ' + (D.undated === 1 ? 'isn’t' : 'aren’t') + ' on the line.</p>' : '');
+}
+// the numbers behind the chart, as a table you can open
+function chTable(D) {
+  const multi = D.series.length > 1;
+  return '<details class="chdata"><summary>See the numbers</summary><div class="chtw"><table><thead><tr><th>' + chEsc(D.xp.name) + '</th>' + D.series.map(s => '<th>' + chEsc(s.name) + '</th>').join('') + (multi ? '<th>Total</th>' : '') + '<th>Entries</th></tr></thead><tbody>' +
+    D.cats.map(g => '<tr><td>' + chEsc(g.name) + '</td>' + g.vals.map(x => '<td>' + chEsc(chFmt(D, x)) + '</td>').join('') + (multi ? '<td><b>' + chEsc(chFmt(D, g.total)) + '</b></td>' : '') + '<td>' + g.rows.length + '</td></tr>').join('') + '</tbody></table></div></details>';
+}
+// the entries behind a bar, a point or a slice
+function chartEntries(ci, si) {
+  const L = chLast; if (!L) return;
+  const D = L.D, cat = D.cats[ci]; if (!cat) return;
+  const s = si != null && D.series.length > 1 ? D.series[si] : null;
+  const list = s && s.ids ? cat.rows.filter(x => s.ids.has(x.id)) : cat.rows;
+  const val = s ? cat.vals[si] : cat.total;
+  openSheet('<h3 id="sheetTitle">' + chEsc(cat.name) + (s ? ' · ' + chEsc(s.name) : '') + '</h3><p class="hint" style="margin-top:-6px">' + chEsc((D.series.length > 1 && !s ? 'Total' : D.series[s ? si : 0].name) + ': ' + chFmt(D, val)) + ' · ' + plural(list.length, 'entry', 'entries') + '</p>' +
+    '<div class="chents">' + list.slice(0, 300).map(x => '<button type="button" class="chent" data-open="' + esc(x.id) + '">' + itemIco(x, true) + '<span>' + esc(itemName(x) || 'Untitled') + '</span>' + (D.yp ? '<small>' + esc(valText(x, D.yp, L.dbId) || '') + '</small>' : '') + '</button>').join('') + '</div>' +
+    (list.length > 300 ? '<p class="hint">And ' + (list.length - 300) + ' more.</p>' : '') + '<div class="btns"><button type="button" class="btn pri" data-x>Close</button></div>', sh => {
+    sh.addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (!b) return; const x = anyItem(b.dataset.open); closeSheet(); if (x) openItem(x, true); });
+  });
+}
+function chartTip(el, cx, cy) {
+  const L = chLast; if (!L) return;
+  const D = L.D, ci = +el.dataset.ci, cat = D.cats[ci]; if (!cat) return;
+  const tip = $('dbTip');
+  if (D.series.length > 1) {
+    const rows = D.series.map((s, si) => ({ color: D.colorOf(cat, si), v: chFmt(D, cat.vals[si]), n: s.name })).filter((r, si) => cat.vals[si]);
+    if (curView(L.dbId).chart.kind !== 'line') rows.push({ v: chFmt(D, cat.total), n: 'Total' });
+    tipShow(cx, cy, cat.name, rows, tip);
+  } else {
+    const tot = D.cats.reduce((a, g) => a + g.total, 0);
+    tipShow(cx, cy, cat.name, [{ color: D.colorOf(cat, 0), v: chFmt(D, cat.total), n: D.series[0].name + (curView(L.dbId).chart.kind === 'donut' && tot ? ' · ' + Math.round(cat.total / tot * 100) + '%' : '') }, { v: String(cat.rows.length), n: cat.rows.length === 1 ? 'entry' : 'entries' }], tip);
+  }
+}
+// the chart's settings: they apply as you change them, like in Notion
+function chartSheet(dbId, vid) {
+  const V = () => dbDef(dbId).views.find(w => w.id === vid) || curView(dbId);
+  const opt = (val, label, cur) => '<option value="' + esc(val) + '"' + (val === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
+  const html = () => {
+    const v = V(), c = v.chart, rows = dbRows(dbId, v), xp = findProp(dbId, c.x), sp = findProp(dbId, c.s), donut = c.kind === 'donut';
+    const byOpts = p => p && chDateProp(p, rows, dbId) ? [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['rel', 'Relative (today, this week…)']] : null;
+    const xb = byOpts(xp), sb = byOpts(sp), xNum = xp && !xb && ['num', 'formula'].includes(filterKind(xp)) && xp.id !== '$title';
+    const ck = (id, label, on) => '<label class="chk"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
+    return '<h3 id="sheetTitle">Chart <small class="hint">' + esc(v.name) + '</small></h3><form id="chForm" novalidate>' +
+      '<div class="f"><span>Type</span><div class="chkinds" role="radiogroup">' + CH_KINDS.map(([k, n]) => '<button type="button" role="radio" data-ck="' + k + '" aria-checked="' + (c.kind === k) + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + CH_KIND_SVG[k] + '</svg><span>' + n + '</span></button>').join('') + '</div></div>' +
+      '<label class="f">' + (donut ? 'Slices' : c.kind === 'hbar' ? 'Y axis (the bars)' : 'X axis') + '<select id="chX">' + (xp ? '' : opt('', 'Choose a property', '')) + chXProps(dbId).map(p => opt(p.id, p.name, c.x)).join('') + '</select></label>' +
+      (xb ? '<label class="f">By<select id="chXBy">' + xb.map(([a, b]) => opt(a, b, c.xBy)).join('') + '</select></label>' : '') +
+      (xNum ? '<label class="f">Size of each range<input type="number" id="chXSize" min="0" step="any" value="' + c.xSize + '"></label>' : '') +
+      '<div class="chrow"><label class="f">' + (donut ? 'Size of the slices' : c.kind === 'hbar' ? 'X axis (the length)' : 'Y axis') + '<select id="chY">' + opt('count', 'Count of entries', c.y) + chYProps(dbId).map(p => opt(p.id, p.name, c.y)).join('') + '</select></label>' +
+        (c.y !== 'count' ? '<label class="f">Calculation<select id="chFn">' + CH_FNS.map(([a, b]) => opt(a, b, c.fn)).join('') + '</select></label>' : '') + '</div>' +
+      (donut ? '' : '<label class="f">Group by<select id="chS">' + opt('', 'Nothing', c.s) + chXProps(dbId).filter(p => p.id !== '$title' && p.id !== c.x).map(p => opt(p.id, p.name, c.s)).join('') + '</select></label>' +
+        (sb ? '<label class="f">By<select id="chSBy">' + sb.map(([a, b]) => opt(a, b, c.sBy)).join('') + '</select></label>' : '') +
+        (sp && c.kind !== 'line' ? '<div class="f"><span>Groups</span><div class="lseg" role="group"><button type="button" data-cs="1" aria-pressed="' + c.stack + '">Stacked</button><button type="button" data-cs="0" aria-pressed="' + !c.stack + '">Side by side</button></div></div>' : '')) +
+      '<label class="f">Sort<select id="chSort">' + [['x', 'In the order of the ' + (donut ? 'slices' : 'axis')], ['x-desc', 'In the reverse order'], ['y-desc', 'Biggest first'], ['y', 'Smallest first']].map(([a, b]) => opt(a, b, c.sort)).join('') + '</select></label>' +
+      '<div class="f"><span>Colours</span><div class="lseg" role="group"><button type="button" data-cc="auto" aria-pressed="' + (c.color === 'auto') + '">Colours of the options</button><button type="button" data-cc="one" aria-pressed="' + (c.color === 'one') + '">' + (donut || sp ? 'A set of colours' : 'One colour') + '</button></div></div>' +
+      (c.kind !== 'hbar' ? '<div class="f"><span>Height</span><div class="lseg" role="group">' + [['s', 'Small'], ['m', 'Medium'], ['l', 'Large'], ['xl', 'Extra large']].map(([a, b]) => '<button type="button" data-chh="' + a + '" aria-pressed="' + (c.height === a) + '">' + b + '</button>').join('') + '</div></div>' : '') +
+      '<div class="f"><span>Show</span>' +
+        ck('chLabels', donut ? 'Percentages on the slices' : 'The values on the chart', c.labels) +
+        (donut ? '' : ck('chGrid', 'Grid lines', c.grid) + ck('chAxes', 'The names of the axes', c.axes)) +
+        ck('chLegend', 'The legend', c.legend) +
+        ck('chZero', 'Hide empty ' + (donut ? 'slices' : 'groups'), c.zero) + ck('chNone', 'Hide “No ' + esc(xp ? xp.name : 'value') + '”', c.noNone) +
+        (c.kind === 'line' ? ck('chCum', 'Cumulative (each point adds the ones before)', c.cum) + ck('chSmooth', 'A smooth line', c.smooth) : '') + '</div>' +
+      '<p class="hint">The chart uses the entries this view shows, so the view’s filter and the search apply. Tap a bar, a point or a slice to see its entries.</p>' +
+      '<div class="btns"><button type="button" class="btn pri" data-x>Done</button></div></form>';
+  };
+  openSheet(html(), sh => {
+    const q = s => sh.querySelector(s);
+    const save = patch => { if (saveView(dbId, vid, x => ({ chart: { ...x.chart, ...patch } }))) { const st = sh.scrollTop; sh.innerHTML = html(); sh.scrollTop = st; } };
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('[data-ck],[data-cs],[data-cc],[data-chh]'); if (!b) return;
+      if (b.dataset.ck) save({ kind: b.dataset.ck }); else if (b.dataset.cs) save({ stack: b.dataset.cs === '1' }); else if (b.dataset.cc) save({ color: b.dataset.cc }); else save({ height: b.dataset.chh });
+    });
+    sh.addEventListener('change', e => {
+      const t = e.target, id = t.id;
+      const m = { chX: 'x', chXBy: 'xBy', chY: 'y', chFn: 'fn', chS: 's', chSBy: 'sBy', chSort: 'sort' };
+      const b = { chLabels: 'labels', chGrid: 'grid', chAxes: 'axes', chLegend: 'legend', chZero: 'zero', chNone: 'noNone', chCum: 'cum', chSmooth: 'smooth' };
+      if (m[id]) save({ [m[id]]: t.value }); else if (b[id]) save({ [b[id]]: t.checked }); else if (id === 'chXSize') { const n = parseFloat(t.value); if (n > 0) save({ xSize: n }); }
+    });
+    sh.addEventListener('submit', e => e.preventDefault());
+  }, { noFocus: true, cls: 'lookm' });
+}
+// hovering and tapping the chart
+$('dbv').addEventListener('pointermove', e => {
+  const L = chLast; if (!L || e.pointerType === 'touch') return;
+  const m = e.target.closest && e.target.closest('#dbWrap .chsvg [data-ci], #dbWrap .chleg [data-ci]');
+  const svg = e.target.closest && e.target.closest('#dbWrap .chsvg');
+  const cross = svg && svg.querySelector('.chcross');
+  if (!m) { $('dbTip').hidden = true; if (cross) cross.setAttribute('hidden', ''); return; }
+  chartTip(m, e.clientX, e.clientY);
+  if (cross && m.classList.contains('chhit')) { const r = m.getBBox(); cross.setAttribute('x1', r.x + r.width / 2); cross.setAttribute('x2', r.x + r.width / 2); cross.removeAttribute('hidden'); }
+});
+$('dbv').addEventListener('pointerleave', () => { const t = $('dbTip'); if (t) t.hidden = true; });
+$('dbv').addEventListener('click', e => {
+  const m = e.target.closest('#dbWrap .chsvg [data-ci], #dbWrap .chleg [data-ci]'); if (!m || !chLast) return;
+  $('dbTip').hidden = true;
+  chartEntries(+m.dataset.ci, m.dataset.si != null ? +m.dataset.si : null);
+}, true);
+$('dbv').addEventListener('keydown', e => {
+  const m = e.target.closest && e.target.closest('#dbWrap .chsvg [data-ci]');
+  if (m && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); chartEntries(+m.dataset.ci, m.dataset.si != null ? +m.dataset.si : null); }
+});
+$('dbv').addEventListener('focusin', e => {
+  const m = e.target.closest && e.target.closest('#dbWrap .chsvg [data-ci]'); if (!m) return;
+  const r = m.getBoundingClientRect(); chartTip(m, r.left + r.width / 2, r.top);
+});
+$('dbv').addEventListener('focusout', () => { const t = $('dbTip'); if (t) t.hidden = true; });
+
 function drawGallery(dbId, v) {
   const rows = dbRows(dbId, v), mine = !BUILTIN_DB[dbId], props = viewProps(dbId, v), gr = v.group ? groupRows(rows, dbId, v) : null;
   const grid = (list, gk) => { const [show, left] = capRows(list, gk == null ? '' : gk, v); return '<div class="dbgal c-' + v.card + '" role="list"' + (gk != null ? ' data-grp data-gk="' + esc(gk) + '"' : '') + '>' + show.map(x => cardHTML(x, dbId, v, props, gk)).join('') +
@@ -6999,8 +7373,8 @@ function drawTotals() {
   drawProjects();
 }
 // the tooltip: the value first, then what it is
-function tipShow(x, y, title, rows) {
-  const t = $('tTip'); t.replaceChildren();
+function tipShow(x, y, title, rows, el) {
+  const t = el || $('tTip'); t.replaceChildren();
   if (title) { const h = document.createElement('b'); h.className = 'rtt'; h.textContent = title; t.append(h); }
   for (const r of rows) {
     const d = document.createElement('div'); d.className = 'rtr';
