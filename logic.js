@@ -816,21 +816,45 @@
     return '\ufeff' + rows.join('\n') + '\n';
   }
 
-  // Records for Notion: sessions (Type "Activity", or "Task" for a task's timer) and tasks ticked off without a timer (Type "Task").
-  function recordsCSV(sessions, done, nodesById, tagsById, taskNoOf) {
+  // Records for Notion, one row each: sessions (Type "Activity", or "Task" for a task's timer), tasks ticked off without
+  // a timer, and (o.open) tasks with no time yet. Status says where a task is: "Not started", "In Progress" (time has
+  // been measured) or "Done". Parent and Child: the direct parents and children of the row's activity or task, with
+  // their ID numbers, in numbered columns (Parent 1, Parent ID 1, Parent 2…) or, with o.joined, one column each with
+  // the values separated by commas. o.family(kind, id) → { parents: [[name, no]], children: [[name, no]] }.
+  function recordsCSV(sessions, done, nodesById, tagsById, taskNoOf, o) {
+    o = o || {};
     const taskNo = id => taskNoOf ? taskNoOf(id) : null;
-    const head = ['Type', 'ID', 'Task ID', 'Activity ID', 'Activity', 'Path', 'Top level', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
-    const rows = [head.join(',')];
     const hm = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
     const aNo = a => (nodesById.get(a) || {}).no || '';
-    const names = a => { const p = a ? pathNames(a, nodesById) : []; const name = p.length ? p[p.length - 1] : a ? 'Unknown activity' : 'No activity'; return [name, p.join(' / ') || name, p[0] || name]; };
+    const names = a => { const p = a ? pathNames(a, nodesById) : []; const name = p.length ? p[p.length - 1] : a ? 'Unknown activity' : 'No activity'; return [name, p.join(' / ') || name]; };
+    const tagNames = l => (l || []).map(id => (tagsById.get(id) || {}).name || '').filter(Boolean).join(', ');
+    const status = id => (id && o.statusOf ? o.statusOf(id) : '') || '';
+    const fam = (kind, id) => (id && o.family ? o.family(kind, id) : null) || { parents: [], children: [] };
     const items = [...sessions.map(r => ({ at: r.s, r })), ...done.map(t => ({ at: t.done, t }))].sort((x, y) => x.at - y.at);
+    const open = [...(o.open || [])].sort((x, y) => (x.created || 0) - (y.created || 0));
+    const rows = [];
     for (const { r, t } of items) {
-      if (r) rows.push([r.k ? 'Task' : 'Activity', r.no || '', r.k ? (taskNo(r.k) || '') : '', aNo(r.a), ...names(r.a), r.kt || '', dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e),
-        ((r.e - r.s) / 60000).toFixed(2), fmtClock(r.e - r.s), r.c || '', (r.t || []).map(id => (tagsById.get(id) || {}).name || '').filter(Boolean).join(', ')].map(csvCell).join(','));
-      else rows.push(['Task', '', t.no || '', aNo(t.a), ...names(t.a), t.title || '', dayKey(t.done), '', dayKey(t.done) + ' ' + hm(t.done), '', '', t.note || '', ''].map(csvCell).join(','));
+      if (r) rows.push({ f: r.k ? fam('task', r.k) : fam('node', r.a), c: [r.k ? 'Task' : 'Activity', r.no || '', r.k ? (taskNo(r.k) || '') : '', r.k ? status(r.k) : '', aNo(r.a), ...names(r.a), r.kt || '',
+        dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e), ((r.e - r.s) / 60000).toFixed(2), fmtClock(r.e - r.s), r.c || '', tagNames(r.t)] });
+      else rows.push({ f: fam('task', t.id), c: ['Task', '', t.no || '', status(t.id) || 'Done', aNo(t.a), ...names(t.a), t.title || '', dayKey(t.done), '', dayKey(t.done) + ' ' + hm(t.done), '', '', t.note || '', ''] });
     }
-    return '\ufeff' + rows.join('\n') + '\n';
+    for (const t of open) rows.push({ f: fam('task', t.id), c: ['Task', '', t.no || '', status(t.id) || 'Not started', aNo(t.a), ...names(t.a), t.title || '', '', '', '', '', '', t.note || '', ''] });
+    const head = ['Type', 'ID', 'Task ID', 'Status', 'Activity ID', 'Activity', 'Path', 'Task', 'Date', 'Start', 'End', 'Duration (min)', 'Duration', 'Comment', 'Tags'];
+    let extra;
+    if (o.joined) {
+      head.push('Parent', 'Parent ID', 'Child', 'Child ID');
+      const j = (l, i) => l.map(x => x[i] ?? '').join(', ');
+      extra = f => [j(f.parents, 0), j(f.parents, 1), j(f.children, 0), j(f.children, 1)];
+    } else {
+      // as many numbered columns as the row with the most parents (or children) needs; just “Parent” when one is enough
+      const most = k => rows.reduce((m, x) => Math.max(m, x.f[k].length), 0);
+      const cols = (n, name) => { const h = []; for (let i = 1; i <= Math.max(1, n); i++) h.push(n > 1 ? name + ' ' + i : name, n > 1 ? name + ' ID ' + i : name + ' ID'); return h; };
+      const np = Math.max(1, most('parents')), nc = Math.max(1, most('children'));
+      head.push(...cols(np, 'Parent'), ...cols(nc, 'Child'));
+      const fill = (l, n) => { const out = []; for (let i = 0; i < n; i++) out.push(l[i] ? l[i][0] ?? '' : '', l[i] ? l[i][1] ?? '' : ''); return out; };
+      extra = f => [...fill(f.parents, np), ...fill(f.children, nc)];
+    }
+    return '\ufeff' + [head.join(','), ...rows.map(x => [...x.c, ...extra(x.f)].map(csvCell).join(','))].join('\n') + '\n';
   }
 
   // Read a backup from this app (version 2) or from the earlier Time tree page (version 1).

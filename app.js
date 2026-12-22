@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.14.0';
+const APP_VERSION = '2.15.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -6658,10 +6658,19 @@ $('csvSave').addEventListener('click', () => {
   const v = $('csvRange').value, n = now();
   const from = v === 'month' ? T.monthStart(n) : v === 'last30' ? T.addDays(T.dayStart(n), -29) : v === 'year' ? T.yearStart(n) : 0;
   const list = [...S.sessions.values()].filter(r => r.s >= from);
-  const withSes = new Set([...S.sessions.values()].filter(r => r.k).map(r => r.k));
+  const withSes = new Set([...S.sessions.values()].filter(r => r.k).map(r => r.k)), timing = new Set(runList().map(t => t.k).filter(Boolean));
   const done = [...S.done.values()].filter(t => t.done >= from && !withSes.has(t.id));
-  if (!list.length && !done.length) { toast('No records in that period.'); return; }
-  download('time-tree-records-' + todayStr() + '.csv', T.recordsCSV(list, done, S.nodes, S.tags, id => (S.tasks.get(id) || S.done.get(id) || {}).no), 'text/csv');
+  const open = [...S.tasks.values()].filter(t => !withSes.has(t.id) && (t.created || 0) >= from); // open tasks with no time yet (or only a running timer)
+  if (!list.length && !done.length && !open.length) { toast('No records in that period.'); return; }
+  // where a task is: Done (ticked), In Progress (time has been measured for it, or its timer runs), Not started
+  const statusOf = id => S.done.has(id) ? 'Done' : S.tasks.has(id) ? (withSes.has(id) || timing.has(id) ? 'In Progress' : 'Not started') : '';
+  const kids = childMap(), named = y => S.nodes.has(y) ? [S.nodes.get(y).name, S.nodes.get(y).no || ''] : isTaskId(y) ? [(S.tasks.get(y) || S.done.get(y)).title, (S.tasks.get(y) || S.done.get(y)).no || ''] : null;
+  const family = (kind, id) => { // the direct parents and children (notes have no ID number, so they're left out)
+    const x = kind === 'task' ? S.tasks.get(id) || S.done.get(id) : S.nodes.get(id); if (!x) return null;
+    return { parents: parentIds(x).map(named).filter(Boolean), children: (kids.get(id) || []).map(named).filter(Boolean) };
+  };
+  download('time-tree-records-' + todayStr() + '.csv', T.recordsCSV(list, done, S.nodes, S.tags, id => (S.tasks.get(id) || S.done.get(id) || {}).no,
+    { open, statusOf, family, joined: $('csvFam').value === 'joined' }), 'text/csv');
 });
 
 /* ---------- installing and updating ---------- */

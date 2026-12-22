@@ -392,13 +392,17 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
     </div>
     <div class="card">
       <h2>Export for Notion</h2>
-      <p>A CSV file with one row per record. The Type column says whether it’s an activity or a task: sessions of activities, sessions of tasks with a timer, and tasks you ticked off. It also has the activity, its full path, the task, date, start, end, duration, comment and tags. In Notion, import it as a new database or merge it into one.</p>
+      <p>A CSV file with one row per record. The Type column says whether it’s an activity or a task: sessions of activities, sessions of tasks with a timer, tasks you ticked off, and tasks with no time yet. Status says where each task is: Not started, In Progress (time has been measured) or Done. It also has the activity, its full path, the task, date, start, end, duration, comment and tags, and the direct parents and children of the row’s activity or task, with their IDs. In Notion, import it as a new database or merge it into one.</p>
       <select id="csvRange" aria-label="Records to export">
         <option value="all">All records</option>
         <option value="month">This month</option>
         <option value="last30">Last 30 days</option>
         <option value="year">This year</option>
       </select>
+      <label class="f">Several parents or children<select id="csvFam">
+        <option value="numbered">Numbered columns: Parent 1, Parent 2…</option>
+        <option value="joined">One column each, separated by commas</option>
+      </select></label>
       <div class="acts"><button id="csvSave" class="btn pri" type="button">Save the CSV</button></div>
     </div>
     <div class="card">
