@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.13.0';
+const APP_VERSION = '2.14.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -139,7 +139,7 @@ function openPicker(o) {
     if (chip === 'project') return [sec('', projRoots().map(N))];
     if (chip === 'category') return [sec('', catRoots().map(N))];
     const out = [sec('Projects', projRoots().map(N)), sec('Categories', catRoots().map(N)), sec('Not in a group', (kids.get('') || []).filter(x => !isGroup(x)).map(N))];
-    if (wantTasks) out.push(sec('Tasks that belong to nothing', looseTasks.map(K)));
+    if (wantTasks) out.push(sec('Tasks with no parent', looseTasks.map(K)));
     return out.filter(x => x.items.length);
   };
   const where = e => {
@@ -149,7 +149,7 @@ function openPicker(o) {
   };
   const row = (e, line) => {
     const i = items.push(e) - 1, ok = can(e), sel = values.includes(e.x.id), n = q ? 0 : inside(e).length, nm = nameOf(e);
-    const sub = line || PK[typeOf(e)][1] + (n ? ' · ' + n + ' inside' : '');
+    const sub = line || PK[typeOf(e)][1] + (n ? ' · ' + plural(n, 'child', 'children') : '');
     return '<div class="pkrow' + (sel ? ' on' : '') + (ok ? '' : ' nopick') + '" data-i="' + i + '">' +
       (ok ? '<button type="button" class="pkck" data-pk="tog" aria-pressed="' + sel + '" aria-label="Choose ' + esc(nm) + '">' + checkSVG + '</button>' : '<span class="pkck" aria-hidden="true"></span>') +
       '<button type="button" class="pkmain" data-pk="' + (n ? 'open' : ok ? 'tog' : '') + '"' + (!n && ok ? ' aria-pressed="' + sel + '"' : '') + '>' + (e.t === 'k' ? taskIco : ico(e.x)) +
@@ -197,7 +197,7 @@ function openPicker(o) {
           '<button type="button" class="pkmain" data-pk="tog" aria-pressed="' + sel + '"><span class="pknm"><span class="pkn">' + esc(nameOf(top)) + ' itself</span><small>Choose this ' + PK[typeOf(top)][1].toLowerCase() + '</small></span></button></div>';
       }
       const ch = inside(top);
-      h += ch.length ? '<div class="pksec">Inside</div>' + ch.map(e => row(e)).join('') : '<p class="pkempty">Nothing else inside.</p>';
+      h += ch.length ? '<div class="pksec">Children</div>' + ch.map(e => row(e)).join('') : '<p class="pkempty">No children.</p>';
     }
     list.innerHTML = h;
     if (anim) { list.classList.remove('pk-in', 'pk-back'); void list.offsetWidth; list.classList.add(anim); list.scrollTop = 0; }
@@ -251,6 +251,52 @@ function openPicker(o) {
   if (matchMedia('(pointer: fine)').matches) input.focus(); else ov.querySelector('.pkbox').focus();
 }
 const nodeLabel = id => S.nodes.has(id) ? path(id).join(' › ') + (S.nodes.get(id).arch ? ' (archived)' : '') : 'Deleted item';
+/* ---------- parents and children: one idea for everything ---------- */
+// A category, project or activity has parent groups. A task's parents can be activities, projects, categories or
+// other tasks (kept in its acts and parents); a subtask also carries its parent task's activities, so its time counts
+// there, but its parent is the task. A note's parents are what it's about. The children of an item are everything
+// directly under it.
+const isTaskId = id => S.tasks.has(id) || S.done.has(id);
+const taskParentIds = t => parentsOf(t).filter(isTaskId);
+// the activities a task has of its own (not the ones it gets from its parent task)
+const ownActs = t => { const ps = taskParentIds(t).map(p => S.tasks.get(p) || S.done.get(p)); return actsOf(t).filter(a => S.nodes.has(a) && !ps.some(p => actsOf(p).includes(a))); };
+function parentIds(x) {
+  if (!x) return [];
+  if (S.nodes.has(x.id)) return parentsOf(x).filter(y => S.nodes.has(y));
+  if (isTaskId(x.id)) return [...ownActs(x), ...taskParentIds(x)];
+  if (S.notes.has(x.id)) return linksOf(x).filter(y => S.nodes.has(y) || isTaskId(y));
+  return [];
+}
+// a new list of parents, kept where each kind keeps it
+function withParentIds(x, ids) {
+  if (S.nodes.has(x.id)) return withParents(x, ids.filter(y => S.nodes.has(y)));
+  if (S.notes.has(x.id) || !('acts' in x || isTaskId(x.id))) return withLinks(x, ids.filter(y => S.nodes.has(y) || isTaskId(y)));
+  const ps = ids.filter(isTaskId), inherit = ps.flatMap(p => actsOf(S.tasks.get(p) || S.done.get(p)));
+  return withParents(withActs(x, [...new Set([...ids.filter(y => S.nodes.has(y)), ...inherit])]), ps);
+}
+const itemLabel = id => S.nodes.has(id) ? nodeLabel(id) : isTaskId(id) ? ((S.tasks.get(id) || S.done.get(id)).title || 'Untitled task') : 'Deleted item';
+// what a parent can be, and what it can't (itself, or anything under it)
+function parentChoice(x) {
+  const node = S.nodes.has(x.id), task = isTaskId(x.id), ex = new Set([x.id]);
+  if (node) for (const d of T.descendants(x.id, kidsMap())) ex.add(d);
+  if (task) for (const d of T.descendants(x.id, taskKids())) ex.add(d);
+  return { types: node ? (isGroup(x) ? ['category', 'project'] : ['category', 'project', 'activity']) : ['category', 'project', 'activity', 'task'], exclude: ex };
+}
+function parentPicker(x, back) {
+  const c = parentChoice(x), values = parentIds(x).filter(y => !c.exclude.has(y));
+  openPicker({ title: 'Parent', ...c, values, back: back || (() => render()), onChange: () => { const y = anyItem(x.id); if (y) putAny(y, withParentIds(y, values)); } });
+}
+// everything directly under each item (worked out once per change): groups and activities, tasks, notes, then finished tasks
+function childMap() {
+  const m = new Map(), add = (p, id) => { const l = m.get(p); if (l) l.push(id); else m.set(p, [id]); };
+  for (const x of nodes()) if (!x.arch) for (const p of parentsOf(x)) if (S.nodes.has(p)) add(p, x.id);
+  const task = t => { for (const a of ownActs(t)) add(a, t.id); for (const p of taskParentIds(t)) add(p, t.id); };
+  for (const t of S.tasks.values()) task(t);
+  for (const o of S.notes.values()) for (const l of linksOf(o)) if (S.nodes.has(l) || isTaskId(l)) add(l, o.id);
+  for (const t of S.done.values()) task(t);
+  return m;
+}
+
 
 // ID numbers (#12): always in the dialogs, and in the lists when "Show ID numbers" is on (Data → Settings)
 const idNo = v => v && v.no ? '<span class="idno">#' + v.no + '</span>' : '';
@@ -574,6 +620,7 @@ function deleteTask(id) {
   }
   for (const x of gone) { const r = runList().find(q => q.k === x); if (r) stopTimer(r.id); Store.delTask(x); }
   for (const t of [...S.tasks.values()]) if (parentsOf(t).some(p => gone.has(p))) putTask(withParents(t, parentsOf(t).filter(p => !gone.has(p))));
+  for (const n of [...S.notes.values()]) if (linksOf(n).some(l => gone.has(l))) Store.putNote(withLinks(n, linksOf(n).filter(l => !gone.has(l))));
 }
 const taskTime = () => { const m = new Map(); for (const r of S.sessions.values()) if (r.k) m.set(r.k, (m.get(r.k) || 0) + r.e - r.s); return m; };
 
@@ -1003,7 +1050,7 @@ function editNode(id, preset) {
     '<label class="f">Name<input type="text" id="fName" maxlength="200" value="' + esc(a ? cur.name : '') + '" autofocus></label>' +
     (group ? '<div class="f">This group is a<div class="radio"><label><input type="radio" name="nat" value="category"' + (cur.nature !== 'project' ? ' checked' : '') + '> Category</label>' +
       '<label><input type="radio" name="nat" value="project"' + (cur.nature === 'project' ? ' checked' : '') + '> Project</label></div></div>' : '') +
-    '<div class="f"><span>' + (group ? 'Inside these categories or projects' : 'Inside these categories, projects or activities') + '</span><div class="multi" id="fParents"></div></div>' +
+    '<div class="f"><span>Parent</span><div class="multi" id="fParents"></div></div>' +
     (group ? '<p class="hint" id="fCatHint">A category is permanent, so it has no dates.</p>' : '') +
     '<div id="fPlan"><div class="two"><label class="f">Planned start<input type="date" id="fPs" value="' + esc(cur.ps) + '"></label>' +
     '<label class="f">Planned end<input type="date" id="fPe" value="' + esc(cur.pe) + '"></label></div></div>' +
@@ -1030,8 +1077,8 @@ function editNode(id, preset) {
     };
     prev(); projVis();
     const parents = multiPick(q('#fParents'), parentsOf(cur).filter(x => S.nodes.has(x) && !ex.has(x)), nodeLabel,
-      { title: 'Where it goes', types: group ? ['category', 'project'] : ['category', 'project', 'activity'], exclude: ex },
-      group ? 'At the top level' : 'Not in a group');
+      { title: 'Parent', types: group ? ['category', 'project'] : ['category', 'project', 'activity'], exclude: ex },
+      'No parent: it’s at the top');
     for (const s of ['#fName', '#fColor']) q(s).addEventListener('input', prev);
     q('#fIcon').addEventListener('input', () => { iconVal = iconValue(q('#fIcon').value); prev(); });
     const choose = async () => {
@@ -1132,7 +1179,7 @@ function chooseActivities(gid, back) {
   const acts = nodes().filter(a => !isGroup(a)).sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')));
   const items = acts.map(a => { const ps = parentsOf(a).filter(x => S.nodes.has(x)); return { id: a.id, label: a.name, icon: ico(a, true), sub: (ps.length ? 'In ' + ps.map(x => path(x).join(' › ')).join(' · ') : 'Not in a group') + (a.arch ? ' · archived' : '') }; });
   const was = new Set(acts.filter(a => insideOf(a.id, gid)).map(a => a.id));
-  pickSheet('Activities of ' + g.name, 'Tick the activities that belong to this ' + (isProject(g) ? 'project' : 'category') + '. An activity can be in several groups: ticking adds this one, unticking takes it out of this one only. Sub-activities move with their activity.', items, was, now => {
+  pickSheet('Activities of ' + g.name, 'Tick the activities whose parent is this ' + (isProject(g) ? 'project' : 'category') + '. An activity can have several parents: ticking adds this one, unticking takes away this one only. Its children move with it.', items, was, now => {
     const before = [];
     const willIn = id => now.has(id);
     for (const a of acts) {
@@ -1149,9 +1196,9 @@ function chooseTasks(gid, back) {
   const walk = (p, d) => { for (const t of kids.get(p) || []) { out.push([t, d]); walk(t.id, d + 1); } };
   walk('', 0);
   const linked = t => actsOf(t).some(x => x === gid || insideOf(x, gid));
-  const items = out.map(([t, d]) => ({ id: t.id, label: t.title, depth: d, sub: (actsOf(t).length ? 'In ' + actsOf(t).map(nodeLabel).join(' · ') : 'Belongs to nothing') + (t.timed ? ' · ⏱ timed' : '') }));
+  const items = out.map(([t, d]) => ({ id: t.id, label: t.title, depth: d, sub: (actsOf(t).length ? 'In ' + actsOf(t).map(nodeLabel).join(' · ') : 'No parent') + (t.timed ? ' · ⏱ timed' : '') }));
   const was = new Set(out.filter(([t]) => linked(t)).map(([t]) => t.id));
-  pickSheet('Tasks of ' + g.name, 'Tick the tasks that belong to this ' + (isProject(g) ? 'project' : 'category') + '. A task can belong to several things: ticking adds this one, unticking takes it out of this one (and of what’s inside it).', items, was, now => {
+  pickSheet('Tasks of ' + g.name, 'Tick the tasks whose parent is this ' + (isProject(g) ? 'project' : 'category') + '. A task can have several parents: ticking adds this one, unticking takes away this one (and what’s under it).', items, was, now => {
     const before = [];
     for (const [t] of out) {
       if (!was.has(t.id) && now.has(t.id)) { before.push({ ...t }); putTask(withActs(t, [...actsOf(t), gid])); }
@@ -1234,10 +1281,9 @@ function editTask(id, preset, back) {
   const ex = new Set(); if (k) { ex.add(k.id); for (const d of T.descendants(k.id, taskKids())) ex.add(d); }
   openSheet('<h3 id="sheetTitle">' + (k ? 'Edit task' + (k.no ? ' ' + idNo(k) : '') : parentsOf(cur).length ? 'New subtask' : 'New task') + '</h3><form novalidate>' +
     '<label class="f">Task<input type="text" id="kTitle" maxlength="500" value="' + esc(cur.title === 'Untitled task' && !k ? '' : cur.title) + '" autofocus></label>' +
-    '<div class="f"><span>Belongs to</span><div class="multi" id="kActs"></div></div>' +
+    '<div class="f"><span>Parent</span><div class="multi" id="kParent"></div></div>' +
     '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kTimed"' + (cur.timed ? ' checked' : '') + '> Measure time (gives the task a timer)</label>' +
     '<div class="two">' + planField('kPs', 'Planned start', cur.ps, cur.pst) + planField('kPe', 'Due', cur.pe, cur.pet) + '</div>' +
-    '<div class="f"><span>Inside these tasks</span><div class="multi" id="kPars"></div></div>' +
     '<label class="f">Details<textarea id="kNote" placeholder="Anything to remember about it"></textarea></label>' +
     '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kDone"> It’s done</label>' +
     '<div id="kDoneBox" hidden>' + dtField('kAt', 'Finished at') + '<p class="hint" style="margin-top:-4px">Saving ticks the task' + (k && T.descendants(k.id, taskKids()).size ? ' and its subtasks' : '') + ' at this time.</p></div>' +
@@ -1246,10 +1292,10 @@ function editTask(id, preset, back) {
     '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (k ? 'Save' : 'Add') + '</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     q('#kNote').value = cur.note || '';
-    const acts = multiPick(q('#kActs'), actsOf(cur).filter(x => S.nodes.has(x)), nodeLabel, { title: 'What the task belongs to', types: ['activity', 'project', 'category'] }, 'Nothing (a loose task)');
-    const pars = multiPick(q('#kPars'), parentsOf(cur).filter(x => S.tasks.has(x) && !ex.has(x)), x => (S.tasks.get(x) || {}).title || 'Deleted task', { title: 'Inside which tasks', types: ['task'], exclude: ex }, 'None: it’s a main task');
+    const tps = parentsOf(cur).filter(x => isTaskId(x) && !ex.has(x)), inh = new Set(tps.flatMap(p => actsOf(S.tasks.get(p) || S.done.get(p))));
+    const par = multiPick(q('#kParent'), [...actsOf(cur).filter(x => S.nodes.has(x) && !inh.has(x)), ...tps], itemLabel, { title: 'Parent', types: ['category', 'project', 'activity', 'task'], exclude: ex }, 'No parent (a loose task)');
     planWire(sh, 'kPs', 'Planned start'); planWire(sh, 'kPe', 'Due');
-    const read = () => ({ ...withParents(withActs({}, acts), pars), title: q('#kTitle').value.trim(), timed: q('#kTimed').checked,
+    const read = () => ({ ...withParentIds({ acts: [] }, par), title: q('#kTitle').value.trim(), timed: q('#kTimed').checked,
       ps: q('#kPs').value, pe: q('#kPe').value, pst: q('#kPs').value ? q('#kPsT').dataset.hm : '', pet: q('#kPe').value ? q('#kPeT').dataset.hm : '', note: q('#kNote').value });
     let at = now();
     const showAt = () => setDT(q('#kAt'), at);
@@ -1938,7 +1984,7 @@ function openNote(id, preset, back) {
   const later = () => { clearTimeout(saveT); saveT = setTimeout(save, 600); };
   openSheet('<form novalidate onsubmit="return false"><input type="text" id="nTitle" maxlength="300" placeholder="Title" aria-label="Note title" style="font-size:22px;font-weight:700;border:0;padding-left:0" value="' + esc(cur.title) + '">' +
     '<span id="sheetTitle" hidden>Note</span>' +
-    '<div class="f"><span>Linked to</span><div class="multi" id="nLinks"></div></div>' +
+    '<div class="f"><span>Parent</span><div class="multi" id="nLinks"></div></div>' +
     '<div class="pgprops nprops" id="nProps" data-id="' + esc(cur.id) + '"></div>' +
     '<div class="ntools" role="toolbar" aria-label="Formatting"><button type="button" class="btn sm" data-tk="li">• List</button><button type="button" class="btn sm" data-tk="ol">1. Numbered</button>' +
     '<button type="button" class="btn sm" data-tk="chk">☐ Checkbox</button><button type="button" class="btn sm" data-tk="h1">Heading</button>' +
@@ -1961,7 +2007,7 @@ function openNote(id, preset, back) {
     q('#nPic').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addPics(f); });
     q('#nTitle').addEventListener('input', e => { cur.title = e.target.value; later(); });
     q('#nTitle').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ed.focus(); } });
-    multiPick(q('#nLinks'), linksOf(cur).filter(x => S.nodes.has(x)), nodeLabel, { title: 'What the note is about', types: ['activity', 'project', 'category'] }, 'Nothing (a free note)',
+    multiPick(q('#nLinks'), linksOf(cur).filter(x => S.nodes.has(x) || isTaskId(x)), itemLabel, { title: 'Parent', types: ['category', 'project', 'activity', 'task'] }, 'No parent (a free note)',
       l => { cur = withLinks(cur, l); save(); });
     const tools = q('.ntools');
     tools.addEventListener('pointerdown', e => { if (e.target.closest('[data-tk]')) e.preventDefault(); }); // keep the cursor in the text
@@ -2003,10 +2049,10 @@ const BUILTIN_DB = {
   'db-note': { name: 'Notes', one: 'Note', items: () => [...S.notes.values()] }
 };
 const BUILTIN_SHOWN = {
-  'db-category': ['$title', '$parents', '$week', '$total'],
-  'db-project': ['$title', '$parents', '$ps', '$pe', '$started', '$week', '$total'],
-  'db-activity': ['$title', '$parents', '$week', '$total', '$open'],
-  'db-task': ['$title', '$done', '$acts', '$pe', '$spent'],
+  'db-category': ['$title', '$parents', '$kids', '$week', '$total'],
+  'db-project': ['$title', '$parents', '$kids', '$ps', '$pe', '$started', '$week', '$total'],
+  'db-activity': ['$title', '$parents', '$kids', '$week', '$total', '$open'],
+  'db-task': ['$title', '$done', '$parent', '$kids', '$pe', '$spent'],
   'db-note': ['$title', '$links', '$updated']
 };
 const DB_SVG = {
@@ -2069,6 +2115,7 @@ function dbc() {
   const c = { gen: dbGen, at: n, week: totalsOnce(ses, T.weekStart(n), n + 1), total: totalsOnce(ses, 0, n + 1), spent: taskTime(), openN: new Map(), doneN: new Map(), rev: new Map() };
   for (const t of S.tasks.values()) for (const a of actsOf(t)) c.openN.set(a, (c.openN.get(a) || 0) + 1);
   for (const t of S.done.values()) for (const a of actsOf(t)) c.doneN.set(a, (c.doneN.get(a) || 0) + 1);
+  c.kids = childMap();
   return (dbCache = c);
 }
 
@@ -2079,12 +2126,14 @@ function builtinProps(dbId) {
   const tn = BUILTIN_DB[dbId] ? (dbId === 'db-task' || dbId === 'db-note' ? 'Title' : 'Name') : ((S.dbs.get(dbId) || {}).titleName || 'Title');
   const title = P('$title', tn, 'title', x => itemName(x), true);
   if (!BUILTIN_DB[dbId]) return [title, P('$created', 'Created', 'created', x => x.created || null), P('$updated', 'Edited', 'edited', x => x.updated || x.created || null)];
-  if (dbId === 'db-note') return [title, P('$links', 'Linked to', 'nodes', x => linksOf(x).filter(y => S.nodes.has(y)), true),
+  const kids = P('$kids', 'Children', 'items', x => [...(dbc().kids.get(x.id) || [])]);
+  if (dbId === 'db-note') return [title, P('$links', 'Parent', 'items', x => parentIds(x), true),
     P('$updated', 'Edited', 'edited', x => x.updated || null), P('$created', 'Created', 'created', x => x.created || null)];
   if (dbId === 'db-task') return [title,
     P('$done', 'Done', 'check', x => S.done.has(x.id), true),
-    P('$acts', 'Belongs to', 'nodes', x => actsOf(x).filter(y => S.nodes.has(y)), true),
-    P('$tparents', 'Inside', 'tasks', x => parentsOf(x).filter(y => S.tasks.has(y) || S.done.has(y)), true),
+    P('$parent', 'Parent', 'items', x => parentIds(x), true), kids,
+    P('$acts', 'Parent activity', 'nodes', x => actsOf(x).filter(y => S.nodes.has(y)), true),
+    P('$tparents', 'Parent task', 'tasks', x => parentsOf(x).filter(y => S.tasks.has(y) || S.done.has(y)), true),
     P('$ps', 'Planned start', 'date', x => x.ps ? x.ps + (x.pst ? 'T' + x.pst : '') : null, true),
     P('$pe', 'Due', 'date', x => x.pe ? x.pe + (x.pet ? 'T' + x.pet : '') : null, true),
     P('$timed', 'Measure time', 'check', x => !!x.timed, true),
@@ -2092,7 +2141,7 @@ function builtinProps(dbId) {
     P('$doneat', 'Done on', 'created', x => x.done || null),
     P('$no', 'ID', 'number', x => x.no || null),
     P('$created', 'Added', 'created', x => x.created > 1e12 ? x.created : null)];
-  const l = [title, P('$parents', 'Inside', 'nodes', x => parentsOf(x).filter(y => S.nodes.has(y)), true)];
+  const l = [title, P('$parents', 'Parent', 'nodes', x => parentsOf(x).filter(y => S.nodes.has(y)), true), kids];
   if (dbId !== 'db-category') l.push(P('$ps', 'Planned start', 'date', x => x.ps || null, true), P('$pe', 'Planned end', 'date', x => x.pe || null, true));
   if (dbId === 'db-project') l.push(P('$started', 'Started', 'date', x => x.started || null), P('$finished', 'Finished', 'date', x => x.finished || null));
   l.push(P('$week', 'This week', 'dur', x => dbc().week.get(x.id) || 0), P('$total', 'Time in all', 'dur', x => dbc().total.get(x.id) || 0),
@@ -2107,7 +2156,7 @@ const PT_ORDER = ['text', 'number', 'select', 'multi', 'status', 'date', 'check'
 const PT_NAMES = { text: 'Text', number: 'Number', select: 'Select', multi: 'Multi-select', status: 'Status', date: 'Date', check: 'Checkbox', url: 'Web link', email: 'Email', phone: 'Phone',
   files: 'Pictures', relation: 'Relation', rollup: 'Rollup', formula: 'Formula', created: 'Created time', edited: 'Edited time', uid: 'ID', button: 'Button' };
 const PT_ICON = { title: 'Aa', text: '≡', number: '#', select: '◉', multi: '☰', status: '◐', date: '▦', check: '☑', url: '🔗', email: '@', phone: '☏', files: '▣', relation: '↗', rollup: 'Σ',
-  formula: 'ƒ', created: '◷', edited: '◶', uid: '№', button: '▶', dur: '⏱', nodes: '↗', tasks: '↗' };
+  formula: 'ƒ', created: '◷', edited: '◶', uid: '№', button: '▶', dur: '⏱', nodes: '↗', tasks: '↗', items: '↗' };
 const PT_HELP = { text: 'Words, notes', number: 'Amounts, scores, prices', select: 'One choice from a list', multi: 'Several choices from a list', status: 'To do, in progress, done',
   date: 'A day, a time, or from … to …', check: 'Yes or no', url: 'A web address', email: 'An email address', phone: 'A phone number', files: 'Pictures you add',
   relation: 'Links to entries of a database', rollup: 'Counts or sums through a relation', formula: 'Worked out from other properties', created: 'When each entry was made',
@@ -2312,7 +2361,7 @@ function toFv(x, q, dbId, v) {
     case 'created': case 'edited': return new Date(v);
     case 'select': case 'status': { const o = (q.options || []).find(o => o.id === v); return o ? o.name : null; }
     case 'multi': return (Array.isArray(v) ? v : []).map(id => ((q.options || []).find(o => o.id === id) || {}).name).filter(Boolean);
-    case 'relation': case 'nodes': case 'tasks': return (v || []).map(fPage).filter(Boolean);
+    case 'relation': case 'nodes': case 'tasks': case 'items': return (v || []).map(fPage).filter(Boolean);
     case 'files': return Array.isArray(v) ? v : [];
     default: return String(v);
   }
@@ -2341,7 +2390,7 @@ function valText(x, p, dbId, v) {
     case 'uid': return uidText(p, v);
     case 'select': case 'status': { const o = optOf(p, v); return o ? o.name : ''; }
     case 'multi': return (Array.isArray(v) ? v : []).map(id => (optOf(p, id) || {}).name).filter(Boolean).join(', ');
-    case 'relation': case 'nodes': case 'tasks': return (v || []).map(id => itemName(anyItem(id))).join(', ');
+    case 'relation': case 'nodes': case 'tasks': case 'items': return (v || []).map(id => itemName(anyItem(id))).join(', ');
     case 'files': return Array.isArray(v) && v.length ? plural(v.length, 'picture') : '';
     case 'button': return '';
     default: return String(v);
@@ -2383,7 +2432,7 @@ function valHTML(v, p, dbId, x) {
     case 'dur': return v ? esc(T.fmtDur(v)) : '';
     case 'files': return (Array.isArray(v) ? v : []).map(id => '<img class="dbimg" data-img="' + esc(id) + '" alt="">').join('');
     case 'button': return '<button type="button" class="btn sm dbbtn" data-btn="' + esc(p.id) + '">' + esc(p.label || p.name) + '</button>';
-    case 'relation': case 'nodes': case 'tasks': return (v || []).map(relChip).join('');
+    case 'relation': case 'nodes': case 'tasks': case 'items': return (v || []).map(relChip).join('');
     case 'rollup': case 'formula': return typedHTML(v);
   }
   return '';
@@ -2552,20 +2601,15 @@ function editCell(x, p, dbId, el) {
     if (p.ro) return;
     if (p.id === '$done') { if (S.tasks.has(x.id)) tick(x.id); else { untick(x.id); toast('Back in your open tasks.'); } return; }
     if (p.id === '$timed') { putAny(x, { timed: !x.timed }); return; }
-    if (p.id === '$parents') {
-      const ex = new Set([x.id, ...T.descendants(x.id, kidsMap())]), values = parentsOf(x).filter(y => S.nodes.has(y) && !ex.has(y));
-      openPicker({ title: 'Where it goes', types: isGroup(x) ? ['category', 'project'] : ['category', 'project', 'activity'], exclude: ex, values, back: () => render(), onChange: () => putAny(x, withParents(anyItem(x.id), values)) });
-      return;
-    }
-    if (p.id === '$acts' || p.id === '$links') {
-      const links = p.id === '$links', values = (links ? linksOf(x) : actsOf(x)).filter(y => S.nodes.has(y));
-      openPicker({ title: links ? 'What the note is about' : 'What the task belongs to', types: ['activity', 'project', 'category'], values, back: () => render(),
-        onChange: () => { const y = anyItem(x.id); putAny(y, links ? withLinks(y, values) : withActs(y, values)); } });
+    if (p.id === '$parents' || p.id === '$parent' || p.id === '$links') { parentPicker(x); return; }
+    if (p.id === '$acts') {
+      const values = actsOf(x).filter(y => S.nodes.has(y));
+      openPicker({ title: 'Parent activity', types: ['activity', 'project', 'category'], values, back: () => render(), onChange: () => { const y = anyItem(x.id); putAny(y, withActs(y, values)); } });
       return;
     }
     if (p.id === '$tparents') {
       const ex = new Set([x.id, ...T.descendants(x.id, taskKids())]), values = parentsOf(x).filter(y => S.tasks.has(y) && !ex.has(y));
-      openPicker({ title: 'Inside which tasks', types: ['task'], exclude: ex, values, back: () => render(), onChange: () => putAny(x, withParents(anyItem(x.id), values)) });
+      openPicker({ title: 'Parent task', types: ['task'], exclude: ex, values, back: () => render(), onChange: () => putAny(x, withParents(anyItem(x.id), values)) });
       return;
     }
     if (p.id === '$ps' || p.id === '$pe') {
@@ -3057,7 +3101,7 @@ function filterKind(p) {
   if (['number', 'dur', 'uid'].includes(p.type)) return 'num';
   if (p.type === 'rollup') return ['earliest', 'latest'].includes(p.fn) ? 'date' : ['list', 'ulist', 'drange'].includes(p.fn) ? 'text' : 'num';
   if (p.type === 'formula') return 'formula';
-  if (['relation', 'nodes', 'tasks'].includes(p.type)) return 'rel';
+  if (['relation', 'nodes', 'tasks', 'items'].includes(p.type)) return 'rel';
   if (p.type === 'select' || p.type === 'status') return 'select';
   if (['date', 'created', 'edited'].includes(p.type)) return 'date';
   if (p.type === 'files' || p.type === 'button') return 'files';
@@ -3226,6 +3270,7 @@ function filterEditor(box, dbId, tree, onChange) {
         const r = node(b.dataset.frel), p = findProp(dbId, r.p); r.v = listOfV(r.v);
         if (p.type === 'relation') relPicker(dbId, p, null, { values: r.v, all: true, title: p.name, onChange: () => changed(false), back: () => draw() });
         else if (p.type === 'tasks') openPicker({ title: p.name, types: ['task'], values: r.v, back: () => draw(), onChange: () => changed(false) });
+        else if (p.type === 'items') openPicker({ title: p.name, types: ['category', 'project', 'activity', 'task'], values: r.v, back: () => draw(), onChange: () => changed(false) });
         else openPicker({ title: p.name, types: ['activity', 'project', 'category'], values: r.v, back: () => draw(), onChange: () => changed(false) });
       }
     });
@@ -3249,14 +3294,23 @@ function filterSheet(dbId, v) {
 
 /* ---------- one database, as a table ---------- */
 const DB_W = { title: 260, text: 210, url: 190, email: 200, phone: 150, number: 120, select: 150, status: 150, multi: 210, date: 150, created: 170, edited: 170, check: 90, dur: 120,
-  relation: 220, nodes: 220, tasks: 200, rollup: 150, formula: 170, files: 150, uid: 100, button: 150 };
+  relation: 220, nodes: 220, tasks: 200, items: 230, rollup: 150, formula: 170, files: 150, uid: 100, button: 150 };
 let dbState = { id: null, built: null, q: '' };
 let GUT = 46;
+// tables set up before 2.14 showed “Belongs to” and “Inside”: they now show Parent, with Children next to it
+function viewOrder(dbId, v) {
+  let o = v.order;
+  if (!BUILTIN_DB[dbId] || !o.some(id => id[0] === '$')) return o;
+  const has = id => o.includes(id) || v.hidden.includes(id);
+  if (dbId === 'db-task' && !has('$parent')) { const i = o.findIndex(id => id === '$acts' || id === '$tparents'); if (i >= 0) o = [...o.slice(0, i), '$parent', ...o.slice(i).filter(id => id !== '$acts' && id !== '$tparents')]; }
+  if (dbId !== 'db-note' && !has('$kids')) { const i = o.indexOf(dbId === 'db-task' ? '$parent' : '$parents'); if (i >= 0) o = [...o.slice(0, i + 1), '$kids', ...o.slice(i + 1)]; }
+  return o;
+}
 function dbColumns(dbId, v) {
   v = v || curView(dbId);
-  const props = allProps(dbId);
-  const vis = p => p.id === '$title' || (!v.hidden.includes(p.id) && (p.builtin ? (v.order.includes(p.id) || (!v.order.some(id => id[0] === '$') && (BUILTIN_SHOWN[dbId] || ['$title']).includes(p.id))) : true));
-  const idx = id => { const i = v.order.indexOf(id); return i < 0 ? 1e6 : i; };
+  const props = allProps(dbId), order = viewOrder(dbId, v);
+  const vis = p => p.id === '$title' || (!v.hidden.includes(p.id) && (p.builtin ? (order.includes(p.id) || (!order.some(id => id[0] === '$') && (BUILTIN_SHOWN[dbId] || ['$title']).includes(p.id))) : true));
+  const idx = id => { const i = order.indexOf(id); return i < 0 ? 1e6 : i; };
   return props.map((p, i) => [p, i]).filter(([p]) => vis(p)).sort((a, b) => (a[0].id === '$title' ? -1 : b[0].id === '$title' ? 1 : 0) || idx(a[0].id) - idx(b[0].id) || a[1] - b[1]).map(([p]) => p);
 }
 function setColumns(dbId, v, cols) { return saveView(dbId, v.id, x => ({ order: cols.map(p => p.id), hidden: x.hidden.filter(h => !cols.some(p => p.id === h)) })); }
@@ -3321,7 +3375,7 @@ function dbGroupKeys(x, p, dbId, g) {
   if (isTyped(v)) { if (v.rt === 'f' && typeof v.v === 'boolean') return [v.v ? '1' : '0']; if ((v.rt === 'number' || v.rt === 'dur' || (v.rt === 'f' && typeof v.v === 'number')) && Number.isFinite(v.v)) v = v.v; else return [valText(x, p, dbId, v)]; }
   switch (p.type) {
     case 'select': case 'status': return [v || ''];
-    case 'multi': case 'relation': case 'nodes': case 'tasks': return Array.isArray(v) && v.length ? v : [''];
+    case 'multi': case 'relation': case 'nodes': case 'tasks': case 'items': return Array.isArray(v) && v.length ? v : [''];
     case 'check': return [v ? '1' : '0'];
   }
   if (typeof v === 'number' || p.type === 'number' || p.type === 'dur' || p.type === 'rollup' || p.type === 'formula') {
@@ -3334,7 +3388,7 @@ function groupLabel(key, p, g, sample) {
   if (key === '') return '<span class="gnone">No ' + esc(p.name) + '</span>';
   if (OPT_TYPES.includes(p.type)) { const o = optOf(p, key); return o ? pill(o) : '<span class="gnone">Deleted option</span>'; }
   if (p.type === 'check' || (sample && sample.rt === 'f' && typeof sample.v === 'boolean')) return checkBox(key === '1') + ' <span>' + (key === '1' ? 'Checked' : 'Unchecked') + '</span>';
-  if (['relation', 'nodes', 'tasks'].includes(p.type)) return relChip(key);
+  if (['relation', 'nodes', 'tasks', 'items'].includes(p.type)) return relChip(key);
   if (key[0] === '#') { const n = +key.slice(1), size = g.size; return p.type === 'dur' ? esc(T.fmtDur(n) + ' – ' + T.fmtDur(n + size * 3600000)) : esc(fmtNum(n) + ' – ' + fmtNum(n + size)); }
   if (g.by === 'rel' && REL_GROUPS[key]) return esc(REL_GROUPS[key]);
   if (/^\d{4}$/.test(key)) return esc(key);
@@ -3350,7 +3404,7 @@ function groupRows(rows, dbId, v) {
   if (OPT_TYPES.includes(p.type)) keys = ['', ...sortedOpts(p).map(o => o.id), ...keys.filter(k => k && !optOf(p, k))];
   else if (p.type === 'check') keys = ['0', '1'];
   if (!OPT_TYPES.includes(p.type) && p.type !== 'check') {
-    const val = k => k === '' ? null : k[0] === '#' ? +k.slice(1) : ['relation', 'nodes', 'tasks'].includes(p.type) ? itemName(anyItem(k)).toLowerCase() : k;
+    const val = k => k === '' ? null : k[0] === '#' ? +k.slice(1) : ['relation', 'nodes', 'tasks', 'items'].includes(p.type) ? itemName(anyItem(k)).toLowerCase() : k;
     keys.sort((a, b) => { const x = val(a), y = val(b); if (x === y) return 0; if (x == null) return -1; if (y == null) return 1; return typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true }); });
   }
   if (g.dir === 'desc') keys.reverse();
@@ -3487,7 +3541,7 @@ function drawTable(dbId, v) {
   const sel = dbState.sel;
   // rows in groups, nested under their parents (sub-items), or flat
   const gr = v.group ? groupRows(rows, dbId, v) : null;
-  const subP = d.sub && !gr && v.subs === 'nested' ? customProps(dbId).find(p => p.id === d.sub && p.type === 'relation') : null;
+  const subP = !gr ? nestOf(dbId, v) : null;
   const searching = !!pkNorm(dbState.q);
   const gp = gr ? gr.p : null, gmove = gr && mine && !searching && groupMovable(dbId, gp);
   const drag = !searching;
@@ -3525,7 +3579,7 @@ function drawTable(dbId, v) {
     for (const g of gr.groups) {
       const shut = closed.has(g.key), sample = g.rows[0] ? pval(g.rows[0], gp, dbId) : null;
       body += '<div class="dbgh' + (shut ? ' shut' : '') + '" role="row" data-gh="' + esc(g.key) + '"' + (drag ? ' data-p="' + esc(key) + '" data-d="0"' : '') + '><span class="dbghi"><button type="button" class="dbghb" data-gtog="' + esc(g.key) + '" aria-expanded="' + !shut + '">' + chevSVG +
-        '<span class="dbghl">' + groupLabel(g.key, gp, v.group, isTyped(sample) ? { rt: sample.rt, v: sample.v, text: valText(g.rows[0], gp, dbId, sample) } : sample && !['select', 'status', 'multi', 'check', 'relation', 'nodes', 'tasks'].includes(gp.type) ? { text: valText(g.rows[0], gp, dbId, sample) } : null) + '</span><span class="gsn">' + g.rows.length + '</span></button>' +
+        '<span class="dbghl">' + groupLabel(g.key, gp, v.group, isTyped(sample) ? { rt: sample.rt, v: sample.v, text: valText(g.rows[0], gp, dbId, sample) } : sample && !['select', 'status', 'multi', 'check', 'relation', 'nodes', 'tasks', 'items'].includes(gp.type) ? { text: valText(g.rows[0], gp, dbId, sample) } : null) + '</span><span class="gsn">' + g.rows.length + '</span></button>' +
         (mine ? '<button type="button" class="dbgadd" data-db="addrow" data-gk="' + esc(g.key) + '" aria-label="New in this group">' + plusSVG + '</button>' : '') + '</span></div>';
       if (shut) continue;
       const [show, left] = capped(g.rows, g.key);
@@ -3533,14 +3587,14 @@ function drawTable(dbId, v) {
     }
   } else if (subP) {
     const shown = new Set(rows.map(x => x.id)), tops = [];
-    for (const x of rows) { const par = relIds(x, subP).find(id => shown.has(id) && id !== x.id); if (par) { if (!subKids.has(par)) subKids.set(par, []); subKids.get(par).push(x); } else tops.push(x); }
+    for (const x of rows) { const par = subP(x).find(id => shown.has(id) && id !== x.id); if (par) { if (!subKids.has(par)) subKids.set(par, []); subKids.get(par).push(x); } else tops.push(x); }
     const open = ui.dbSubOpen || {}, seen = new Set();
     const emit = (x, depth, p) => {
       if (seen.has(x.id) || depth > 12) return ''; seen.add(x.id);
       let h = rowHTML(x, depth, p);
       const kids = subKids.get(x.id);
       if (kids && open[x.id]) h += (v.sort.length ? kids : ownOrder(kids, x.id, kids)).map(c => emit(c, depth + 1, x.id)).join('') +
-        (mine ? '<button type="button" class="dbadd dbaddsub" data-skip data-db="addsub" data-parent="' + esc(x.id) + '" style="--sd:' + (depth + 1) + '">' + plusSVG + ' New sub-item</button>' : '');
+        (mine || dbId === 'db-task' ? '<button type="button" class="dbadd dbaddsub" data-skip data-db="addsub" data-parent="' + esc(x.id) + '" style="--sd:' + (depth + 1) + '">' + plusSVG + (mine ? ' New sub-item' : ' New subtask') + '</button>' : '');
       return h;
     };
     const [show, left] = capped(tops, '');
@@ -3568,8 +3622,8 @@ LISTS.dbRows = p => {
   const dbId = dbState.id; if (!dbId) return [];
   const v = curView(dbId);
   if (p === vOrdKey(v)) return manualOrder(dbId, v);
-  const d = dbDef(dbId), sp = customProps(dbId).find(q => q.id === d.sub);
-  const kids = sp ? dbItems(dbId).filter(y => relIds(y, sp).includes(p)) : [];
+  const par = nestOf(dbId, v, true);
+  const kids = par ? dbItems(dbId).filter(y => par(y).includes(p)) : [];
   return ownOrder(kids, p, kids);
 };
 const dbDragOK = () => !!dbState.id && !pkNorm(dbState.q);
@@ -3689,7 +3743,7 @@ function viewOptions(dbId, vid) {
       '<label class="chk"><input type="checkbox" id="voIcons"' + (w.icons ? ' checked' : '') + '> Show the icons of the pages</label>' +
       (tab ? '<label class="chk"><input type="checkbox" id="voLines"' + (w.lines ? ' checked' : '') + '> Lines between the columns</label>' : '') +
       '<label class="f">Open the pages<select id="voOpen"><option value="page"' + (w.open === 'page' ? ' selected' : '') + '>As a full page</option><option value="side"' + (w.open === 'side' ? ' selected' : '') + '>In a side panel (on a wide screen)</option></select></label>' +
-      (d.sub && tab ? '<label class="f">Sub-items<select id="voSubs"><option value="nested"' + (w.subs === 'nested' ? ' selected' : '') + '>Inside their parent</option><option value="flat"' + (w.subs === 'flat' ? ' selected' : '') + '>All in one list</option></select></label>' : '') +
+      ((d.sub || NEST_DB[dbId]) && tab ? '<label class="f">' + (BUILTIN_DB[dbId] ? 'Children' : 'Sub-items') + '<select id="voSubs"><option value="nested"' + (w.subs === 'nested' ? ' selected' : '') + '>Under their parent</option><option value="flat"' + (w.subs === 'flat' ? ' selected' : '') + '>All in one list</option></select></label>' : '') +
       '<div class="f"><span>Colours</span><div class="pslist">' + (w.colors.length ? w.colors.map((c, i) => '<div class="psrow"><span class="opt o-' + c.color + '">' + esc(c.color) + '</span><span class="psn">' + (c.p ? 'The “' + esc((findProp(dbId, c.p) || {}).name || '…') + '” cell' : tab ? 'The whole row' : 'The whole ' + (w.type === 'gallery' ? 'card' : 'item')) + ' when ' + esc(treeText(dbId, c.f) || 'always') + '</span>' +
         '<button type="button" class="btn sm" data-ce="' + i + '">Edit</button><button type="button" class="dwtx" data-cx="' + i + '" aria-label="Remove">×</button></div>').join('') : '<p class="pgnone">No colours. Colour the rows (or one cell) that match rules.</p>') + '</div>' +
       '<button type="button" class="btn sm" id="voAddC">' + plusSVG + ' Add a colour</button></div>' +
@@ -3900,9 +3954,38 @@ function tplSheet(dbId) {
     });
   });
 }
+// which rows go under which (the parent's id for each row), when the view shows sub-items under their parent
+const NEST_DB = { 'db-task': x => parentsOf(x).filter(isTaskId), 'db-category': x => parentsOf(x).filter(y => S.nodes.has(y) && isCat(S.nodes.get(y))),
+  'db-project': x => parentsOf(x).filter(y => S.nodes.has(y) && isProject(S.nodes.get(y))), 'db-activity': x => parentsOf(x).filter(y => S.nodes.has(y) && isActN(S.nodes.get(y))) };
+function nestOf(dbId, v, any) {
+  if (!any && v.subs !== 'nested') return null;
+  if (NEST_DB[dbId]) return NEST_DB[dbId];
+  const d = dbDef(dbId), sp = d && d.sub ? customProps(dbId).find(p => p.id === d.sub && p.type === 'relation') : null;
+  return sp ? x => relIds(x, sp) : null;
+}
+// in the Tasks table: “+ New subtask” under an open task becomes a box to type its title
+function addSubtaskRow(parent) {
+  const b = document.querySelector('#dbRows .dbaddsub[data-parent="' + CSS.escape(parent) + '"]'); if (!b) return;
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.className = 'dbin dbsubin'; inp.placeholder = 'New subtask, then Enter'; inp.setAttribute('aria-label', 'New subtask');
+  inp.style.setProperty('--sd', b.style.getPropertyValue('--sd'));
+  b.replaceWith(inp); inp.focus({ preventScroll: true });
+  let done = false;
+  const finish = more => {
+    if (done) return; done = true;
+    const t = inp.value.trim(), p = S.tasks.get(parent) || S.done.get(parent);
+    inp.remove(); // first: the table doesn't redraw while you type in it
+    if (t && p) addTask(withParents(withActs({ title: t, timed: !!p.timed }, actsOf(p)), [parent]));
+    draw();
+    if (t && more) addSubtaskRow(parent); // ready for the next one
+  };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); inp.value = ''; finish(false); } });
+  inp.addEventListener('blur', () => finish(false));
+}
 // a new row right in the table: you type its title where it is
 function addRow(dbId, gk, parent) {
   if (!guard()) return;
+  if (BUILTIN_DB[dbId]) { if (dbId === 'db-task' && parent) addSubtaskRow(parent); return; }
   const v = curView(dbId), pre = presetFor(dbId, v, gk == null ? null : gk);
   if (parent) { const sp = customProps(dbId).find(q => q.id === dbDef(dbId).sub); if (sp) pre.props[sp.id] = [parent]; ui.dbSubOpen = { ...(ui.dbSubOpen || {}), [parent]: true }; saveUI(); }
   const e = newEntry(dbId, '', { props: pre.props, rel: pre.rel });
@@ -4798,7 +4881,7 @@ function capRows(list, gk, v) { const lim = v.limit || 1e9, n = lim + ((dbState.
 const moreBtn = (left, gk, v) => left > 0 ? '<button type="button" class="dbmore" data-skip data-more="' + esc(gk) + '">Load ' + Math.min(left, v.limit || left) + ' more <small>(' + left + ' not shown)</small></button>' : '';
 function groupHead(g, gp, v, dbId, mine, attrs) {
   const shut = v.group.closed.includes(g.key), sample = g.rows[0] ? pval(g.rows[0], gp, dbId) : null;
-  const info = isTyped(sample) ? { rt: sample.rt, v: sample.v, text: valText(g.rows[0], gp, dbId, sample) } : sample != null && !['select', 'status', 'multi', 'check', 'relation', 'nodes', 'tasks'].includes(gp.type) ? { text: valText(g.rows[0], gp, dbId, sample) } : null;
+  const info = isTyped(sample) ? { rt: sample.rt, v: sample.v, text: valText(g.rows[0], gp, dbId, sample) } : sample != null && !['select', 'status', 'multi', 'check', 'relation', 'nodes', 'tasks', 'items'].includes(gp.type) ? { text: valText(g.rows[0], gp, dbId, sample) } : null;
   return '<div class="dbgh' + (shut ? ' shut' : '') + '" role="heading" aria-level="3" data-gh="' + esc(g.key) + '"' + (attrs || '') + '><span class="dbghi"><button type="button" class="dbghb" data-gtog="' + esc(g.key) + '" aria-expanded="' + !shut + '">' + chevSVG +
     '<span class="dbghl">' + groupLabel(g.key, gp, v.group, info) + '</span><span class="gsn">' + g.rows.length + '</span></button>' +
     (mine ? '<button type="button" class="dbgadd" data-db="' + (v.type === 'table' ? 'addrow' : 'addcard') + '" data-gk="' + esc(g.key) + '" aria-label="New in this group">' + plusSVG + '</button>' : '') + '</span></div>';
@@ -5239,7 +5322,7 @@ function pageProps(x) {
     const doneN = [...S.done.values()].filter(t => actsOf(t).some(y => ids.has(y))).length;
     const g = isGroup(x), running = runList().some(t => t.a === x.id && !t.k);
     let h = pgRow('Type', g ? '<span class="seg pgseg" role="group" aria-label="Type"><button type="button" data-pg="nature" data-v="category" aria-pressed="' + !isProject(x) + '">Category</button><button type="button" data-pg="nature" data-v="project" aria-pressed="' + isProject(x) + '">Project</button></span>' : 'Activity');
-    h += pgRow('Inside', pgChips(parentsOf(x).filter(y => S.nodes.has(y)), nodeLabel, 'rmpar', 'pars', 'Nothing: it’s at the top'));
+    h += pgRow('Parent', pgChips(parentIds(x), itemLabel, 'rmparent', 'parent', 'No parent: it’s at the top'));
     if (!g || isProject(x)) h += pgRow('Planned', '<div class="pgdates">' + pgDate('ps', x.ps) + '<span aria-hidden="true">→</span>' + pgDate('pe', x.pe) + '</div>');
     if (isProject(x)) h += pgRow('Status', '<span>' + (x.finished ? 'Finished ' + esc(new Date(x.finished).toLocaleDateString()) : x.started ? 'Started ' + esc(T.fmtDate(x.started)) : 'Not started') + '</span><button type="button" class="btn sm" data-pg="finish">' + (x.finished ? 'Reopen' : 'Mark as finished') + '</button>');
     if (!g) h += pgRow('Timer', '<button type="button" class="btn sm ' + (running ? 'hot' : 'pri') + '" data-pg="timer">' + (running ? '■ Stop the timer' : '▶ Start the timer') + '</button>');
@@ -5256,8 +5339,7 @@ function pageProps(x) {
   const ex = new Set([x.id, ...T.descendants(x.id, taskKids())]);
   let h = '';
   if (done) h += pgRow('Done', '<span>' + esc(shortDay(x.done)) + ' at ' + esc(hm(x.done)) + '</span><button type="button" class="btn sm" data-pg="donetime">Change</button>');
-  h += pgRow('Belongs to', pgChips(actsOf(x).filter(y => S.nodes.has(y)), nodeLabel, 'rmact', 'acts', 'Nothing (a loose task)'));
-  h += pgRow('Inside', pgChips(parentsOf(x).filter(y => (S.tasks.has(y) || S.done.has(y)) && !ex.has(y)), y => (pageItem(y) || {}).title || 'Deleted task', 'rmpar', 'tpars', 'Nothing: it’s a main task'));
+  h += pgRow('Parent', pgChips(parentIds(x).filter(y => !ex.has(y)), itemLabel, 'rmparent', 'parent', 'No parent (a loose task)'));
   const pf = (id, label, d, t) => '<div class="dwt"><input type="date" id="' + id + '" value="' + esc(d || '') + '" aria-label="' + label + '"><span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(t) ? t : '') + '"></button>' +
     '<button type="button" class="dwtx" id="' + id + 'X" aria-label="Remove the time" title="Remove the time">×</button></span></div>';
   h += pgRow('Planned start', pf('pgPs', 'Planned start', x.ps, x.pst));
@@ -5273,7 +5355,8 @@ function pageProps(x) {
 /* ---------- the page's layout: the order of its parts, and a side panel (Customize page) ---------- */
 // A layout is shared by every page of a kind (every category, every task, every entry of a database), and any page
 // can have its own. Without one, a page shows its properties, then its parts (Inside, Tasks…), then its text.
-const PG_PARTS = { props: 'Properties', body: 'Page text', inside: 'Inside', tasks: 'Tasks', notes: 'Notes', links: 'Linked from', time: 'Recent time', subs: 'Subtasks', recs: 'Time records' };
+const PG_PARTS = { props: 'Properties', body: 'Page text', inside: 'Children', tasks: 'Tasks', notes: 'Notes', links: 'Linked from', time: 'Recent time', subs: 'Subtasks', recs: 'Time records' };
+const psideOf = L => { const s = new Set(L ? L.pside : []); if (s.has('b:inside') || s.has('b:belongs-to')) s.add('b:parent'); return s; };
 const pageLay = x => (x && x.layout) || (dbDef(dbIdOf(x)) || {}).layout || null;
 // the saved order, with any part it doesn't know yet placed after the part it normally follows
 function layOrder(L, keys) {
@@ -5325,7 +5408,7 @@ function customizePage() {
     '<button type="button" ' + attr + '="' + esc(k) + '" data-to="side" aria-pressed="' + inSide + '">Panel</button></span>';
   const draw = () => {
     const x = item(); if (!x) { closeSheet(); return; }
-    const L = scope === 'own' ? x.layout : (dbDef(dbId) || {}).layout, side = new Set(L ? L.side : []), pside = new Set(L ? L.pside : []);
+    const L = scope === 'own' ? x.layout : (dbDef(dbId) || {}).layout, side = new Set(L ? L.side : []), pside = psideOf(L);
     const sh = $('sheet');
     for (const b of sh.querySelectorAll('[data-scope]')) b.setAttribute('aria-pressed', String(b.dataset.scope === scope));
     sh.querySelector('.lyhint').textContent = scope === 'own' ? 'Only this page changes. Choose “All pages of ' + kind + '” to follow the shared layout again.'
@@ -5406,6 +5489,11 @@ function pageSections(x) {
   const list = (key, rows, all) => { if (all) LISTS['pgl-' + key] = all; else delete LISTS['pgl-' + key]; return '<div class="pgl" id="pgl-' + key + '">' + rows + '</div>'; };
   const sesRows = l => l.sort((a, b) => b.s - a.s).slice(0, 8).map(r => '<button type="button" class="pgses" data-pg="ses" data-id="' + esc(r.id) + '"><span>' + esc(shortDay(r.s)) + ' · ' + esc(hm(r.s)) + '–' + esc(hm(r.e)) + '</span><b>' + T.fmtDur(r.e - r.s) + '</b>' +
     (r.c ? '<small>' + esc(r.c.slice(0, 120)) + '</small>' : '') + '</button>').join('');
+  const notesPart = key => { // the notes whose parent is this page
+    const notesAll = () => { const l = [...S.notes.values()].filter(y => linksOf(y).includes(x.id)).sort((a, b) => b.updated - a.updated); return ownOrder(l, key, l); };
+    const notes = notesAll();
+    sec('notes', 'Notes', notes.length, '<button type="button" class="btn sm" data-pg="addnote">' + plusSVG + ' New note</button>', notes.length ? list('notes', notes.map(y => '<button type="button" class="nlink pgnote" data-pg="note" data-id="' + esc(y.id) + '" data-k="o" data-p="' + esc(key) + '" data-d="0"><b>' + esc(y.title || 'Untitled note') + '</b><small>' + esc(T.notePreview(y.body, 90)) + '</small></button>').join(''), notesAll) : '<p class="pgnone">No notes here yet.</p>');
+  };
   const links = () => {
     const bl = backlinks(x); if (!bl.length) return;
     sec('links', 'Linked from', bl.reduce((s, g) => s + g.items.length, 0), '', bl.map(g => '<div class="pgblh">' + esc(g.label) + '</div>' + g.items.map(y =>
@@ -5416,16 +5504,14 @@ function pageSections(x) {
     const kids = kidsMap(), inside = (kids.get(x.id) || []).filter(y => !y.arch);
     const run = new Set(runList().filter(t => !t.k).map(t => t.a));
     const week = totalsOnce(liveSessions(), T.weekStart(n), n + 1);
-    sec('inside', 'Inside', inside.length, '<button type="button" class="btn sm" data-pg="addin">' + plusSVG + ' Add</button>', inside.length ? list('inside', inside.map(c => '<div class="pgitem" data-id="' + esc(c.id) + '" data-k="n" data-p="' + esc(x.id) + '" data-d="0"><button type="button" class="pgopen" data-pg="open" data-id="' + esc(c.id) + '">' + ico(c, true) +
+    sec('inside', 'Children', inside.length, '<button type="button" class="btn sm" data-pg="addin">' + plusSVG + ' Add</button>', inside.length ? list('inside', inside.map(c => '<div class="pgitem" data-id="' + esc(c.id) + '" data-k="n" data-p="' + esc(x.id) + '" data-d="0"><button type="button" class="pgopen" data-pg="open" data-id="' + esc(c.id) + '">' + ico(c, true) +
       '<span><b>' + esc(c.name) + listNo(c) + '</b><small>' + (isProject(c) ? 'Project' : isGroup(c) ? 'Category' : 'Activity') + (week.get(c.id) ? ' · ' + T.fmtDur(week.get(c.id)) + ' this week' : '') + '</small></span></button>' +
-      (isGroup(c) ? '' : '<button type="button" class="btn sm ' + (run.has(c.id) ? 'hot' : '') + '" data-pg="actgo" data-id="' + esc(c.id) + '">' + (run.has(c.id) ? '■ Stop' : '▶ Start') + '</button>') + '</div>').join('')) : '<p class="pgnone">Nothing inside yet.</p>');
+      (isGroup(c) ? '' : '<button type="button" class="btn sm ' + (run.has(c.id) ? 'hot' : '') + '" data-pg="actgo" data-id="' + esc(c.id) + '">' + (run.has(c.id) ? '■ Stop' : '▶ Start') + '</button>') + '</div>').join('')) : '<p class="pgnone">No children yet.</p>');
     const ids = new Set([x.id, ...T.descendants(x.id, kids)]), key = '@' + x.id;
     const openAll = () => { const l = [...S.tasks.values()].filter(t => actsOf(t).some(y => ids.has(y))).sort(byKey('')); return ownOrder(l, key, l); };
     const open = openAll();
     sec('tasks', 'Tasks', open.length, '', '<input type="text" class="pgadd" data-pg="addtask" placeholder="+ Add a task, then press Enter" aria-label="Add a task">' + list('tasks', open.map(t => taskRow(t, 0, tt, false, true, key)).join(''), openAll));
-    const notesAll = () => { const l = [...S.notes.values()].filter(y => linksOf(y).includes(x.id)).sort((a, b) => b.updated - a.updated); return ownOrder(l, key, l); };
-    const notes = notesAll();
-    sec('notes', 'Notes', notes.length, '<button type="button" class="btn sm" data-pg="addnote">' + plusSVG + ' New note</button>', notes.length ? list('notes', notes.map(y => '<button type="button" class="nlink pgnote" data-pg="note" data-id="' + esc(y.id) + '" data-k="o" data-p="' + esc(key) + '" data-d="0"><b>' + esc(y.title || 'Untitled note') + '</b><small>' + esc(T.notePreview(y.body, 90)) + '</small></button>').join(''), notesAll) : '<p class="pgnone">No notes linked here yet.</p>');
+    notesPart(key);
     links();
     const recs = [...S.sessions.values()].filter(r => sesActs(r).some(y => ids.has(y)));
     sec('time', 'Recent time', null, recs.length ? '<button type="button" class="btn sm" data-pg="records">See all in Records</button>' : '', recs.length ? sesRows(recs) : '<p class="pgnone">No time recorded yet.</p>');
@@ -5434,6 +5520,7 @@ function pageSections(x) {
     const doneSubs = [...S.done.values()].filter(t => parentsOf(t).includes(x.id));
     sec('subs', 'Subtasks', subs.length + (doneSubs.length ? ' + ' + doneSubs.length + ' done' : ''), '', '<input type="text" class="pgadd" data-pg="addsub" placeholder="+ Add a subtask, then press Enter" aria-label="Add a subtask">' +
       list('subs', subs.map(t => taskRow(t, 0, tt, false, true, x.id)).join('')) + doneSubs.map(t => '<button type="button" class="pgdone" data-pg="open" data-id="' + esc(t.id) + '">✓ ' + esc(t.title) + '</button>').join(''));
+    notesPart('@' + x.id);
     links();
     const recs = [...S.sessions.values()].filter(r => r.k === x.id);
     if (recs.length || x.timed) sec('recs', 'Time records', recs.length, '', recs.length ? sesRows(recs) : '<p class="pgnone">No time recorded yet.</p>');
@@ -5461,7 +5548,7 @@ function drawPage() {
   const typing = inProps && fa.matches('input:not([type=checkbox]), textarea, select');
   if (!typing && !document.querySelector('.dtp')) {
     const was = inProps && fa.dataset ? fa.dataset.pg || fa.id : null, wasId = fa && fa.dataset ? fa.dataset.id || '' : '';
-    const L = pageLay(x), pside = new Set(L ? L.pside : []), t = document.createElement('template');
+    const L = pageLay(x), pside = psideOf(L), t = document.createElement('template');
     t.innerHTML = pageProps(x);
     E.propsS.replaceChildren(...[...t.content.querySelectorAll('.pgprop[data-pk]')].filter(r => pside.has(r.dataset.pk)));
     E.props.replaceChildren(t.content);
@@ -5510,12 +5597,12 @@ function pagePick(kind) {
       onChange: () => { const y = pageItem(pg.id); if (y) pageSave(withParents(y, values)); } });
   } else if (kind === 'acts') {
     const values = actsOf(x).filter(y => S.nodes.has(y));
-    openPicker({ title: 'What the task belongs to', types: ['activity', 'project', 'category'], values, back,
+    openPicker({ title: 'Parent activity', types: ['activity', 'project', 'category'], values, back,
       onChange: () => { const y = pageItem(pg.id); if (y) pageSave(withActs(y, values)); } });
   } else if (kind === 'tpars') {
     const ex = new Set([x.id, ...T.descendants(x.id, taskKids())]);
     const values = parentsOf(x).filter(y => S.tasks.has(y) && !ex.has(y));
-    openPicker({ title: 'Inside which tasks', types: ['task'], exclude: ex, values, back,
+    openPicker({ title: 'Parent task', types: ['task'], exclude: ex, values, back,
       onChange: () => { const y = pageItem(pg.id); if (y) pageSave(withParents(y, values)); } });
   }
   void task;
@@ -5573,6 +5660,8 @@ $('pg').addEventListener('click', e => {
   else if (d === 'tick') { if (S.tasks.has(x.id)) tick(x.id); else { untick(x.id); toast('Back in your open tasks.'); } }
   else if (d === 'nature') { if ((b.dataset.v === 'project') !== isProject(x)) pageSave({ nature: b.dataset.v, started: b.dataset.v === 'project' && !x.started ? todayStr() : x.started }); }
   else if (d === 'pars' || d === 'acts' || d === 'tpars') pagePick(d);
+  else if (d === 'parent') parentPicker(x, () => render());
+  else if (d === 'rmparent') pageSave(withParentIds(x, parentIds(x).filter(y => y !== id)));
   else if (d === 'rmpar') pageSave(withParents(x, parentsOf(x).filter(y => y !== id)));
   else if (d === 'rmact') pageSave(withActs(x, actsOf(x).filter(y => y !== id)));
   else if (d === 'finish') pageSave({ finished: x.finished ? null : now() });
@@ -5832,7 +5921,7 @@ function bulkTasks(w) {
     toast('Done: ' + plural(all.length, 'task') + '.', 'Undo', () => { for (const t of all) untick(t.id); toast('Back in your open tasks.'); });
   } else if (w === 'move') {
     openSheet('<h3 id="sheetTitle">Move ' + esc(what) + '</h3><form novalidate>' +
-      '<label class="f">Belongs to<select id="mvTo">' + nodeOptions('', { top: 'Belongs to nothing' }) + '</select></label>' +
+      '<label class="f">Parent<select id="mvTo">' + nodeOptions('', { top: 'No parent' }) + '</select></label>' +
       '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Move</button></div></form>', sh => {
       sh.querySelector('form').addEventListener('submit', ev => {
         ev.preventDefault();
@@ -6014,7 +6103,7 @@ function drawTFilter() {
   }
 }
 function drawTasks() {
-  setOptions($('qAct'), nodeOptions(ui.qAct, { top: 'Belongs to nothing' }), S.nodes.has(ui.qAct) ? ui.qAct : '');
+  setOptions($('qAct'), nodeOptions(ui.qAct, { top: 'No parent' }), S.nodes.has(ui.qAct) ? ui.qAct : '');
   $('qTimed').checked = !!ui.qTimed;
   drawTFilter();
   $('showDone').checked = !!ui.showDone;
@@ -6055,11 +6144,11 @@ function drawNotes() {
   const q = ui.nq.trim().toLowerCase();
   const list = [...S.notes.values()].filter(n => !q || (n.title + '\n' + n.body).toLowerCase().includes(q)).sort((a, b) => b.updated - a.updated);
   $('nlist').innerHTML = list.length ? '<div class="ncards">' + list.map(n => {
-    const ls = linksOf(n).filter(x => S.nodes.has(x)), l = ls.length ? S.nodes.get(ls[0]) : null;
+    const ls = parentIds(n), l = ls.length ? anyItem(ls[0]) : null;
     const cover = T.noteImages(n.body)[0];
     return '<button type="button" class="ncard" data-note="' + esc(n.id) + '">' + (cover ? '<img class="ncover" data-img="' + esc(cover) + '" alt="">' : '') + '<b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' +
-      '<small>' + (l ? '<span class="tag" style="--c:' + T.safeColor(l.color) + '">' + esc(l.name) + '</span> ' + (ls.length > 1 ? '+' + (ls.length - 1) + ' ' : '') : '') + esc(shortDay(n.updated)) + '</small></button>';
-  }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'No note matches “' + esc(q) + '”.' : 'No notes yet. A note can stand alone, or be linked to a group, a project or an activity.') + '</p>';
+      '<small>' + (l ? '<span class="tag" style="--c:' + T.safeColor(S.nodes.has(l.id) ? l.color : '#78909c') + '">' + esc(itemName(l)) + '</span> ' + (ls.length > 1 ? '+' + (ls.length - 1) + ' ' : '') : '') + esc(shortDay(n.updated)) + '</small></button>';
+  }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'No note matches “' + esc(q) + '”.' : 'No notes yet. A note can stand alone, or have a parent: a category, a project, an activity or a task.') + '</p>';
   fillImages($('nlist'));
 }
 

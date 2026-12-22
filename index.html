@@ -196,7 +196,7 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
     <input type="text" id="qTitle" placeholder="Add a task, written however you like" aria-label="New task">
     <button class="btn pri" type="submit">Add</button>
     <div class="more">
-      <select id="qAct" aria-label="Activity for the new task"></select>
+      <select id="qAct" aria-label="Parent of the new task"></select>
       <label class="chk"><input type="checkbox" id="qTimed"> Measure time</label>
     </div>
   </form>
@@ -1406,6 +1406,8 @@ select.natsel{position:absolute!important;width:1px!important;height:1px!importa
 .seg.lyseg{flex:none;margin:0;flex-wrap:nowrap;gap:4px}
 .seg.lyseg button{min-height:32px;padding:0 10px;font-size:13.5px}
 #lyProps .lyrow{padding-left:14px}
+/* parents and children: a new subtask typed right under its parent in the Tasks table */
+input.dbin.dbsubin{display:block;width:min(440px,calc(100% - var(--sd,1) * 20px - 62px));margin:4px 0 4px calc(var(--sd,1) * 20px + 62px);min-height:34px;font-size:14px}
 @media (min-width:900px){
   body.peek #v-page{position:fixed;top:0;right:0;bottom:0;width:min(660px,50vw);max-width:none;overflow-y:auto;z-index:40;background:var(--bg);border-left:1px solid var(--line);box-shadow:-14px 0 36px rgba(0,0,0,.14);padding:0 18px;margin:0}
 }
