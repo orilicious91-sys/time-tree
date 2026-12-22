@@ -200,8 +200,8 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
       <label class="chk"><input type="checkbox" id="qTimed"> Measure time</label>
     </div>
   </form>
+  <div class="tfilt" id="tFilter" role="group" aria-label="Show the tasks of"></div>
   <div class="tools">
-    <select id="tFilter" aria-label="Show tasks of" style="flex:1 1 220px;width:auto"></select>
     <label class="chk"><input type="checkbox" id="showDone"> Show finished tasks</label>
     <button id="kSelBtn" class="btn" type="button">Select</button>
   </div>
@@ -1317,6 +1317,95 @@ body:has(#modal:not([hidden])) .dbcellbar,body:has(.pkov) .dbcellbar,body:has(.d
 .dbh[data-col]:not([data-col="$title"]) .dbhb{cursor:grab}
 html.dragging .dbh .dbhb{cursor:grabbing}
 .dbh input.dbhren{flex:1;min-width:0;margin:3px 10px 3px 3px;font-size:13.5px!important;padding:3px 6px!important;min-height:0!important;height:auto!important}
+/* drop-downs: the app's own menu (the real <select> stays, out of sight) */
+select.natsel{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden}
+.selb{display:flex;align-items:center;gap:6px;width:100%;min-width:0;min-height:var(--ctl);border:1px solid var(--line);border-radius:var(--r);background:var(--field);font-size:15px;padding:4px 8px 4px 10px;text-align:left;color:inherit;cursor:pointer}
+.selb:hover{border-color:color-mix(in srgb,var(--ink) 25%,var(--line))}
+.selb:focus-visible,.selb[aria-expanded=true]{outline:none;border-color:color-mix(in srgb,var(--accent) 70%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.selb:disabled{opacity:.55;cursor:default}
+.selv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.selc{width:16px;height:16px;flex:none;color:var(--mut)}
+.qadd .more .selb{flex:1 1 220px;width:auto}
+.row .selb{flex:1 1 240px;width:auto}
+.sheet label.f .selb{margin-top:4px;font-weight:400;color:var(--ink)}
+.multi select[data-add]+.selb{color:var(--mut)}
+.frule .selb{flex:1 1 120px;min-width:0;width:auto}
+.frule select.fjoin+.selb{flex:0 0 72px;min-width:72px}
+.peopt .selb{flex:0 0 100px}
+.dtp.selm{background:transparent;display:block;padding:0;z-index:30}
+.selm .selbox{position:fixed;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.2);overflow:hidden;outline:none}
+.selq{margin:6px 6px 2px;flex:none;min-height:34px}
+.sell{overflow-y:auto;padding:4px;position:relative;flex:1;min-height:0;overscroll-behavior:contain}
+.selg{font-size:11.5px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;padding:8px 8px 3px}
+.selo{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;text-align:left;padding:5px 10px 5px calc(6px + var(--d,0) * 16px);border-radius:6px;font-size:14.5px;color:var(--ink);min-height:32px;cursor:pointer}
+.selo:hover,.selo:focus-visible{background:var(--hover,var(--soft));outline:none}
+.selo[aria-selected=true]{font-weight:600}
+.selo.dis{color:var(--mut);opacity:.6;cursor:default}
+.selk{width:18px;height:18px;flex:none;color:var(--accent,var(--sea));display:grid;place-items:center}
+.selk svg{width:17px;height:17px}
+.selt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtp.selm.selsheet{background:rgba(4,14,22,.45);display:flex;align-items:flex-end;justify-content:center}
+.selsheet .selbox{position:relative;width:min(560px,100%);max-height:min(82dvh,660px);border-radius:20px 20px 0 0;border:0;animation:pkup .2s cubic-bezier(.2,.8,.2,1)}
+.selh{display:flex;align-items:center;gap:8px;padding:10px 6px 2px 18px;flex:none}
+.selh b{flex:1;font-size:17px}
+.selsheet .selq{margin:4px 12px 6px;min-height:44px}
+.selsheet .sell{padding:2px 8px calc(14px + env(safe-area-inset-bottom))}
+.selsheet .selo{min-height:50px;font-size:16.5px;padding-left:calc(12px + var(--d,0) * 18px);border-radius:10px}
+.selsheet .selt{white-space:normal}
+.selsheet .selk,.selsheet .selk svg{width:20px;height:20px}
+/* the Tasks filter: one chip per top group, and “Choose…” for anything inside */
+.tfilt{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 8px;padding:2px 0}
+.tfc{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:14px;font-weight:500;white-space:nowrap;max-width:100%;flex:none}
+.tfc:hover{background:var(--hover,var(--soft))}
+.tfc.on{background:var(--accent,var(--sea));border-color:transparent;color:#fff}
+.tfc .ico{flex:none}
+.tfn{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tfk{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+.tfc.on .tfk{color:rgba(255,255,255,.85)}
+.tfx{font-size:17px;line-height:1;margin-right:-3px}
+.tfmore{border-style:dashed;color:var(--mut)}
+.tfmore svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+@media (pointer:coarse),(max-width:600px){.tfilt{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-4px}.tfilt::-webkit-scrollbar{display:none}.tfc{min-height:40px;font-size:15px}}
+/* the page: its parts in order, and a side panel (Customize page) */
+#v-page.haspanel{max-width:1200px}
+.pgmain,.pgside{min-width:0}
+.pgmain .pgpart+.pgbody,.pgmain .pgprops+.pgpart .pgsec{margin-top:24px}
+.pgmain .pgpart+.pgbody{margin-top:28px}
+.pglay.two.wide{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:34px;align-items:start}
+.pglay.two.wide.shut{grid-template-columns:minmax(0,1fr) auto;gap:16px}
+.pglay.wide .pgside{position:sticky;top:10px;max-height:calc(100dvh - 20px);overflow:auto;padding:2px 2px 24px 18px;border-left:1px solid var(--line);overscroll-behavior:contain}
+.pglay.wide.shut .pgside{border-left:0;padding:2px 0 0}
+.pgsidet{display:flex;align-items:center;gap:6px;border:0;background:none;color:var(--mut);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;padding:4px 8px 4px 4px;border-radius:6px;min-height:32px;white-space:nowrap}
+.pgsidet:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.pgsidet svg{width:16px;height:16px;flex:none;transition:transform .15s;transform:rotate(90deg)}
+.pgsidet[aria-expanded=false] svg{transform:none}
+.pglay.shut .pgsideb{display:none}
+.pglay.two:not(.wide){display:flex;flex-direction:column}
+.pglay.two:not(.wide) .pgside{order:-1;border:1px solid var(--line);border-radius:12px;padding:4px 12px 8px 8px;margin:0 0 16px}
+.pglay.two:not(.wide).shut .pgside{padding-bottom:4px}
+.pgside .pgprop{grid-template-columns:minmax(84px,38%) minmax(0,1fr)}
+.pgside .pgprops2{margin:4px 0 6px}
+.pgside .pgsec{margin-top:18px}
+.pgside .pgprops2+.pgpart .pgsec,.pgside .pgpart:first-child .pgsec{margin-top:8px}
+.pgside .pgbody{border-top:0;padding-top:6px}
+.pgside .pgpart+.pgbody,.pgside .pgprops2+.pgbody{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+.pgside .ntools{flex-wrap:wrap}
+/* Customize page */
+.lyscope{margin:6px 0 4px}
+.lyh{margin:18px 0 4px;font-size:14px}
+.lylist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;margin-top:6px}
+.lyrow{display:flex;align-items:center;gap:8px;min-height:46px;padding:4px 8px 4px 4px;background:var(--bg);border-top:1px solid var(--line)}
+.lyrow:first-child{border-top:0;border-radius:10px 10px 0 0}
+.lyrow:last-child{border-radius:0 0 10px 10px}
+.lyrow.lydrag{position:relative;z-index:1;box-shadow:0 6px 20px rgba(0,0,0,.18);border-radius:8px}
+.lygrip{width:34px;height:38px;flex:none;display:grid;place-items:center;border:0;background:none;color:var(--mut);cursor:grab;touch-action:none;border-radius:6px;padding:0}
+.lygrip svg{width:18px;height:18px;fill:currentColor}
+.lygrip:hover{background:var(--hover,var(--soft));color:var(--ink)}
+.lyn{flex:1;min-width:0;font-size:14.5px}
+.lynote{font-size:12.5px;color:var(--mut);padding-right:6px}
+.seg.lyseg{flex:none;margin:0;flex-wrap:nowrap;gap:4px}
+.seg.lyseg button{min-height:32px;padding:0 10px;font-size:13.5px}
+#lyProps .lyrow{padding-left:14px}
 @media (min-width:900px){
   body.peek #v-page{position:fixed;top:0;right:0;bottom:0;width:min(660px,50vw);max-width:none;overflow-y:auto;z-index:40;background:var(--bg);border-left:1px solid var(--line);box-shadow:-14px 0 36px rgba(0,0,0,.14);padding:0 18px;margin:0}
 }

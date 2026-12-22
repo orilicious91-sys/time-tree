@@ -309,18 +309,27 @@
     if (one !== undefined && (optId(one) || null) !== (out[0] || null)) { const o = optId(one); out = o && o !== self ? [o] : []; }
     return out;
   }
+  // How a page is laid out (2.13): the order of its parts, which parts and which properties sit in the side panel.
+  // Kept on a database (shared by all its pages) or on one page (its own). Keys are short names: 'props', 'body',
+  // a part ('tasks', 'notes'…), a built-in property ('b:due') or a property's id.
+  function pageLayout(l) {
+    if (!l || typeof l !== 'object' || Array.isArray(l)) return null;
+    const keys = (a, n) => Array.isArray(a) ? [...new Set(a.filter(k => typeof k === 'string' && /^[\w$:@.-]{1,80}$/.test(k)))].slice(0, n) : [];
+    return { order: keys(l.order, 60), side: keys(l.side, 60), pside: keys(l.pside, 200) };
+  }
+  const withLayout = (o, l) => { const v = pageLayout(l); if (v) o.layout = v; return o; };
   function node(n) {
     const kind = n.kind === 'group' ? 'group' : 'activity';
-    return first({ no: posInt(n.no), id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
+    return withLayout(first({ no: posInt(n.no), id: safeId(n.id), kind, nature: kind === 'group' ? (n.nature === 'project' ? 'project' : 'category') : '',
       name: str(n.name, 200) || 'Untitled', parent: null, parents: idList(n.parents, n.parent, safeId(n.id)), icon: str(n.icon, 60), color: safeColor(n.color),
       arch: !!n.arch, o: Number.isFinite(n.o) ? n.o : 0, ord: ordMap(n.ord), ps: dateOr(n.ps), pe: dateOr(n.pe), started: dateOr(n.started),
-      finished: num(n.finished), created: num(n.created) ?? 0, body: str(n.body, 100000), props: propsMap(n.props) }, 'parent', 'parents');
+      finished: num(n.finished), created: num(n.created) ?? 0, body: str(n.body, 100000), props: propsMap(n.props) }, 'parent', 'parents'), n.layout);
   }
   function first(o, k, l) { o[k] = o[l][0] || null; return o; }
   function task(t) {
-    return first(first({ no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: null, acts: idList(t.acts, t.a), parent: null, parents: idList(t.parents, t.parent, safeId(t.id)), timed: !!t.timed,
+    return withLayout(first(first({ no: posInt(t.no), id: safeId(t.id), title: str(t.title, 500) || 'Untitled task', a: null, acts: idList(t.acts, t.a), parent: null, parents: idList(t.parents, t.parent, safeId(t.id)), timed: !!t.timed,
       ps: dateOr(t.ps), pe: dateOr(t.pe), pst: isDate(t.ps) && isHM(t.pst) ? t.pst : '', pet: isDate(t.pe) && isHM(t.pet) ? t.pet : '', note: str(t.note, 100000), o: Number.isFinite(t.o) ? t.o : 0, ord: ordMap(t.ord), props: propsMap(t.props),
-      created: num(t.created) ?? 0, done: num(t.done) }, 'a', 'acts'), 'parent', 'parents');
+      created: num(t.created) ?? 0, done: num(t.done) }, 'a', 'acts'), 'parent', 'parents'), t.layout);
   }
   const strIds = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x).map(safeId))] : [];
   function session(r) {
@@ -454,13 +463,13 @@
       props: (Array.isArray(d.props) ? d.props : []).slice(0, 150).map(propDef).filter(p => p && !seen.has(p.id) && seen.add(p.id)),
       views: src.slice(0, 30).map((v, i) => viewDef(v, i)).filter(v => !vs.has(v.id) && vs.add(v.id)),
       desc: str(d.desc, 2000), titleName: str(d.titleName, 100).trim(), lock: !!d.lock, sub: pkey(d.sub), defTpl: vkey(d.defTpl) ? d.defTpl : '',
-      created: num(d.created) ?? 0, o: Number.isFinite(d.o) ? d.o : 0 };
+      created: num(d.created) ?? 0, o: Number.isFinite(d.o) ? d.o : 0, ...(pageLayout(d.layout) ? { layout: pageLayout(d.layout) } : {}) };
   }
   function entry(e) {
     const x = { id: safeId(e.id), db: e.db ? safeId(e.db) : '', title: str(e.title, 500), icon: str(e.icon, 60), body: str(e.body, 100000),
       props: propsMap(e.props), created: num(e.created) ?? 0, updated: num(e.updated) ?? 0, ord: ordMap(e.ord) };
     if (e.tpl) x.tpl = true; // a template: new entries can start from it
-    return x;
+    return withLayout(x, e.layout);
   }
 
   /* ---------- formulas ---------- */
@@ -953,6 +962,6 @@
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
-    propsMap, propDef, dbdef, entry, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
+    propsMap, propDef, dbdef, entry, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.12.0';
+const APP_VERSION = '2.13.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -164,10 +164,11 @@ function openPicker(o) {
     '<label class="findbox pkfind"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="search" placeholder="Search ' + esc(o.types.map(t => PK[t][0].toLowerCase()).join(', ')) + '" aria-label="Search"></label>' +
     (types.length > 1 ? '<div class="chips pktypes" role="group" aria-label="Show"><span class="chipg"><button type="button" data-chip="">All</button>' + types.map(t => '<button type="button" data-chip="' + t + '">' + PK[t][0] + '</button>').join('') + '</span></div>' : '') +
     '<div class="pkcrumbs" role="navigation" aria-label="Where you are"></div><div class="pkl"></div>' +
-    '<div class="pktray"><div class="pkchosen"></div><button type="button" class="btn pri" data-pk="done">Done</button></div></div>';
+    (o.single ? '' : '<div class="pktray"><div class="pkchosen"></div><button type="button" class="btn pri" data-pk="done">Done</button></div>') + '</div>';
   document.body.append(ov);
   const list = ov.querySelector('.pkl'), input = ov.querySelector('input');
   const tray = () => {
+    if (o.single) return;
     ov.querySelector('.pkchosen').innerHTML = values.length ? '<span class="pkcount">' + values.length + ' chosen</span><div class="pkchips">' + values.map(v => {
       const x = S.nodes.get(v) || S.tasks.get(v) || S.done.get(v), nm = x ? x.name || x.title : 'Deleted';
       return '<span class="mchip">' + pkIcon(v) + '<span class="mct">' + esc(nm) + '</span><button type="button" data-rm="' + esc(v) + '" aria-label="Remove ' + esc(nm) + '">×</button></span>';
@@ -183,6 +184,8 @@ function openPicker(o) {
         .sort((a, b) => (pkNorm(nameOf(a)).startsWith(nq) ? 0 : 1) - (pkNorm(nameOf(b)).startsWith(nq) ? 0 : 1) || nameOf(a).localeCompare(nameOf(b)));
       h = hits.length ? '<div class="pksec">' + plural(hits.length, 'result') + '</div>' + hits.map(e => row(e, where(e))).join('') : '<p class="pkempty">Nothing called “' + esc(q) + '”.</p>';
     } else if (!stack.length) {
+      if (o.none) h += '<div class="pkrow pknone' + (values.length ? '' : ' on') + '"><button type="button" class="pkck" data-pk="none" aria-pressed="' + !values.length + '" aria-label="Choose ' + esc(o.none) + '">' + checkSVG + '</button>' +
+        '<button type="button" class="pkmain" data-pk="none" aria-pressed="' + !values.length + '"><span class="pknm"><span class="pkn">' + esc(o.none) + '</span><small>No filter</small></span></button></div>';
       for (const sct of roots()) h += (sct.head ? '<div class="pksec">' + sct.head + '</div>' : '') + sct.items.map(e => row(e)).join('');
       if (!h) h = '<p class="pkempty">Nothing to choose yet.</p>';
     } else {
@@ -209,6 +212,7 @@ function openPicker(o) {
   };
   const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); if (o.back) o.back(); };
   const toggle = id => {
+    if (o.single) { values.splice(0, values.length, id); o.onChange(); close(); return; }
     const i = values.indexOf(id);
     if (i >= 0) values.splice(i, 1); else values.push(id);
     o.onChange();
@@ -231,6 +235,7 @@ function openPicker(o) {
     const b = e.target.closest('[data-pk]'); if (!b) return;
     const act = b.dataset.pk, r = b.closest('.pkrow'), it = r ? items[+r.dataset.i] : null;
     if (act === 'done') close();
+    else if (act === 'none') { values.splice(0); o.onChange(); close(); }
     else if (act === 'back') { stack.pop(); draw('pk-back'); }
     else if (act === 'open' && it) { stack.push(it); draw('pk-in'); }
     else if (act === 'tog' && it) toggle(it.x.id);
@@ -315,6 +320,155 @@ document.addEventListener('keydown', e => {
   else if (ui.asel || ui.ksel) { ui.asel = null; ui.ksel = null; render(); }
 });
 
+/* ---------- drop-downs: the app's own menu, never the phone's plain list ---------- */
+// Every <select> stays in the page (the code still reads it and listens to it), but out of sight: a button takes its
+// place, shows the choice, and opens a menu that matches the app: a search box for long lists, indented groups,
+// a sheet with big rows on a phone, a small menu under the button on a computer.
+const SELB = new WeakMap();
+const selLabel = s => s.getAttribute('aria-label') || (s.labels && s.labels[0] ? [...s.labels[0].childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '') || s.title || '';
+const selText = o => o ? o.textContent.replace(/^[\s\u00a0]+/, '').trim() : '';
+const selDepth = o => { const m = /^[\u00a0 ]+/.exec(o.textContent || ''); return m ? Math.min(6, Math.floor(m[0].length / 3)) : 0; };
+const selChev = '<svg class="selc" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function selSync(s) {
+  const b = SELB.get(s); if (!b) return;
+  if (!s.isConnected) { if (b.isConnected) b.remove(); return; }
+  if (s.nextSibling !== b) s.after(b);
+  const t = selText(s.options[s.selectedIndex]), l = selLabel(s);
+  const v = b.firstChild; if (v.textContent !== (t || '\u00a0')) v.textContent = t || '\u00a0';
+  if (b.disabled !== s.disabled) b.disabled = s.disabled;
+  if (b.hidden !== s.hidden) b.hidden = s.hidden;
+  const al = (l ? l + ': ' : '') + (t || 'nothing chosen'); if (b.getAttribute('aria-label') !== al) b.setAttribute('aria-label', al);
+}
+function selEnhance(s) {
+  if (s.multiple || s.size > 1 || s.hasAttribute('data-native')) return;
+  let b = SELB.get(s);
+  if (!b) {
+    b = document.createElement('button'); b.type = 'button'; b.className = 'selb';
+    b.setAttribute('aria-haspopup', 'listbox'); b.setAttribute('aria-expanded', 'false');
+    b.innerHTML = '<span class="selv"></span>' + selChev;
+    if (s.getAttribute('style')) b.setAttribute('style', s.getAttribute('style'));
+    s.classList.add('natsel'); s.tabIndex = -1; s.setAttribute('aria-hidden', 'true');
+    SELB.set(s, b); b._sel = s;
+  }
+  selSync(s);
+}
+new MutationObserver(ms => {
+  for (const m of ms) {
+    const t = m.target;
+    if (m.type === 'attributes') { if (t.tagName === 'SELECT') selSync(t); continue; }
+    const inSel = t.tagName === 'SELECT' ? t : t.tagName === 'OPTGROUP' ? t.closest('select') : null;
+    if (inSel) { selSync(inSel); continue; }
+    for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.tagName === 'SELECT') selEnhance(n); else if (n.firstElementChild) for (const x of n.querySelectorAll('select')) selEnhance(x); }
+    for (const n of m.removedNodes) if (n.nodeType === 1 && n.tagName === 'SELECT' && !n.isConnected) { const b = SELB.get(n); if (b && b.isConnected) b.remove(); }
+  }
+}).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden'] });
+for (const s of document.querySelectorAll('select')) selEnhance(s);
+// the code sets choices with .value, .selectedIndex or option.selected: the button follows
+for (const [P, k] of [[HTMLSelectElement.prototype, 'value'], [HTMLSelectElement.prototype, 'selectedIndex'], [HTMLOptionElement.prototype, 'selected']]) {
+  const d = Object.getOwnPropertyDescriptor(P, k);
+  if (d && d.set) Object.defineProperty(P, k, { ...d, set(v) { d.set.call(this, v); const s = this.tagName === 'SELECT' ? this : this.closest && this.closest('select'); if (s && SELB.has(s)) selSync(s); } });
+}
+document.addEventListener('change', e => { if (e.target.tagName === 'SELECT') selSync(e.target); }, true);
+document.addEventListener('focusin', e => { const s = e.target; if (s.tagName === 'SELECT' && SELB.has(s)) { const b = SELB.get(s); if (b.isConnected && !b.hidden && !b.disabled) b.focus(); } }, true);
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('.selb'); if (!b || !b._sel) return;
+  e.preventDefault(); e.stopPropagation(); selOpen(b._sel, b);
+}, true);
+document.addEventListener('keydown', e => {
+  const b = e.target.closest && e.target.closest('.selb'); if (!b || !b._sel) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (e.altKey && e.key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); selOpen(b._sel, b); }
+}, true);
+function selOpen(s, b) {
+  if (s.disabled || document.querySelector('.selm')) return;
+  const opts = [];
+  for (const c of s.children) {
+    if (c.tagName === 'OPTGROUP') { for (const o of c.children) if (o.tagName === 'OPTION' && !o.hidden) opts.push({ o, g: c.label }); }
+    else if (c.tagName === 'OPTION' && !c.hidden) opts.push({ o: c, g: '' });
+  }
+  const phone = matchMedia('(pointer: coarse)').matches || innerWidth < 600, many = opts.length > 9, name = selLabel(s);
+  const ov = document.createElement('div');
+  ov.className = 'dtp selm' + (phone ? ' selsheet' : '');
+  ov.innerHTML = '<div class="selbox" role="dialog" aria-modal="true" aria-label="' + esc(name || 'Choose') + '">' +
+    (phone ? '<div class="selh"><b>' + esc(name || 'Choose') + '</b><button type="button" class="pkx" data-selx aria-label="Close">×</button></div>' : '') +
+    (many ? '<label class="findbox selq"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="search" placeholder="Search" aria-label="Search the choices" autocomplete="off"></label>' : '') +
+    '<div class="sell" role="listbox" aria-label="' + esc(name || 'Choices') + '"></div></div>';
+  document.body.append(ov);
+  const box = ov.querySelector('.selbox'), list = ov.querySelector('.sell'), qIn = ov.querySelector('.selq input');
+  let q = '';
+  const draw = () => {
+    const nq = pkNorm(q);
+    let h = '', g = null, n = 0;
+    opts.forEach(({ o, g: gr }, i) => {
+      const t = selText(o);
+      if (nq && !pkNorm(t).includes(nq)) return;
+      if (!nq && gr !== g) { g = gr; if (gr) h += '<div class="selg" role="presentation">' + esc(gr) + '</div>'; }
+      n++;
+      h += '<button type="button" role="option" class="selo' + (o.disabled ? ' dis' : '') + '" data-i="' + i + '" aria-selected="' + o.selected + '"' + (o.disabled ? ' aria-disabled="true"' : '') +
+        (nq ? '' : ' style="--d:' + selDepth(o) + '"') + '>' + '<span class="selk" aria-hidden="true">' + (o.selected ? checkSVG : '') + '</span><span class="selt">' + esc(t || '—') + '</span></button>';
+    });
+    list.innerHTML = h || '<p class="pkempty">Nothing called “' + esc(q) + '”.</p>';
+  };
+  draw();
+  const place = () => { // on a computer: a menu just under the button (or above it when there's no room below)
+    if (phone) return;
+    const r = b.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+    box.style.minWidth = Math.max(r.width, 200) + 'px'; box.style.maxWidth = Math.min(440, W - 16) + 'px';
+    const below = H - r.bottom - 10, above = r.top - 10, up = below < 220 && above > below;
+    box.style.maxHeight = Math.max(150, Math.min(420, up ? above : below)) + 'px';
+    const bw = box.offsetWidth, bh = box.offsetHeight;
+    box.style.left = Math.max(8, Math.min(r.left, W - bw - 8)) + 'px';
+    box.style.top = (up ? Math.max(8, r.top - 4 - bh) : r.bottom + 4) + 'px';
+  };
+  place();
+  b.setAttribute('aria-expanded', 'true');
+  const enabled = () => [...list.querySelectorAll('.selo:not(.dis)')];
+  const close = back => {
+    if (!ov.isConnected) return;
+    ov.remove(); b.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('scroll', onScroll, true); removeEventListener('resize', onResize);
+    if (back !== false && b.isConnected) b.focus({ preventScroll: true });
+  };
+  const pick = i => {
+    const it = opts[i]; if (!it || it.o.disabled) return;
+    close();
+    let sel = s;
+    if (!sel.isConnected && sel.id) { const r = document.getElementById(sel.id); if (r && r.tagName === 'SELECT') sel = r; } // redrawn while the menu was open
+    if (!sel.isConnected) return;
+    const o = sel === s ? it.o : [...sel.options].find(x => x.value === it.o.value);
+    if (!o || o.selected) return;
+    o.selected = true;
+    sel.dispatchEvent(new Event('input', { bubbles: true }));
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const onScroll = e => { if (!phone && !ov.contains(e.target)) close(false); };
+  const onResize = () => { if (!phone) close(false); };
+  document.addEventListener('scroll', onScroll, true); addEventListener('resize', onResize);
+  ov.addEventListener('click', e => {
+    if (e.target === ov || e.target.closest('[data-selx]')) { close(); return; }
+    const o = e.target.closest('.selo'); if (o && !o.classList.contains('dis')) pick(+o.dataset.i);
+  });
+  ov.addEventListener('keydown', e => {
+    e.stopPropagation();
+    const l = enabled(), i = l.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); if (q && qIn) { qIn.value = ''; q = ''; draw(); qIn.focus(); } else close(); }
+    else if (e.key === 'Tab') { e.preventDefault(); close(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); const n = l[i < 0 ? 0 : Math.min(l.length - 1, i + 1)]; if (n) n.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (i <= 0 && qIn) qIn.focus(); else if (l[Math.max(0, i - 1)]) l[Math.max(0, i - 1)].focus(); }
+    else if (e.key === 'Home' && i >= 0) { e.preventDefault(); l[0].focus(); }
+    else if (e.key === 'End' && i >= 0) { e.preventDefault(); l[l.length - 1].focus(); }
+    else if (e.key === 'Enter' && document.activeElement === qIn) { e.preventDefault(); if (l.length) pick(+l[0].dataset.i); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && document.activeElement !== qIn) {
+      if (qIn) { qIn.focus(); return; } // the letter goes into the search box
+      const k = pkNorm(e.key), from = i + 1, all = [...l.slice(from), ...l.slice(0, from)], hit = all.find(x => pkNorm(x.textContent).startsWith(k));
+      if (hit) { e.preventDefault(); hit.focus(); }
+    }
+  });
+  if (qIn) qIn.addEventListener('input', () => { q = qIn.value.trim(); draw(); place(); });
+  const cur = list.querySelector('.selo[aria-selected="true"]') || enabled()[0];
+  if (cur) list.scrollTop = Math.max(0, cur.offsetTop - (list.clientHeight - cur.offsetHeight) / 2);
+  if (qIn && !phone) qIn.focus(); else if (cur) cur.focus({ preventScroll: true }); else box.focus();
+}
+
 function confirmSheet(title, text, buttons, back) {
   openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><p>' + esc(text) + '</p><div class="btns"><button type="button" class="btn" data-x>Cancel</button>' +
     buttons.map((b, i) => '<button type="button" class="btn ' + (b.cls || '') + '" data-i="' + i + '">' + esc(b.label) + '</button>').join('') + '</div>', sh => {
@@ -324,7 +478,9 @@ function confirmSheet(title, text, buttons, back) {
     });
   }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
 }
+let menuFirst = null; // items to put first in the next menu (the page's ⋯ menu adds “Customize page”)
 function menuSheet(title, items, back) {
+  if (menuFirst) { items = [...menuFirst, ...items]; menuFirst = null; }
   openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><div class="menu">' +
     items.map((it, i) => '<button type="button" data-i="' + i + '" class="' + (it[2] || '') + '">' + esc(it[0]) + '</button>').join('') +
     '</div><div class="btns"><button type="button" class="btn" data-x>Close</button></div>', sh => {
@@ -808,7 +964,10 @@ function pickIcon(current, color) {
       if (e.target === ov) return finish(null);
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.itab) { tab = b.dataset.itab; ui.iconTab = tab; saveUI(); draw(); }
-      else if (b.dataset.jump != null) { const h = list.querySelector('[data-sec="' + b.dataset.jump + '"]'); if (h) list.scrollTop = h.offsetTop - list.offsetTop; }
+      else if (b.dataset.jump != null) { // the category's title goes to the top of the list (its icons start right under it)
+        const h = list.querySelector('[data-sec="' + b.dataset.jump + '"]'), g = h && h.nextElementSibling;
+        if (g) list.scrollTop = Math.max(0, g.offsetTop - h.offsetHeight);
+      }
       else if (b.dataset.ic) { col = b.dataset.ic; draw(); }
       else if (b.dataset.icon) finish({ icon: b.dataset.icon, color: col });
       else if (b.hasAttribute('data-irm')) finish({ icon: '', color: col });
@@ -4011,7 +4170,7 @@ function customPropRows(x) {
   const empty = p => p.type !== 'button' && isEmptyV(pval(x, p, dbId));
   const shown = all.filter(p => !p.hide && !(p.auto && empty(p))), more = all.filter(p => !shown.includes(p)), open = !!ui.pgMore;
   const ro = p => isRO(p) && p.type !== 'formula' && p.type !== 'rollup';
-  const row = p => '<div class="pgprop pgcp"><span class="pgk"><button type="button" class="pgpk" data-pg="pmenu" data-pid="' + esc(p.id) + '" title="' + esc(p.desc || PT_NAMES[p.type]) + '"><span class="pti" aria-hidden="true">' + PT_ICON[p.type] + '</span>' + esc(p.name) + '</button></span>' +
+  const row = p => '<div class="pgprop pgcp" data-pk="' + esc(p.id) + '"><span class="pgk"><button type="button" class="pgpk" data-pg="pmenu" data-pid="' + esc(p.id) + '" title="' + esc(p.desc || PT_NAMES[p.type]) + '"><span class="pti" aria-hidden="true">' + PT_ICON[p.type] + '</span>' + esc(p.name) + '</button></span>' +
     '<div class="pgv pgcell t-' + p.type + (ro(p) ? ' ro' : '') + '" data-pg="cell" data-pid="' + esc(p.id) + '"' + (ro(p) ? '' : ' tabindex="0" role="button" aria-label="' + (p.type === 'button' ? esc(p.label || p.name) : p.type === 'formula' ? 'Edit the formula of ' + esc(p.name) : p.type === 'rollup' ? 'Edit the rollup ' + esc(p.name) : 'Change ' + esc(p.name)) + '"') + (p.type === 'formula' || p.type === 'rollup' ? ' title="' + (p.type === 'formula' ? 'Click to edit the formula' : 'Click to edit the rollup') + '"' : '') + '>' +
     (cellHTML(x, p, dbId) || '<span class="pgempty">Empty</span>') + '</div></div>';
   return [...shown, ...(open ? more : [])].map(row).join('') +
@@ -4997,13 +5156,16 @@ function buildPage(x) {
   $('pg').innerHTML = '<article class="pgw">' +
     '<div class="pghead"><div id="pgIco"></div>' +
     '<textarea id="pgTitle" class="pgtitle" rows="1" maxlength="' + (task ? 500 : 200) + '" placeholder="Untitled" aria-label="' + (task ? 'Task' : 'Name') + '" spellcheck="true"></textarea></div>' +
-    '<div class="pgprops" id="pgProps"></div>' +
-    '<section class="pgbody" aria-label="Page text"><div class="ntools" role="toolbar" aria-label="Formatting">' +
+    '<div class="pglay" id="pgLay"><div class="pgmain" id="pgMain"><div class="pgprops" id="pgProps"></div>' +
+    '<section class="pgbody" id="pgBody" aria-label="Page text"><div class="ntools" role="toolbar" aria-label="Formatting">' +
     '<button type="button" class="btn sm" data-tk="li">• List</button><button type="button" class="btn sm" data-tk="ol">1. Numbered</button>' +
     '<button type="button" class="btn sm" data-tk="chk">☐ Checkbox</button><button type="button" class="btn sm" data-tk="h1">Heading</button>' +
     '<button type="button" class="btn sm" data-pic>🖼 Picture</button><input type="file" id="pgPic" accept="image/*" multiple hidden></div>' +
-    '<div id="pgEd"></div></section>' +
-    '<div id="pgMore"></div></article>';
+    '<div id="pgEd"></div></section></div>' +
+    '<aside class="pgside" id="pgSide" aria-label="Panel" hidden><button type="button" class="pgsidet" data-pg="panel" aria-expanded="true">' + chevSVG + '<span>Panel</span></button>' +
+    '<div class="pgsideb" id="pgSideB"><div class="pgprops pgprops2" id="pgPropsS"></div></div></aside></div></article>';
+  pg.el = { lay: $('pgLay'), main: $('pgMain'), side: $('pgSide'), sideB: $('pgSideB'), props: $('pgProps'), propsS: $('pgPropsS'), body: $('pgBody') };
+  pg.parts = {};
   const ti = $('pgTitle');
   ti.value = rawName(x); fitTitle();
   ti.addEventListener('input', () => { fitTitle(); clearTimeout(pg.titleT); pg.titleT = setTimeout(() => { pg.titleT = 0; saveTitle(); }, 500); });
@@ -5061,7 +5223,7 @@ function pageCrumbs(x) {
   return out.join('');
 }
 
-const pgRow = (label, html, cls) => '<div class="pgprop' + (cls ? ' ' + cls : '') + '"><span class="pgk">' + label + '</span><div class="pgv">' + html + '</div></div>';
+const pgRow = (label, html, cls) => '<div class="pgprop' + (cls ? ' ' + cls : '') + '" data-pk="b:' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '"><span class="pgk">' + label + '</span><div class="pgv">' + html + '</div></div>';
 const pgChips = (ids, labelOf, rm, add, empty) => '<div class="pgchips">' + (ids.length ? ids.map(v => '<span class="mchip">' + pkIcon(v) + '<span class="mct">' + esc(labelOf(v)) + '</span><button type="button" data-pg="' + rm + '" data-id="' + esc(v) + '" aria-label="Remove ' + esc(labelOf(v)) + '">×</button></span>').join('') : '<span class="pgnone">' + esc(empty) + '</span>') +
   '<button type="button" class="mpadd sm" data-pg="' + add + '">' + plusSVG + (ids.length ? 'Add' : 'Choose') + '</button></div>';
 const pgDate = (key, v) => '<input type="date" class="pgdate" data-pg="' + key + '" value="' + esc(v || '') + '" aria-label="' + (key === 'ps' ? 'Planned start' : 'Planned end') + '">';
@@ -5108,13 +5270,138 @@ function pageProps(x) {
   return h;
 }
 
+/* ---------- the page's layout: the order of its parts, and a side panel (Customize page) ---------- */
+// A layout is shared by every page of a kind (every category, every task, every entry of a database), and any page
+// can have its own. Without one, a page shows its properties, then its parts (Inside, Tasks…), then its text.
+const PG_PARTS = { props: 'Properties', body: 'Page text', inside: 'Inside', tasks: 'Tasks', notes: 'Notes', links: 'Linked from', time: 'Recent time', subs: 'Subtasks', recs: 'Time records' };
+const pageLay = x => (x && x.layout) || (dbDef(dbIdOf(x)) || {}).layout || null;
+// the saved order, with any part it doesn't know yet placed after the part it normally follows
+function layOrder(L, keys) {
+  const out = ((L && L.order) || []).filter(k => keys.includes(k));
+  keys.forEach((k, i) => { if (out.includes(k)) return; let j = -1; for (let p = i - 1; p >= 0 && j < 0; p--) j = out.indexOf(keys[p]); out.splice(j + 1, 0, k); });
+  return out;
+}
+// puts exactly these nodes in this parent, in this order, and moves nothing when it's already right
+function arrange(parent, list) {
+  const kids = [...parent.children];
+  if (kids.length === list.length && kids.every((k, i) => k === list[i])) return;
+  for (const k of kids) if (!list.includes(k)) k.remove();
+  list.forEach((n, i) => { if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null); });
+}
+function placePage(x, parts) {
+  const E = pg.el, L = pageLay(x), side = new Set(L ? L.side : []);
+  const keys = ['props', ...parts.map(p => p[0]), 'body'], order = layOrder(L, keys);
+  const sideProps = E.propsS.childElementCount > 0, mainL = [], sideL = [];
+  for (const k of order) {
+    if (k === 'props') { mainL.push(E.props); if (sideProps) sideL.push(E.propsS); }
+    else (side.has(k) ? sideL : mainL).push(k === 'body' ? E.body : pg.parts[k]);
+  }
+  arrange(E.main, mainL); arrange(E.sideB, sideL);
+  const has = sideL.length > 0, shut = !!ui.pgPanelShut;
+  E.side.hidden = !has;
+  E.lay.classList.toggle('two', has); E.lay.classList.toggle('shut', has && shut);
+  $('v-page').classList.toggle('haspanel', has);
+  const t = E.side.querySelector('.pgsidet'); t.setAttribute('aria-expanded', String(!shut));
+  t.title = shut ? 'Show the panel' : 'Hide the panel';
+  fitPanel();
+}
+// beside the page when there's room for both, otherwise a box that folds at the top
+function fitPanel() { const E = pg.el; if (E && E.lay.isConnected) E.lay.classList.toggle('wide', $('pg').clientWidth >= 840); }
+if (window.ResizeObserver) new ResizeObserver(() => fitPanel()).observe($('pg'));
+
+function customizePage() {
+  const x0 = pageItem(pg.id); if (!x0) return;
+  const id = x0.id, dbId = dbIdOf(x0), kind = dbName(dbId);
+  let scope = x0.layout ? 'own' : 'shared';
+  const item = () => pageItem(id);
+  const parts = () => { const x = item(); return x ? ['props', ...pageSections(x).map(p => p[0]), 'body'] : []; };
+  const props = () => { // the properties this page shows: [key, name]
+    const x = item(); if (!x) return [];
+    const t = document.createElement('template'); t.innerHTML = pageProps(x);
+    return [...t.content.querySelectorAll('.pgprop[data-pk]')].map(r => [r.dataset.pk, (r.querySelector('.pgk') || r).textContent.trim()]);
+  };
+  const grip = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
+  const seg = (attr, k, name, inSide) => '<span class="seg lyseg" role="group" aria-label="Where ' + esc(name) + ' goes"><button type="button" ' + attr + '="' + esc(k) + '" data-to="main" aria-pressed="' + !inSide + '">Page</button>' +
+    '<button type="button" ' + attr + '="' + esc(k) + '" data-to="side" aria-pressed="' + inSide + '">Panel</button></span>';
+  const draw = () => {
+    const x = item(); if (!x) { closeSheet(); return; }
+    const L = scope === 'own' ? x.layout : (dbDef(dbId) || {}).layout, side = new Set(L ? L.side : []), pside = new Set(L ? L.pside : []);
+    const sh = $('sheet');
+    for (const b of sh.querySelectorAll('[data-scope]')) b.setAttribute('aria-pressed', String(b.dataset.scope === scope));
+    sh.querySelector('.lyhint').textContent = scope === 'own' ? 'Only this page changes. Choose “All pages of ' + kind + '” to follow the shared layout again.'
+      : 'Changes apply to every page of ' + kind + (BUILTIN_DB[dbId] ? '' : ' (its entries)') + ' that doesn’t have its own layout.';
+    sh.querySelector('#lyParts').innerHTML = layOrder(L, parts()).map(k => '<div class="lyrow" data-k="' + esc(k) + '"><button type="button" class="lygrip" aria-label="Move ' + esc(PG_PARTS[k] || k) + ' (arrow keys)" title="Drag to move">' + grip + '</button>' +
+      '<span class="lyn">' + esc(PG_PARTS[k] || k) + '</span>' + (k === 'props' ? '<span class="lynote">Each one below</span>' : seg('data-lyk', k, PG_PARTS[k] || k, side.has(k))) + '</div>').join('');
+    const ps = props();
+    sh.querySelector('#lyProps').innerHTML = ps.length ? ps.map(([k, n]) => '<div class="lyrow"><span class="lyn">' + esc(n) + '</span>' + seg('data-lyq', k, n, pside.has(k)) + '</div>').join('') : '<p class="pgnone">This page has no properties.</p>';
+    sh.querySelector('[data-ly="reset"]').hidden = scope === 'shared' && !(dbDef(dbId) || {}).layout;
+  };
+  // what the sheet shows is the layout: read it back and save it where it belongs
+  const read = () => {
+    const sh = $('sheet');
+    return { order: [...sh.querySelectorAll('#lyParts .lyrow')].map(r => r.dataset.k),
+      side: [...sh.querySelectorAll('[data-lyk][data-to="side"][aria-pressed="true"]')].map(b => b.dataset.lyk),
+      pside: [...sh.querySelectorAll('[data-lyq][data-to="side"][aria-pressed="true"]')].map(b => b.dataset.lyq) };
+  };
+  const save = L => {
+    const x = item(); if (!x) return;
+    if (scope === 'own') putAny(x, { ...x, layout: L });
+    else { if (!unlocked(dbId)) { draw(); return; } saveDb(dbId, { layout: L }); }
+  };
+  openSheet('<h3 id="sheetTitle">Customize page</h3>' +
+    '<div class="seg lyscope" role="group" aria-label="Which pages"><button type="button" data-scope="shared">All pages of ' + esc(kind) + '</button><button type="button" data-scope="own">Only this page</button></div>' +
+    '<p class="hint lyhint"></p>' +
+    '<h4 class="lyh">Order, and what goes in the panel</h4><p class="hint">Drag <span aria-hidden="true">⠿</span> to change the order. “Panel” puts it in the column on the right (at the top, folded, on a phone).</p>' +
+    '<div class="lylist" id="lyParts"></div><h4 class="lyh">Properties</h4><div class="lylist" id="lyProps"></div>' +
+    '<div class="btns"><button type="button" class="btn" data-ly="reset">Back to the usual layout</button><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
+    draw();
+    sh.addEventListener('click', e => {
+      const sc = e.target.closest('[data-scope]');
+      if (sc && sc.dataset.scope !== scope) {
+        const x = item(); if (!x) return;
+        if (sc.dataset.scope === 'own') { scope = 'own'; putAny(x, { ...x, layout: read() }); } // starts as a copy of what it shows now
+        else { scope = 'shared'; putAny(x, { ...x, layout: null }); toast('This page follows the layout of all pages of ' + kind + ' again.'); }
+        draw(); return;
+      }
+      const b = e.target.closest('[data-to]');
+      if (b) { for (const o of b.parentNode.children) o.setAttribute('aria-pressed', String(o === b)); save(read()); return; }
+      if (e.target.closest('[data-ly="reset"]')) { save(scope === 'own' ? { order: [], side: [], pside: [] } : null); draw(); }
+    });
+    // drag a row by its handle (mouse or finger), or move it with the arrow keys
+    sh.addEventListener('pointerdown', e => {
+      const g = e.target.closest('.lygrip'); if (!g || e.button > 0) return;
+      e.preventDefault();
+      const row = g.closest('.lyrow'), list = row.parentNode, before0 = read().order.join();
+      row.classList.add('lydrag'); // the whole page listens: moving the row would end a capture on the handle
+      const move = ev => {
+        let to = null;
+        for (const r of list.children) { if (r === row) continue; const bx = r.getBoundingClientRect(); if (ev.clientY < bx.top + bx.height / 2) { to = r; break; } }
+        if (to !== row.nextElementSibling && !(to === null && list.lastElementChild === row)) list.insertBefore(row, to);
+      };
+      const up = () => {
+        document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
+        row.classList.remove('lydrag');
+        if (read().order.join() !== before0) save(read());
+      };
+      document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+    });
+    sh.addEventListener('keydown', e => {
+      const g = e.target.closest('.lygrip'); if (!g || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      const row = g.closest('.lyrow'), sib = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling; if (!sib) return;
+      if (e.key === 'ArrowUp') sib.before(row); else sib.after(row);
+      g.focus(); save(read());
+    });
+  });
+}
+
 function pageSections(x) {
   const out = [], n = now(), tt = taskTime(), closed = ui.pgc || (ui.pgc = {});
   // every part folds (remembered on this device for every page); drag the rows of a part to put them in order
   const sec = (key, title, count, tools, body) => {
     const shut = !!closed[key];
-    out.push('<section class="pgsec' + (shut ? ' shut' : '') + '"><div class="pgsh"><button type="button" class="pgst" data-pg="sec" data-sec="' + key + '" aria-expanded="' + !shut + '">' + chevSVG +
-      '<h2>' + title + (count != null ? ' <span>' + count + '</span>' : '') + '</h2></button>' + (tools || '') + '</div>' + (shut ? '' : '<div class="pgsb">' + body + '</div>') + '</section>');
+    out.push([key, '<section class="pgsec' + (shut ? ' shut' : '') + '"><div class="pgsh"><button type="button" class="pgst" data-pg="sec" data-sec="' + key + '" aria-expanded="' + !shut + '">' + chevSVG +
+      '<h2>' + title + (count != null ? ' <span>' + count + '</span>' : '') + '</h2></button>' + (tools || '') + '</div>' + (shut ? '' : '<div class="pgsb">' + body + '</div>') + '</section>']);
   };
   const list = (key, rows, all) => { if (all) LISTS['pgl-' + key] = all; else delete LISTS['pgl-' + key]; return '<div class="pgl" id="pgl-' + key + '">' + rows + '</div>'; };
   const sesRows = l => l.sort((a, b) => b.s - a.s).slice(0, 8).map(r => '<button type="button" class="pgses" data-pg="ses" data-id="' + esc(r.id) + '"><span>' + esc(shortDay(r.s)) + ' · ' + esc(hm(r.s)) + '–' + esc(hm(r.e)) + '</span><b>' + T.fmtDur(r.e - r.s) + '</b>' +
@@ -5124,7 +5411,7 @@ function pageSections(x) {
     sec('links', 'Linked from', bl.reduce((s, g) => s + g.items.length, 0), '', bl.map(g => '<div class="pgblh">' + esc(g.label) + '</div>' + g.items.map(y =>
       '<button type="button" class="pgopen pgbl" data-pg="bl" data-id="' + esc(y.id) + '">' + itemIco(y, true) + '<span><b>' + esc(itemName(y)) + '</b></span></button>').join('')).join(''));
   };
-  if (isEntry(x)) { links(); return out.join(''); }
+  if (isEntry(x)) { links(); return out; }
   if (!isTaskItem(x)) {
     const kids = kidsMap(), inside = (kids.get(x.id) || []).filter(y => !y.arch);
     const run = new Set(runList().filter(t => !t.k).map(t => t.a));
@@ -5151,7 +5438,7 @@ function pageSections(x) {
     const recs = [...S.sessions.values()].filter(r => r.k === x.id);
     if (recs.length || x.timed) sec('recs', 'Time records', recs.length, '', recs.length ? sesRows(recs) : '<p class="pgnone">No time recorded yet.</p>');
   }
-  return out.join('');
+  return out;
 }
 function drawPage() {
   const box = $('pg'), x = pageItem(pg.id);
@@ -5170,24 +5457,30 @@ function drawPage() {
   $('pgIco').innerHTML = task ? '<button type="button" class="pgtick' + (S.done.has(x.id) ? ' on' : '') + '" data-pg="tick" aria-pressed="' + S.done.has(x.id) + '" aria-label="' + (S.done.has(x.id) ? 'Done. Tap to put it back in your open tasks' : 'Mark as done') + '">' + checkSVG + '</button>'
     : isEntry(x) ? '<button type="button" class="pgicon" data-pg="eicon" title="Change the icon" aria-label="Change the icon">' + itemIco(x) + '</button>'
     : '<button type="button" class="pgicon" data-pg="look" title="Change the icon and colour" aria-label="Change the icon and colour">' + ico(x) + '</button>';
-  const props = $('pgProps'), fa = document.activeElement;
-  const typing = fa && props.contains(fa) && fa.matches('input:not([type=checkbox]), textarea, select');
+  const E = pg.el, fa = document.activeElement, inProps = fa && (E.props.contains(fa) || E.propsS.contains(fa));
+  const typing = inProps && fa.matches('input:not([type=checkbox]), textarea, select');
   if (!typing && !document.querySelector('.dtp')) {
-    const was = fa && props.contains(fa) && fa.dataset ? fa.dataset.pg || fa.id : null, wasId = fa && fa.dataset ? fa.dataset.id || '' : '';
-    props.innerHTML = pageProps(x);
-    if (task) { planWire(props, 'pgPs', 'Planned start', () => pageDates()); planWire(props, 'pgPe', 'Due', () => pageDates()); }
-    if (was) { const el = [...props.querySelectorAll('[data-pg],[id]')].find(e => (e.dataset.pg || e.id) === was && (e.dataset.id || '') === wasId); if (el) el.focus({ preventScroll: true }); }
+    const was = inProps && fa.dataset ? fa.dataset.pg || fa.id : null, wasId = fa && fa.dataset ? fa.dataset.id || '' : '';
+    const L = pageLay(x), pside = new Set(L ? L.pside : []), t = document.createElement('template');
+    t.innerHTML = pageProps(x);
+    E.propsS.replaceChildren(...[...t.content.querySelectorAll('.pgprop[data-pk]')].filter(r => pside.has(r.dataset.pk)));
+    E.props.replaceChildren(t.content);
+    if (task) { planWire($('pg'), 'pgPs', 'Planned start', () => pageDates()); planWire($('pg'), 'pgPe', 'Due', () => pageDates()); }
+    if (was) { const el = [...$('pg').querySelectorAll('.pgprops [data-pg], .pgprops [id]')].find(e => (e.dataset.pg || e.id) === was && (e.dataset.id || '') === wasId); if (el) el.focus({ preventScroll: true }); }
   }
   const y = window.scrollY, act = document.activeElement;
-  const keep = act && act.matches && act.matches('#pgMore .pgadd') ? { k: act.dataset.pg, v: act.value, a: act.selectionStart, b: act.selectionEnd } : null;
-  $('pgMore').innerHTML = pageSections(x);
-  if (keep) { const el = $('pgMore').querySelector('.pgadd[data-pg="' + keep.k + '"]'); if (el) { el.value = keep.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.a, keep.b); } catch (e) { /* ignore */ } } }
+  const keep = act && act.matches && act.matches('.pgpart .pgadd') ? { k: act.dataset.pg, v: act.value, a: act.selectionStart, b: act.selectionEnd } : null;
+  const parts = pageSections(x);
+  for (const k of Object.keys(pg.parts)) if (!parts.some(p => p[0] === k)) { pg.parts[k].remove(); delete pg.parts[k]; }
+  for (const [k, h] of parts) { const b = pg.parts[k] || (pg.parts[k] = document.createElement('div')); b.className = 'pgpart'; b.dataset.part = k; b.innerHTML = h; }
+  placePage(x, parts);
+  if (keep) { const el = $('pg').querySelector('.pgpart .pgadd[data-pg="' + keep.k + '"]'); if (el) { el.value = keep.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.a, keep.b); } catch (e) { /* ignore */ } } }
   if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
   $('pgCrumbs').innerHTML = pageCrumbs(x);
   document.title = (name || 'Untitled') + ' · Time tree';
 }
 function pageDates() {
-  const q = s => $('pgProps').querySelector(s);
+  const q = s => $('pg').querySelector(s);
   const ps = q('#pgPs').value, pe = q('#pgPe').value;
   pageSave({ ps, pe, pst: ps ? q('#pgPsT').dataset.hm : '', pet: pe ? q('#pgPeT').dataset.hm : '' });
 }
@@ -5232,7 +5525,7 @@ $('pgTop').addEventListener('click', e => {
   const d = b.dataset.pg;
   if (d === 'home' || d === 'back') pageBack();
   else if (d === 'open') { pageFlush(); openPage(b.dataset.id); }
-  else if (d === 'menu') { const x = pageItem(pg.id); if (x) { if (isTaskItem(x)) taskMenu(x.id); else if (isEntry(x)) entryMenu(x.id); else nodeMenu(x.id); } }
+  else if (d === 'menu') { const x = pageItem(pg.id); if (x) { menuFirst = [['Customize page', () => customizePage()]]; try { if (isTaskItem(x)) taskMenu(x.id); else if (isEntry(x)) entryMenu(x.id); else nodeMenu(x.id); } finally { menuFirst = null; } } }
   else if (d === 'opendb') { const x = pageItem(pg.id); if (x) { pageFlush(); openDb(dbIdOf(x)); } }
 });
 function entryMenu(id) {
@@ -5267,6 +5560,7 @@ $('pg').addEventListener('click', e => {
   if (b.dataset.pg === 'cell') { if (!b.classList.contains('editing')) { const db = dbIdOf(x); editCell(x, findProp(db, b.dataset.pid), db, b); } return; }
   if (b.dataset.pg === 'sec') { const k = b.dataset.sec; ui.pgc = ui.pgc || {}; if (ui.pgc[k]) delete ui.pgc[k]; else ui.pgc[k] = true; saveUI(); render(); return; }
   if (b.dataset.pg === 'pmenu') { propMenu(dbIdOf(x), b.dataset.pid); return; }
+  if (b.dataset.pg === 'panel') { ui.pgPanelShut = !ui.pgPanelShut; saveUI(); render(); return; }
   if (b.dataset.pg === 'moreprops') { ui.pgMore = !ui.pgMore; render(); return; }
   if (b.dataset.pg === 'addprop') { propEditor(dbIdOf(x), null); return; }
   if (b.dataset.pg === 'opendb') { pageFlush(); openDb(dbIdOf(x)); return; }
@@ -5697,17 +5991,42 @@ function drawToday() {
   $('today').innerHTML = '<p class="hint">' + (total ? T.fmtDur(total) + ' tracked so far today' : 'Nothing tracked yet today') + (doneToday ? ' · ' + plural(doneToday, 'task') + ' done' : '') + '.</p>' + list.map(r => sesHTML(r)).join('');
 }
 
+// the filter of the Tasks tab: a chip for each top group (one tap), and “Choose…” opens the folders to pick anything inside
+function drawTFilter() {
+  const box = $('tFilter'), cur = S.nodes.has(ui.tFilter) ? ui.tFilter : '', kids = kidsMap();
+  const roots = (kids.get('') || []).filter(n => !n.arch && !(isProject(n) && n.finished));
+  const tk = taskKids();
+  const count = id => { // the open tasks the filter shows: those that belong there, with their subtasks
+    const ids = new Set([id, ...T.descendants(id, kids)]), got = new Set();
+    for (const t of S.tasks.values()) if (actsOf(t).some(a => ids.has(a))) { got.add(t.id); for (const d of T.descendants(t.id, tk)) if (S.tasks.has(d)) got.add(d); }
+    return got.size;
+  };
+  const chip = (id, label, icon, n, x) => '<button type="button" class="tfc' + (id === cur ? ' on' : '') + '" data-tf="' + esc(id) + '" aria-pressed="' + (id === cur) + '"' + (x ? ' title="Show all tasks again"' : '') + '>' + (icon || '') +
+    '<span class="tfn">' + esc(label) + '</span>' + (n != null ? '<span class="tfk">' + n + '</span>' : '') + (x ? '<span class="tfx" aria-hidden="true">×</span>' : '') + '</button>';
+  let h = chip('', 'All tasks', '', S.tasks.size);
+  if (cur && !roots.some(r => r.id === cur)) h += chip(cur, path(cur).join(' › '), ico(S.nodes.get(cur), true), count(cur), true);
+  h += roots.map(r => [r, count(r.id)]).filter(([r, n]) => n || r.id === cur).map(([r, n]) => chip(r.id, r.name, ico(r, true), n)).join(''); // groups with no open task stay in “Choose…”
+  h += '<button type="button" class="tfc tfmore" data-tf="@pick"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span class="tfn">Choose…</span></button>';
+  if (box.innerHTML !== h) {
+    box.innerHTML = h;
+    const on = box.querySelector('.tfc.on'); // scroll only when the chosen chip is out of sight
+    if (on && (on.offsetLeft - box.offsetLeft < box.scrollLeft || on.offsetLeft - box.offsetLeft + on.offsetWidth > box.scrollLeft + box.clientWidth)) box.scrollLeft = Math.max(0, on.offsetLeft - box.offsetLeft - 40);
+  }
+}
 function drawTasks() {
   setOptions($('qAct'), nodeOptions(ui.qAct, { top: 'Belongs to nothing' }), S.nodes.has(ui.qAct) ? ui.qAct : '');
   $('qTimed').checked = !!ui.qTimed;
-  setOptions($('tFilter'), nodeOptions(ui.tFilter, { top: 'All tasks' }), S.nodes.has(ui.tFilter) ? ui.tFilter : '');
+  drawTFilter();
   $('showDone').checked = !!ui.showDone;
   const filterIds = ui.tFilter && S.nodes.has(ui.tFilter) ? new Set([ui.tFilter, ...T.descendants(ui.tFilter, kidsMap())]) : null;
   const pass = t => !filterIds || actsOf(t).some(x => filterIds.has(x));
-  const open = [...S.tasks.values()].filter(pass);
+  // with a filter: the tasks that belong there, with their subtasks (a subtask whose parent is left out shows on its own)
+  let open = [...S.tasks.values()];
+  if (filterIds) { const tk = taskKids(), keep = new Set(); for (const t of open) if (pass(t)) { keep.add(t.id); for (const d of T.descendants(t.id, tk)) keep.add(d); } open = open.filter(t => keep.has(t.id)); }
   const ids = new Set(open.map(t => t.id));
   const kids = new Map();
   for (const [p, l] of T.childrenMap(open)) kids.set(p, l.filter(t => ids.has(t.id)));
+  if (filterIds) { const top = kids.get('') || []; for (const t of open) if (!top.includes(t) && !parentsOf(t).some(p => ids.has(p))) top.push(t); kids.set('', top); }
   const tt = taskTime();
   const n = now();
   const sections = { overdue: [], today: [], later: [], none: [] };
@@ -6074,7 +6393,14 @@ $('qadd').addEventListener('submit', e => {
 });
 $('qAct').addEventListener('change', e => { ui.qAct = e.target.value; saveUI(); });
 $('qTimed').addEventListener('change', e => { ui.qTimed = e.target.checked; saveUI(); });
-$('tFilter').addEventListener('change', e => { ui.tFilter = e.target.value; saveUI(); render(); });
+$('tFilter').addEventListener('click', e => {
+  const b = e.target.closest('[data-tf]'); if (!b) return;
+  const set = id => { ui.tFilter = id; saveUI(); render(); };
+  if (b.dataset.tf === '@pick') {
+    const values = S.nodes.has(ui.tFilter) ? [ui.tFilter] : [];
+    openPicker({ title: 'Show the tasks of', types: ['category', 'project', 'activity'], values, single: true, none: 'All tasks', back: () => { const c = $('tFilter').querySelector('.tfc.on') || b; if (c && c.isConnected) c.focus(); }, onChange: () => set(values[0] || '') });
+  } else set(b.dataset.tf === ui.tFilter ? '' : b.dataset.tf); // tapping the chosen one again shows everything
+});
 $('showDone').addEventListener('change', e => { ui.showDone = e.target.checked; ui.doneN = 40; saveUI(); render(); });
 const taskClicks = e => {
   const b = e.target.closest('[data-do]'); if (!b || b.closest('.sheet')) return;
