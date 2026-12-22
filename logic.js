@@ -653,6 +653,15 @@
             }
             case 'page': need(1, 1); if (!env.here) throw new Error('page("…") only works in the filter of a relation.'); return env.here(fText(arg(0)));
             case 'id': { if (!A.length) return env.id ? env.id() : ''; const v = arg(0); return isPg(v) ? v.id : ''; }
+            // where the row is in the table: 1 for the first row (after filters, sorts and your own order)
+            case 'row': case 'grouprow': case 'rows': need(0, 0); if (!env.row) throw new Error(f + '() only works in a database.'); return env.row(f);
+            // rank(value): 1 for the largest value of the table (rank(value, "asc"): 1 for the smallest); equal values share their rank
+            case 'rank': {
+              need(1, 2); if (!env.rank) throw new Error('rank() only works in a database.');
+              const dir = A.length > 1 ? fText(arg(1)).toLowerCase() : 'desc';
+              if (dir !== 'asc' && dir !== 'desc') throw new Error('rank(value, "desc") gives 1 to the largest, rank(value, "asc") to the smallest.');
+              return env.rank(A[0], dir, sc);
+            }
             case 'let': { need(3, 3); if (A[0].t !== 'var') throw new Error('let() needs a name first, e.g. let(x, 2, x * 3).'); const s2 = Object.create(sc || null); s2[A[0].v] = ev(A[1], sc); return ev(A[2], s2); }
             case 'lets': {
               if (A.length < 3 || A.length % 2 === 0) throw new Error('lets() needs names and values, then the result: lets(a, 1, b, 2, a + b).');

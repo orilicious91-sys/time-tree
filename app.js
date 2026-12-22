@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.10.0';
+const APP_VERSION = '2.11.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -507,7 +507,7 @@ function sibBlocks(row) { // the rows of row's list, each with the rows shown in
   return out;
 }
 const dragOK = box => !box ? false : box.id === 'tree' ? !ui.asel && !$('find').value.trim() : box.id === 'gtree' ? !$('gfind').value.trim() : box.id === 'tlist' ? !ui.ksel
-  : box.id === 'dbRows' ? dbDragOK() : !!(box.classList && box.classList.contains('pgl'));
+  : isDbBox(box) ? dbDragOK() : !!(box.classList && box.classList.contains('pgl'));
 const fullOf = row => { const f = row && row.parentNode && LISTS[row.parentNode.id]; return f ? f(row.dataset.p) : undefined; };
 const inGroups = row => !!row && row.parentNode && row.parentNode.dataset && row.parentNode.dataset.grouped !== undefined;
 function rowMoves(row) { // the neighbours row would get one place up and one place down
@@ -516,7 +516,7 @@ function rowMoves(row) { // the neighbours row would get one place up and one pl
 }
 function moveRow(row, dir) {
   if (!row || row.dataset.p === undefined) return;
-  if (inGroups(row)) { const bl = sibBlocks(row).map(b => b[0]), j = bl.indexOf(row) + dir; if (j < 0 || j >= bl.length) return; if (dir < 0) bl[j].before(row); else bl[j].after(row); refocus = { box: row.parentNode.id, id: row.dataset.id, p: row.dataset.p }; dbDropped(row); render(); return; }
+  if (isDbBox(row.parentNode)) { const bl = sibBlocks(row), i = bl.findIndex(b => b[0] === row), j = i + dir; if (i < 0 || j < 0 || j >= bl.length) return; const mine = bl[i]; if (dir < 0) for (const el of mine) bl[j][0].before(el); else { let at = bl[j][bl[j].length - 1]; for (const el of mine) { at.after(el); at = el; } } refocus = { box: row.parentNode.id, id: row.dataset.id, p: row.dataset.p }; dbRowDropped(row); render(); return; }
   const m = rowMoves(row)[dir < 0 ? 'up' : 'down']; if (!m) return;
   refocus = { box: row.parentNode.id, id: row.dataset.id, p: row.dataset.p };
   reorder(row.dataset.k, row.dataset.id, row.dataset.p, m[0], m[1], fullOf(row));
@@ -558,7 +558,7 @@ function dragEnd(keep) {
   drag = null; cancelAnimationFrame(d.raf); dragEndAt = Date.now();
   d.ghost.remove(); document.documentElement.classList.remove('dragging');
   for (const el of d.mine) el.classList.remove('dragsrc');
-  if (keep && inGroups(d.row)) { const order = sibBlocks(d.row).map(b => b[0]).map(x => x.dataset.id || '#').join(); if (order !== d.before) dbDropped(d.row); }
+  if (keep && isDbBox(d.box)) { const order = sibBlocks(d.row).map(b => b[0]).map(x => x.dataset.id || '#').join(); if (order !== d.before) dbRowDropped(d.row); }
   else if (keep) {
     const order = sibBlocks(d.row).map(b => b[0]), i = order.indexOf(d.row);
     if (order.map(x => x.dataset.id).join() !== d.before) reorder(d.row.dataset.k, d.row.dataset.id, d.row.dataset.p, order[i - 1] && order[i - 1].dataset.id, order[i + 1] && order[i + 1].dataset.id, fullOf(d.row));
@@ -567,7 +567,7 @@ function dragEnd(keep) {
 }
 const dcancel = () => { if (dpend) { clearTimeout(dpend.timer); dpend = null; } };
 function dragWire(box) {
-  const rowAt = e => { const r = e.target.closest('[data-p]'); return r && r.dataset.gh === undefined && box.contains(r) && !e.target.closest('[data-rz],.dbsel,[data-btn]') && (r.parentNode === box || r.parentNode.classList.contains('pgl') || r.parentNode.id === 'dbRows') && dragOK(r.parentNode) && !e.target.closest('input,textarea,select,a,.dbin') ? r : null; };
+  const rowAt = e => { const r = e.target.closest('[data-p]'); return r && r.dataset.gh === undefined && box.contains(r) && !e.target.closest('[data-rz],.dbsel,[data-btn],.dbopen,#dbFill,[data-open]') && (r.parentNode === box || r.parentNode.classList.contains('pgl') || isDbBox(r.parentNode)) && (e.pointerType !== 'mouse' || r.parentNode.id !== 'dbRows' || !!e.target.closest('.dbgrip')) && dragOK(r.parentNode) && !e.target.closest('input,textarea,select,a,.dbin') ? r : null; };
   box.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'mouse' || e.button !== 0 || drag) return;
     const row = rowAt(e); if (row) dpend = { row, x: e.clientX, y: e.clientY };
@@ -1891,7 +1891,7 @@ const locked = id => !!(S.dbs.get(id) || {}).lock;
 const unlocked = id => { if (!locked(id)) return true; toast('“' + dbName(id) + '” is locked. Unlock it from its ⋯ menu to change its properties and views.'); return false; };
 // views: each database has one or more (tabs); the one you look at is remembered on this device
 const curView = dbId => { const d = dbDef(dbId); if (!d) return emptyView(); const want = (ui.dbView || {})[dbId]; return d.views.find(v => v.id === want) || d.views[0]; };
-function setCurView(dbId, vid) { ui.dbView = { ...(ui.dbView || {}), [dbId]: vid }; saveUI(); if (dbState.id === dbId) { dbState.sel = new Set(); dbState.more = {}; } render(); }
+function setCurView(dbId, vid) { ui.dbView = { ...(ui.dbView || {}), [dbId]: vid }; saveUI(); if (dbState.id === dbId) { dbState.sel = new Set(); dbState.more = {}; dbState.cell = null; } render(); }
 function saveView(dbId, vid, patch) {
   if (!unlocked(dbId)) return false;
   const d = dbDef(dbId); if (!d) return false;
@@ -2114,6 +2114,7 @@ function fEnv(x, dbId, seen, extra) {
   return { now, id: () => x.id,
     prop: name => toF(x, propByName(dbId, name), dbId, seen),
     pageProp: (pgv, name) => { const y = anyItem(pgv.id); if (!y) return null; const d2 = dbIdOf(y); return toF(y, propByName(d2, name, true), d2, seen); },
+    row: f => rowInfo(x, dbId, f), rank: (node, dir) => rankOf(x, dbId, node, dir),
     ...(extra || {}) };
 }
 function formula(x, p, dbId, seen) {
@@ -2274,7 +2275,7 @@ function openItem(x, fromDb) {
   if (S.notes.has(x.id)) openNote(x.id); else openPage(x.id);
 }
 // a box to type a text, a number, a web address… right where the value is
-function inlineInput(el, value, kind, save) {
+function inlineInput(el, value, kind, save, opts) {
   if (!el || el.querySelector('.dbin')) return;
   const inp = document.createElement(kind === 'text' ? 'textarea' : 'input');
   inp.className = 'dbin';
@@ -2284,7 +2285,7 @@ function inlineInput(el, value, kind, save) {
   if (kind === 'title') inp.placeholder = 'Untitled';
   inp.value = value == null ? '' : String(value);
   el.classList.add('editing'); el.innerHTML = ''; el.append(inp);
-  inp.focus(); try { inp.select(); } catch (e) { /* ignore */ }
+  inp.focus(); try { if (opts && opts.end) { const n = inp.value.length; inp.setSelectionRange(n, n); } else inp.select(); } catch (e) { /* ignore */ }
   let done = false;
   const finish = ok => {
     if (done) return; done = true;
@@ -2297,8 +2298,9 @@ function inlineInput(el, value, kind, save) {
     render();
   };
   inp.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !(kind === 'text' && e.shiftKey)) { e.preventDefault(); finish(true); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    if (e.key === 'Enter' && !(kind === 'text' && e.shiftKey)) { e.preventDefault(); finish(true); if (opts && opts.after) opts.after('Enter', e.shiftKey); }
+    else if (e.key === 'Tab' && opts && opts.after) { e.preventDefault(); finish(true); opts.after('Tab', e.shiftKey); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (opts && opts.after) focusCellSoon(); finish(false); }
   });
   inp.addEventListener('blur', () => finish(true));
   if (kind === 'text') { const fit = () => { inp.style.height = 'auto'; inp.style.height = inp.scrollHeight + 'px'; }; inp.addEventListener('input', fit); fit(); }
@@ -2446,7 +2448,7 @@ function optionPicker(dbId, pid, x, o) {
   const P = () => customProps(dbId).find(q => q.id === pid);
   if (!P()) return;
   const multi = o.multi != null ? o.multi : P().type === 'multi', status = P().type === 'status';
-  let q = '', editing = null;
+  let q = o.q || '', editing = null;
   const ov = document.createElement('div');
   ov.className = 'dtp pkov';
   ov.innerHTML = '<div class="pkbox pkopt" role="dialog" aria-modal="true" aria-label="' + esc(P().name) + '" tabindex="-1">' +
@@ -2455,6 +2457,7 @@ function optionPicker(dbId, pid, x, o) {
     '<div class="pkl"></div><div class="pktray"><div class="pkchosen"></div><button type="button" class="btn pri" data-k="done">Done</button></div></div>';
   document.body.append(ov);
   const list = ov.querySelector('.pkl'), input = ov.querySelector('input');
+  input.value = q;
   const cur = () => { if (o.pick) return o.values; const v = pval(anyItem(x.id), P(), dbId); return multi ? (Array.isArray(v) ? v : []) : v ? [v] : []; };
   const optRow = (op, sel) => editing === op.id
     ? '<div class="pkrow pkedit" data-o="' + esc(op.id) + '"><input class="dbin" value="' + esc(op.name) + '" aria-label="Option name"><div class="optcols" role="group" aria-label="Colour">' +
@@ -2690,6 +2693,7 @@ function propEditor(dbId, pid, after, preset) {
         '<p>Functions can be written <code>round(x, 1)</code> or <code>x.round(1)</code>: <code>if</code>, <code>ifs</code>, <code>empty</code>, <code>concat</code>, <code>join</code>, <code>split</code>, <code>length</code>, <code>contains</code>, <code>lower</code>, <code>upper</code>, <code>trim</code>, <code>replace</code>, <code>replaceAll</code>, <code>test</code>, <code>match</code>, <code>slice</code>, <code>repeat</code>, <code>padStart</code>, <code>round</code>, <code>floor</code>, <code>ceil</code>, <code>abs</code>, <code>sqrt</code>, <code>pow</code>, <code>mod</code>, <code>sum</code>, <code>mean</code>, <code>median</code>, <code>min</code>, <code>max</code>, <code>toNumber</code>, <code>format</code>.</p>' +
         '<p>Lists: <code>map</code>, <code>filter</code>, <code>find</code>, <code>some</code>, <code>every</code>, <code>count</code>, <code>sort</code>, <code>reverse</code>, <code>unique</code>, <code>first</code>, <code>last</code>, <code>at</code>, <code>flat</code>, with <code>current</code> and <code>index</code>: <code>prop("Genre").map(current.prop("Kind"))</code>. Names: <code>let(x, 2, x * x)</code>, <code>lets(a, 1, b, 2, a + b)</code>.</p>' +
         '<p>Dates: <code>now()</code>, <code>today()</code>, <code>dateAdd(date, 3, "days")</code>, <code>dateSubtract</code>, <code>dateBetween(a, b, "days")</code>, <code>dateStart</code>, <code>dateEnd</code>, <code>formatDate(date, "DD/MM/YYYY")</code>, <code>parseDate</code>, <code>year</code>, <code>month</code>, <code>week</code>, <code>day</code> (1 Monday … 7 Sunday), <code>hour</code>, <code>minute</code>, <code>timestamp</code>.</p>' +
+        '<p>Places: <code>row()</code> is where the row is in the table (1 for the first, after its filters, sorts and your order), <code>groupRow()</code> its place in its group, <code>rows()</code> how many rows there are; <code>rank(prop("Score"))</code> gives 1 to the largest (<code>rank(prop("Score"), "asc")</code>: to the smallest).</p>' +
         '<p>Times (This week, Time in all, Time spent) count in hours. A relation gives a list of pages: <code>current.prop("…")</code> reads their properties.</p></details>';
     }
     if (p.type === 'button') {
@@ -3084,7 +3088,7 @@ function filterSheet(dbId, v) {
 const DB_W = { title: 260, text: 210, url: 190, email: 200, phone: 150, number: 120, select: 150, status: 150, multi: 210, date: 150, created: 170, edited: 170, check: 90, dur: 120,
   relation: 220, nodes: 220, tasks: 200, rollup: 150, formula: 170, files: 150, uid: 100, button: 150 };
 let dbState = { id: null, built: null, q: '' };
-const GUT = 30;
+let GUT = 46;
 function dbColumns(dbId, v) {
   v = v || curView(dbId);
   const props = allProps(dbId);
@@ -3095,14 +3099,6 @@ function dbColumns(dbId, v) {
 function setColumns(dbId, v, cols) { return saveView(dbId, v.id, x => ({ order: cols.map(p => p.id), hidden: x.hidden.filter(h => !cols.some(p => p.id === h)) })); }
 const colW = (v, p) => v.widths[p.id] || DB_W[p.type] || 160;
 // the order you drag rows into (each view keeps its own; the first view's is the database's)
-function manualOrder(dbId, v) {
-  let list = dbItems(dbId);
-  const rank = new Map([...list].sort((a, b) => a.created - b.created || a.id.localeCompare(b.id)).map((y, i) => [y.id, i]));
-  const k0 = y => Number.isFinite((y.ord || {})['#db']) ? y.ord['#db'] : rank.get(y.id);
-  list.sort((a, b) => k0(a) - k0(b) || rank.get(a.id) - rank.get(b.id));
-  const key = vOrdKey(v);
-  return key === '#db' ? list : ownOrder(list, key, list);
-}
 function sortVal(x, p, dbId) {
   let v = pval(x, p, dbId);
   if (isTyped(v)) { if (v.rt === 'err') return null; if (v.rt === 'vals') return valText(x, p, dbId, v).toLowerCase() || null; v = v.v; if (v instanceof Date) return v.getTime(); if (v instanceof T.FRange) return v.s.getTime(); if (typeof v === 'boolean') return v ? 1 : 0; if (typeof v === 'number') return Number.isFinite(v) ? v : null; if (Array.isArray(v)) return T.fText(v).toLowerCase() || null; return v == null || v === '' ? null : String(v).toLowerCase(); }
@@ -3134,17 +3130,11 @@ function sortRows(list, dbId, sort) {
     return 0;
   });
 }
-function dbRows(dbId, v) {
+function dbRows(dbId, v, all) {
   v = v || curView(dbId);
-  let list;
-  if (!BUILTIN_DB[dbId]) list = manualOrder(dbId, v);
-  else if (dbId === 'db-activity') list = actList();
-  else if (dbId === 'db-task') list = [...[...S.tasks.values()].sort(byKey('')), ...[...S.done.values()].sort((a, b) => b.done - a.done)];
-  else if (dbId === 'db-note') list = dbItems(dbId).sort((a, b) => b.updated - a.updated);
-  else { const l = dbItems(dbId), r = dbId === 'db-project' ? projRoots() : catRoots(); list = r.concat(l.filter(x => !r.includes(x))); }
-  list = [...new Set(list)];
+  let list = manualOrder(dbId, v);
   list = list.filter(x => matchTree(x, v.filter, dbId));
-  const q = pkNorm(dbState.id === dbId ? dbState.q : '');
+  const q = all ? '' : pkNorm(dbState.id === dbId ? dbState.q : '');
   if (q) list = list.filter(x => pkNorm(itemName(x)).includes(q));
   return sortRows(list, dbId, v.sort);
 }
@@ -3286,7 +3276,7 @@ function drawDb() {
   $('dbLock').hidden = !d.lock;
   if (ui.view === 'db') document.title = d.name + ' · Time tree';
   const v = curView(dbId);
-  $('dbTabs').innerHTML = d.views.map(w => '<button type="button" role="tab" class="dbtab" data-vt="' + esc(w.id) + '" aria-selected="' + (w.id === v.id) + '">' + tableSVG + '<span>' + esc(w.name) + '</span>' + (w.id === v.id ? '<span class="dbtabm" aria-hidden="true">▾</span>' : '') + '</button>').join('') +
+  $('dbTabs').innerHTML = d.views.map(w => '<button type="button" role="tab" class="dbtab" data-vt="' + esc(w.id) + '" aria-selected="' + (w.id === v.id) + '">' + vtIco(w.type) + '<span>' + esc(w.name) + '</span>' + (w.id === v.id ? '<span class="dbtabm" aria-hidden="true">▾</span>' : '') + '</button>').join('') +
     '<button type="button" class="dbtab dbtabadd" data-db="addview" aria-label="Add a view" title="Add a view">' + plusSVG + '</button>';
   const nf = treeCount(v.filter);
   $('dbFilterB').innerHTML = 'Filter' + (nf ? ' <span class="nb">' + nf + '</span>' : '');
@@ -3299,11 +3289,14 @@ function drawDb() {
     v.group ? '<span class="rchip g"><button type="button" data-db="group">Grouped by ' + esc((findProp(dbId, v.group.p) || {}).name || '…') + '</button><button type="button" data-rmgroup="1" aria-label="Stop grouping">×</button></span>' : ''].join('');
   drawBulk(dbId);
   if (document.activeElement && document.activeElement.matches('#dbWrap .dbin')) return; // typing in a cell
-  drawTable(dbId, v);
+  if (v.type === 'gallery') drawGallery(dbId, v); else if (v.type === 'list') drawList(dbId, v); else drawTable(dbId, v);
+  if (v.type !== 'table') drawCellBar();
 }
 function drawTable(dbId, v) {
+  GUT = COARSE.matches ? 34 : 46;
   const d = dbDef(dbId), cols = dbColumns(dbId, v), rows = dbRows(dbId, v), mine = !BUILTIN_DB[dbId];
   const wrap = $('dbWrap'), sx = wrap.scrollLeft, sy = window.scrollY;
+  const hadFocus = !!(document.activeElement && document.activeElement.matches && document.activeElement.matches('#dbRows .dbc[data-c]'));
   const fi = v.freeze === 'none' ? -1 : cols.findIndex(p => p.id === v.freeze);
   const lefts = []; let acc = GUT; cols.forEach((p, i) => { lefts[i] = acc; acc += colW(v, p); });
   const frz = i => i <= fi ? ' frz' + (i === fi ? ' frzl' : '') : '', frzS = i => i <= fi ? ' style="left:' + lefts[i] + 'px"' : '';
@@ -3315,24 +3308,24 @@ function drawTable(dbId, v) {
   const subP = d.sub && !gr && v.subs === 'nested' ? customProps(dbId).find(p => p.id === d.sub && p.type === 'relation') : null;
   const searching = !!pkNorm(dbState.q);
   const gp = gr ? gr.p : null, gmove = gr && mine && !searching && groupMovable(dbId, gp);
-  const drag = mine && !searching && (gr ? (gmove || !v.sort.length) : !v.sort.length);
+  const drag = !searching;
   const key = vOrdKey(v);
   const colorOf = x => { for (const c of v.colors) if (!c.p && treeCount(c.f) && matchTree(x, c.f, dbId)) return c.color; return ''; };
   const cellColor = (x, p) => { for (const c of v.colors) if (c.p === p.id && treeCount(c.f) && matchTree(x, c.f, dbId)) return ' cc o-' + c.color; return ''; };
   const wrapOf = p => v.wrapAll || v.wrap[p.id] ? ' wrap' : '';
   const rowHTML = (x, depth, p, extra) => {
     const rc = colorOf(x), on = sel.has(x.id);
-    return '<div class="dbr' + (S.done.has(x.id) ? ' done' : '') + (rc ? ' rc o-' + rc : '') + (on ? ' sel' : '') + '" role="row" data-id="' + esc(x.id) + '"' + (drag ? ' data-k="e" data-p="' + esc(p) + '" data-d="' + depth + '"' : '') + (extra || '') + '>' +
-      '<div class="dbc dbg' + gut + '" role="cell"><button type="button" class="dbsel" data-sel="' + esc(x.id) + '" aria-pressed="' + on + '" aria-label="Select “' + esc(itemName(x)) + '”">' + checkSVG + '</button></div>' +
+    return '<div class="dbr' + (S.done.has(x.id) ? ' done' : '') + (rc ? ' rc o-' + rc : '') + (on ? ' sel' : '') + '" role="row" data-id="' + esc(x.id) + '"' + (drag ? ' data-k="' + kindOf(x) + '" data-p="' + esc(p) + '" data-d="' + depth + '"' : '') + (extra || '') + '>' +
+      '<div class="dbc dbg' + gut + '" role="cell">' + (drag && !COARSE.matches ? '<span class="dbgrip" title="Drag to move the row" aria-hidden="true">⠿</span>' : '') + '<button type="button" class="dbsel" data-sel="' + esc(x.id) + '" aria-pressed="' + on + '" aria-label="Select “' + esc(itemName(x)) + '”">' + checkSVG + '</button></div>' +
       cols.map((c, i) => {
         const ro = isRO(c) && c.type !== 'button';
         let inner;
         if (c.type === 'title') {
           const kids = subP ? (subKids.get(x.id) || []) : [];
           inner = (subP ? '<span class="dbsub" style="--sd:' + depth + '">' + (kids.length ? '<button type="button" class="dbsubt" data-subtog="' + esc(x.id) + '" aria-expanded="' + !!(ui.dbSubOpen || {})[x.id] + '" aria-label="Show the sub-items">' + chevSVG + '</button>' : '<span class="dbsubt"></span>') + '</span>' : '') +
-            '<span class="dbt">' + (v.icons ? itemIco(x, true) : '') + '<span class="dbtn">' + esc(itemName(x) || 'Untitled') + '</span>' + (kids.length ? '<small class="dbsubn">' + kids.length + '</small>' : '') + '</span>';
+            '<span class="dbt">' + (v.icons ? itemIco(x, true) : '') + '<span class="dbtn">' + esc(itemName(x) || 'Untitled') + '</span>' + (kids.length ? '<small class="dbsubn">' + kids.length + '</small>' : '') + '</span><button type="button" class="dbopen" data-openrow="' + esc(x.id) + '" title="Open the page">Open</button>';
         } else inner = cellHTML(x, c, dbId);
-        return '<div class="dbc t-' + c.type + (ro ? ' ro' : '') + wrapOf(c) + frz(i) + cellColor(x, c) + '" role="cell" data-c="' + esc(c.id) + '"' + frzS(i) + (ro ? '' : ' tabindex="0"') + '>' + inner + '</div>';
+        return '<div class="dbc t-' + c.type + (ro ? ' ro' : '') + wrapOf(c) + frz(i) + cellColor(x, c) + '" role="cell" data-c="' + esc(c.id) + '"' + frzS(i) + ' tabindex="-1">' + inner + '</div>';
       }).join('') + '<div class="dbc dbend" role="cell"></div></div>';
   };
   const calcRow = (list, gk) => {
@@ -3383,6 +3376,8 @@ function drawTable(dbId, v) {
     '<div class="dbrows" id="dbRows" role="rowgroup"' + (gr ? ' data-grouped' : '') + '>' + body + '</div></div>';
   fillImages(wrap);
   wrap.scrollLeft = sx; if (Math.abs(window.scrollY - sy) > 2 && ui.view === 'db') window.scrollTo(0, sy);
+  paintCells(!!dbState.wantFocus || hadFocus); dbState.wantFocus = false;
+  if (!dbState.cell) { const first = wrap.querySelector('#dbRows .dbc[data-c]'); if (first) first.tabIndex = 0; }
   const all = dbItems(dbId).length;
   $('dbCount').textContent = rows.length === all ? plural(all, BUILTIN_DB[dbId] ? 'item' : 'entry', BUILTIN_DB[dbId] ? 'items' : 'entries') : rows.length + ' of ' + all + ' shown';
 }
@@ -3395,18 +3390,8 @@ LISTS.dbRows = p => {
   const kids = sp ? dbItems(dbId).filter(y => relIds(y, sp).includes(p)) : [];
   return ownOrder(kids, p, kids);
 };
-const dbDragOK = () => { const id = dbState.id; return !!id && !BUILTIN_DB[id] && !pkNorm(dbState.q) && (!curView(id).sort.length || !!curView(id).group); };
+const dbDragOK = () => !!dbState.id && !pkNorm(dbState.q);
 // a row dropped among groups: its group (and so its value) and its place
-function dbDropped(row) {
-  const dbId = dbState.id, v = curView(dbId); if (!v.group) return;
-  const p = findProp(dbId, v.group.p), x = anyItem(row.dataset.id); if (!x) return;
-  let h = row.previousElementSibling; while (h && h.dataset.gh === undefined) h = h.previousElementSibling;
-  if (!h) { h = row.nextElementSibling; while (h && h.dataset.gh === undefined) h = h.nextElementSibling; }
-  const to = h ? h.dataset.gh : row.dataset.g, from = row.dataset.g;
-  const nb = (el, dir) => { el = dir < 0 ? el.previousElementSibling : el.nextElementSibling; while (el && el.dataset.gh === undefined && !el.dataset.id) el = dir < 0 ? el.previousElementSibling : el.nextElementSibling; return el && el.dataset.id ? el.dataset.id : null; };
-  if (to !== from) { if (!groupMovable(dbId, p)) { toast('Rows can’t move between these groups.'); return; } moveToGroup(x, dbId, p, from, to); }
-  if (!v.sort.length) reorder('e', x.id, row.dataset.p, nb(row, -1), nb(row, 1), manualOrder(dbId, v));
-}
 
 /* ---------- sorts, groups, properties, view options ---------- */
 function sortSheet(dbId, v) {
@@ -3450,7 +3435,30 @@ function groupSheet(dbId, v) {
     sh.addEventListener('submit', e => { e.preventDefault(); read(); closeSheet(); saveView(dbId, v.id, { group: g.p ? g : null }); });
   });
 }
+function cardPropsSheet(dbId) {
+  const html = () => {
+    const v = curView(dbId), on = v.show.map(id => findProp(dbId, id)).filter(p => p && p.id !== '$title'), rest = allProps(dbId).filter(p => p.id !== '$title' && !v.show.includes(p.id));
+    const row = (p, i) => '<div class="psrow"><span class="pti" aria-hidden="true">' + PT_ICON[p.type] + '</span><span class="psn">' + esc(p.name) + (p.builtin ? '' : ' <small>' + PT_NAMES[p.type] + '</small>') + '</span>' +
+      (i >= 0 ? '<button type="button" class="dwtx" data-cm="' + i + '" data-dir="-1" aria-label="Move up"' + (i ? '' : ' disabled') + '>↑</button><button type="button" class="dwtx" data-cm="' + i + '" data-dir="1" aria-label="Move down"' + (i < on.length - 1 ? '' : ' disabled') + '>↓</button>' : '') +
+      '<button type="button" class="btn sm" data-cs="' + esc(p.id) + '">' + (i >= 0 ? 'Hide' : 'Show') + '</button>' + (p.builtin ? '' : '<button type="button" class="btn sm" data-pe="' + esc(p.id) + '">Edit</button>') + '</div>';
+    return '<h3 id="sheetTitle">Properties <small class="hint">' + esc(v.name) + '</small></h3><p class="hint">Shown on the ' + (v.type === 'gallery' ? 'cards' : 'items') + ' under the title, in this order (empty values are left out):</p><div class="pslist">' + (on.length ? on.map(row).join('') : '<p class="pgnone">Only the title.</p>') + '</div>' +
+      '<p class="hint">Not shown:</p><div class="pslist">' + rest.map(p => row(p, -1)).join('') + '</div>' +
+      '<div class="btns"><button type="button" class="btn left" id="psNew">' + plusSVG + ' New property</button><button type="button" class="btn pri" data-x>Done</button></div>';
+  };
+  openSheet(html(), sh => {
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('[data-cm],[data-cs],[data-pe],#psNew'); if (!b) return;
+      if (b.id === 'psNew') { closeSheet(); propEditor(dbId, null, nid => saveView(dbId, curView(dbId).id, x => ({ show: [...x.show, nid] }))); return; }
+      if (b.dataset.pe) { closeSheet(); propEditor(dbId, b.dataset.pe); return; }
+      const v = curView(dbId), l = v.show.filter(id => findProp(dbId, id) && id !== '$title');
+      if (b.dataset.cm != null) { const i = +b.dataset.cm, j = i + +b.dataset.dir; [l[i], l[j]] = [l[j], l[i]]; saveView(dbId, v.id, { show: l }); }
+      else { const id = b.dataset.cs; saveView(dbId, v.id, { show: l.includes(id) ? l.filter(y => y !== id) : [...l, id] }); }
+      setTimeout(() => { const y = sh.scrollTop; sh.innerHTML = html(); sh.scrollTop = y; }, 0);
+    });
+  });
+}
 function propsSheet(dbId) {
+  if (curView(dbId).type !== 'table') return cardPropsSheet(dbId);
   const v0 = curView(dbId);
   const html = () => {
     const v = curView(dbId), cols = dbColumns(dbId, v), shown = new Set(cols.map(p => p.id));
@@ -3487,22 +3495,30 @@ function viewOptions(dbId, vid) {
   const d = dbDef(dbId), cols = dbColumns(dbId, v());
   const html = () => {
     const w = v();
+    const tab = w.type === 'table', files = customProps(dbId).filter(p => p.type === 'files');
     return '<h3 id="sheetTitle">View options</h3><form id="voForm"><label class="f">Name<input type="text" id="voName" maxlength="80" value="' + esc(w.name) + '"></label>' +
+      '<label class="f">Layout<select id="voType">' + Object.entries(VT_NAMES).map(([a, b]) => '<option value="' + a + '"' + (w.type === a ? ' selected' : '') + '>' + b + '</option>').join('') + '</select></label>' +
+      (w.type === 'gallery' ? '<label class="f">Size of the cards<select id="voCard">' + [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']].map(([a, b]) => '<option value="' + a + '"' + (w.card === a ? ' selected' : '') + '>' + b + '</option>').join('') + '</select></label>' +
+        '<label class="f">Picture on the cards<select id="voCover"><option value=""' + (!w.cover ? ' selected' : '') + '>The first picture in the page</option>' + files.map(p => '<option value="' + esc(p.id) + '"' + (w.cover === p.id ? ' selected' : '') + '>The first of “' + esc(p.name) + '”</option>').join('') + '<option value="none"' + (w.cover === 'none' ? ' selected' : '') + '>No picture</option></select></label>' +
+        '<label class="chk"><input type="checkbox" id="voFit"' + (w.fit ? ' checked' : '') + '> Show the whole picture (don’t crop it)</label>' : '') +
       '<label class="f">Show at first<select id="voLimit">' + [[25, '25 rows'], [50, '50 rows'], [100, '100 rows'], [0, 'All the rows']].map(([a, b]) => '<option value="' + a + '"' + (w.limit === a ? ' selected' : '') + '>' + b + '</option>').join('') + '</select></label>' +
-      '<label class="f">Keep in place when you scroll sideways<select id="voFreeze"><option value="none"' + (w.freeze === 'none' ? ' selected' : '') + '>No column</option>' + cols.map(p => '<option value="' + esc(p.id) + '"' + (w.freeze === p.id ? ' selected' : '') + '>Up to “' + esc(p.name) + '”</option>').join('') + '</select></label>' +
-      '<label class="chk"><input type="checkbox" id="voWrap"' + (w.wrapAll ? ' checked' : '') + '> Wrap the text of every column</label>' +
+      (tab ? '<label class="f">Keep in place when you scroll sideways<select id="voFreeze"><option value="none"' + (w.freeze === 'none' ? ' selected' : '') + '>No column</option>' + cols.map(p => '<option value="' + esc(p.id) + '"' + (w.freeze === p.id ? ' selected' : '') + '>Up to “' + esc(p.name) + '”</option>').join('') + '</select></label>' +
+      '<label class="chk"><input type="checkbox" id="voWrap"' + (w.wrapAll ? ' checked' : '') + '> Wrap the text of every column</label>' : '') +
       '<label class="chk"><input type="checkbox" id="voIcons"' + (w.icons ? ' checked' : '') + '> Show the icons of the pages</label>' +
-      '<label class="chk"><input type="checkbox" id="voLines"' + (w.lines ? ' checked' : '') + '> Lines between the columns</label>' +
+      (tab ? '<label class="chk"><input type="checkbox" id="voLines"' + (w.lines ? ' checked' : '') + '> Lines between the columns</label>' : '') +
       '<label class="f">Open the pages<select id="voOpen"><option value="page"' + (w.open === 'page' ? ' selected' : '') + '>As a full page</option><option value="side"' + (w.open === 'side' ? ' selected' : '') + '>In a side panel (on a wide screen)</option></select></label>' +
-      (d.sub ? '<label class="f">Sub-items<select id="voSubs"><option value="nested"' + (w.subs === 'nested' ? ' selected' : '') + '>Inside their parent</option><option value="flat"' + (w.subs === 'flat' ? ' selected' : '') + '>All in one list</option></select></label>' : '') +
-      '<div class="f"><span>Colours</span><div class="pslist">' + (w.colors.length ? w.colors.map((c, i) => '<div class="psrow"><span class="opt o-' + c.color + '">' + esc(c.color) + '</span><span class="psn">' + (c.p ? 'The “' + esc((findProp(dbId, c.p) || {}).name || '…') + '” cell' : 'The whole row') + ' when ' + esc(treeText(dbId, c.f) || 'always') + '</span>' +
+      (d.sub && tab ? '<label class="f">Sub-items<select id="voSubs"><option value="nested"' + (w.subs === 'nested' ? ' selected' : '') + '>Inside their parent</option><option value="flat"' + (w.subs === 'flat' ? ' selected' : '') + '>All in one list</option></select></label>' : '') +
+      '<div class="f"><span>Colours</span><div class="pslist">' + (w.colors.length ? w.colors.map((c, i) => '<div class="psrow"><span class="opt o-' + c.color + '">' + esc(c.color) + '</span><span class="psn">' + (c.p ? 'The “' + esc((findProp(dbId, c.p) || {}).name || '…') + '” cell' : tab ? 'The whole row' : 'The whole ' + (w.type === 'gallery' ? 'card' : 'item')) + ' when ' + esc(treeText(dbId, c.f) || 'always') + '</span>' +
         '<button type="button" class="btn sm" data-ce="' + i + '">Edit</button><button type="button" class="dwtx" data-cx="' + i + '" aria-label="Remove">×</button></div>').join('') : '<p class="pgnone">No colours. Colour the rows (or one cell) that match rules.</p>') + '</div>' +
       '<button type="button" class="btn sm" id="voAddC">' + plusSVG + ' Add a colour</button></div>' +
       '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button class="btn pri">Save</button></div></form>';
   };
   openSheet(html(), sh => {
     const q = s => sh.querySelector(s);
-    const read = () => ({ name: q('#voName').value.trim() || v().name, limit: +q('#voLimit').value, freeze: q('#voFreeze').value, wrapAll: q('#voWrap').checked, icons: q('#voIcons').checked, lines: q('#voLines').checked, open: q('#voOpen').value, ...(q('#voSubs') ? { subs: q('#voSubs').value } : {}) });
+    const read = () => ({ name: q('#voName').value.trim() || v().name, type: q('#voType').value, limit: +q('#voLimit').value, icons: q('#voIcons').checked, open: q('#voOpen').value,
+      ...(q('#voFreeze') ? { freeze: q('#voFreeze').value, wrapAll: q('#voWrap').checked, lines: q('#voLines').checked } : {}),
+      ...(q('#voSubs') ? { subs: q('#voSubs').value } : {}), ...(q('#voCard') ? { card: q('#voCard').value, cover: q('#voCover').value, fit: q('#voFit').checked } : {}) });
+    sh.addEventListener('change', e => { if (e.target.id === 'voType') { saveView(dbId, vid, read()); sh.innerHTML = html(); } });
     sh.addEventListener('click', e => {
       const b = e.target.closest('[data-ce],[data-cx],#voAddC'); if (!b) return;
       const patch = read();
@@ -3522,7 +3538,7 @@ function colorRule(dbId, vid, i) {
   const c = i >= 0 ? JSON.parse(JSON.stringify(v.colors[i])) : { color: 'yellow', p: '', f: T.filterTree({}) };
   if (!c.f.rules.length) { const p = allProps(dbId).find(q => !q.builtin) || allProps(dbId)[0]; c.f.rules.push({ p: p.id, op: OPS[filterKind(p)][0][0], v: '' }); }
   openSheet('<h3 id="sheetTitle">' + (i >= 0 ? 'Change the colour' : 'New colour') + '</h3><form><div class="f"><span>Colour</span><div class="optcols" id="crCols">' + T.OPT_COLORS.map(k => '<button type="button" class="opt o-' + k + (k === c.color ? ' on' : '') + '" data-cc="' + k + '" aria-label="' + k + '" aria-pressed="' + (k === c.color) + '"></button>').join('') + '</div></div>' +
-    '<label class="f">What it colours<select id="crP"><option value="">The whole row</option>' + dbColumns(dbId, v).map(p => '<option value="' + esc(p.id) + '"' + (c.p === p.id ? ' selected' : '') + '>The “' + esc(p.name) + '” cell</option>').join('') + '</select></label>' +
+    '<label class="f">What it colours<select id="crP"><option value="">The whole ' + (v.type === 'table' ? 'row' : v.type === 'gallery' ? 'card' : 'item') + '</option>' + (v.type === 'table' ? dbColumns(dbId, v) : []).map(p => '<option value="' + esc(p.id) + '"' + (c.p === p.id ? ' selected' : '') + '>The “' + esc(p.name) + '” cell</option>').join('') + '</select></label>' +
     '<p class="hint">When the row matches:</p><div id="crEd" class="fed"></div><div class="btns"><button type="button" class="btn" data-x>Cancel</button><button class="btn pri">Save</button></div></form>', sh => {
     filterEditor(sh.querySelector('#crEd'), dbId, c.f);
     sh.querySelector('#crCols').addEventListener('click', e => { const b = e.target.closest('[data-cc]'); if (!b) return; c.color = b.dataset.cc; for (const x of sh.querySelectorAll('[data-cc]')) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); } });
@@ -3537,16 +3553,18 @@ function colorRule(dbId, vid, i) {
 function addView(dbId) {
   if (!unlocked(dbId)) return;
   const d = dbDef(dbId);
-  openSheet('<h3 id="sheetTitle">New view</h3><form><label class="f">Name<input type="text" id="nvName" maxlength="80" value="Table ' + (d.views.length + 1) + '" required></label>' +
-    '<p class="hint">A view is another way to look at the same entries: its own filters, sorts, groups, columns and widths. It starts as a table.</p>' +
+  openSheet('<h3 id="sheetTitle">New view</h3><form><div class="f"><span>Layout</span><div class="vtpick" role="radiogroup">' + Object.entries(VT_NAMES).map(([k, n], i) => '<label class="vtopt"><input type="radio" name="nvType" value="' + k + '"' + (i ? '' : ' checked') + '>' + vtIco(k) + '<span>' + n + '</span></label>').join('') + '</div></div>' +
+    '<label class="f">Name<input type="text" id="nvName" maxlength="80" value="Table ' + (d.views.length + 1) + '" required></label>' +
+    '<p class="hint">A view is another way to look at the same entries, with its own filters, sorts, groups and order.</p>' +
     '<label class="chk"><input type="checkbox" id="nvCopy"> Start from the settings of “' + esc(curView(dbId).name) + '”</label>' +
     '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button class="btn pri">Make it</button></div></form>', sh => {
+    sh.addEventListener('change', e => { if (e.target.name === 'nvType') { const nm = sh.querySelector('#nvName'); if (/^(Table|Gallery|List)( \d+)?$/.test(nm.value)) nm.value = VT_NAMES[e.target.value] + ' ' + (d.views.length + 1); } });
     sh.querySelector('form').addEventListener('submit', e => {
       e.preventDefault();
-      const name = sh.querySelector('#nvName').value.trim() || 'Table', id = T.uid('v');
+      const type = (sh.querySelector('[name=nvType]:checked') || {}).value || 'table', name = sh.querySelector('#nvName').value.trim() || VT_NAMES[type], id = T.uid('v');
       const base = sh.querySelector('#nvCopy').checked ? { ...JSON.parse(JSON.stringify(curView(dbId))), group: curView(dbId).group ? { ...curView(dbId).group } : null } : {};
       closeSheet();
-      saveDb(dbId, { views: [...dbDef(dbId).views, T.viewDef({ ...base, id, name })] });
+      saveDb(dbId, { views: [...dbDef(dbId).views, T.viewDef({ ...base, id, name, type })] });
       setCurView(dbId, id);
     });
   });
@@ -3766,7 +3784,7 @@ function dbMenu(dbId) {
 }
 async function dbIcon(dbId) { const d = dbDef(dbId); const r = await pickIcon(d.icon, d.color); if (r) saveDb(dbId, { icon: r.icon || '', color: r.color || d.color }); }
 function exportDb(dbId) {
-  const v = curView(dbId), cols = dbColumns(dbId, v).filter(p => p.type !== 'button'), rows = dbRows(dbId, v);
+  const v = curView(dbId), cols = viewProps(dbId, v).filter(p => p.type !== 'button'), rows = dbRows(dbId, v);
   const cell = x => { const s = String(x ?? ''); return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const text = [cols.map(p => cell(p.name)).join(','), ...rows.map(x => cols.map(p => cell(p.type === 'check' ? (pval(x, p, dbId) ? 'Yes' : 'No') : p.type === 'date' ? String(pval(x, p, dbId) || '') : valText(x, p, dbId))).join(','))].join('\r\n');
   download(dbName(dbId).replace(/[^\p{L}\p{N} _.-]/gu, '').trim() + (dbDef(dbId).views.length > 1 ? ' - ' + v.name.replace(/[^\p{L}\p{N} _.-]/gu, '') : '') + '.csv', '\uFEFF' + text, 'text/csv;charset=utf-8');
@@ -3784,7 +3802,7 @@ $('dbv').addEventListener('click', e => {
   const dbId = dbState.id; if (!dbId) return;
   if (e.target.closest('[data-rz]')) return;
   const op = e.target.closest('[data-open]');
-  if (op) { e.stopPropagation(); openItem(anyItem(op.dataset.open), true); return; }
+  if (op) { e.stopPropagation(); if (op.closest('#dbRows') && chipSel && Date.now() - chipSel < 700) { chipSel = 0; return; } openItem(anyItem(op.dataset.open), true); return; }
   if (e.target.closest('a.dburl')) return;
   const v = curView(dbId);
   const vt = e.target.closest('[data-vt]');
@@ -3811,7 +3829,13 @@ $('dbv').addEventListener('click', e => {
   const cc = e.target.closest('[data-calc]');
   if (cc) { const p = findProp(dbId, cc.dataset.calc); if (p) calcMenu(dbId, v, p); return; }
   const bt = e.target.closest('[data-btn]');
-  if (bt) { const row = bt.closest('.dbr'), x = anyItem(row && row.dataset.id), p = findProp(dbId, bt.dataset.btn); if (x && p) runButton(x, p, dbId); return; }
+  if (bt) { const row = bt.closest('.dbr,.dbcard,.dbli'), x = anyItem(row && row.dataset.id), p = findProp(dbId, bt.dataset.btn); if (x && p) runButton(x, p, dbId); return; }
+  const orow = e.target.closest('[data-openrow]');
+  if (orow) { openItem(anyItem(orow.dataset.openrow), true); return; }
+  const ck = e.target.closest('#dbRows .dbc[data-c] .dbck');
+  if (ck) { const cell = ck.closest('.dbc'), row = cell.closest('.dbr'), x = anyItem(row.dataset.id), p = findProp(dbId, cell.dataset.c); if (x && p && p.type === 'check' && writable(p) && guard()) { setCell(rkey(row), p.id, false, true); cellWrite([[x, p, !pval(x, p, dbId)]]); } return; }
+  const card = e.target.closest('.dbcard[data-id], .dbli[data-id]');
+  if (card) { openItem(anyItem(card.dataset.id), true); return; }
   const b = e.target.closest('[data-db]');
   if (b) {
     const k = b.dataset.db;
@@ -3820,25 +3844,17 @@ $('dbv').addEventListener('click', e => {
     if (k === 'filter') filterSheet(dbId); else if (k === 'sort') sortSheet(dbId); else if (k === 'group') groupSheet(dbId); else if (k === 'props') propsSheet(dbId);
     else if (k === 'vopts') viewOptions(dbId, v.id); else if (k === 'addview') addView(dbId);
     else if (k === 'new') dbAddNew(dbId); else if (k === 'newmenu') newMenu(dbId); else if (k === 'addprop') propEditor(dbId, null);
-    else if (k === 'addrow') addRow(dbId, b.dataset.gk, null); else if (k === 'addsub') addRow(dbId, null, b.dataset.parent);
+    else if (k === 'addrow') addRow(dbId, b.dataset.gk, null); else if (k === 'addsub') addRow(dbId, null, b.dataset.parent); else if (k === 'addcard') addCard(dbId, b.dataset.gk);
     return;
   }
   const h = e.target.closest('[data-colm]'); if (h) { colMenu(dbId, h.dataset.colm); return; }
-  const c = e.target.closest('.dbc[data-c]'); if (!c || c.classList.contains('editing')) return;
-  const row = c.closest('.dbr'), x = anyItem(row && row.dataset.id), p = findProp(dbId, c.dataset.c);
-  if (x && p) editCell(x, p, dbId, c);
+  // the cells themselves: see “cells, like a spreadsheet”
 });
 $('dbv').addEventListener('keydown', e => {
-  const c = e.target.closest && e.target.closest('.dbc[data-c]');
-  if (!c || e.target !== c) return;
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.click(); return; }
-  if (e.altKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-  const row = c.closest('.dbr'), cells = [...row.querySelectorAll('.dbc[data-c]')], i = cells.indexOf(c);
-  let to = null;
-  if (e.key === 'ArrowLeft') to = cells[i - 1]; else if (e.key === 'ArrowRight') to = cells[i + 1];
-  else { let r = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling; while (r && !r.classList.contains('dbr')) r = e.key === 'ArrowUp' ? r.previousElementSibling : r.nextElementSibling; if (r) to = r.querySelectorAll('.dbc[data-c]')[i]; }
-  if (to) { e.preventDefault(); if (!to.hasAttribute('tabindex')) to.tabIndex = -1; to.focus(); }
+  const it = e.target.closest && e.target.closest('.dbcard[data-id], .dbli[data-id]');
+  if (it && e.target === it && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openItem(anyItem(it.dataset.id), true); }
 });
+
 $('dbv').addEventListener('input', e => {
   if (e.target.id === 'dbFind') { dbState.q = e.target.value; render(); }
   else if (e.target.id === 'dbName') { clearTimeout(dbState.nameT); const v = e.target.value.trim(), id = dbState.id; dbState.nameT = setTimeout(() => { if (v && S.dbs.has(id) && S.dbs.get(id).name !== v) saveDb(id, { name: v }); }, 500); }
@@ -3987,6 +4003,740 @@ function backlinks(x) {
   }
   return out;
 }
+
+/* ---------- your own order, in every view ---------- */
+const kindOf = x => S.nodes.has(x.id) ? 'n' : (S.tasks.has(x.id) || S.done.has(x.id)) ? 'k' : S.notes.has(x.id) ? 'o' : 'e';
+// the order items come in before you move any
+function natOrder(dbId) {
+  if (!BUILTIN_DB[dbId]) return dbItems(dbId).sort((a, b) => a.created - b.created || a.id.localeCompare(b.id));
+  if (dbId === 'db-activity') return actList();
+  if (dbId === 'db-task') return [...[...S.tasks.values()].sort(byKey('')), ...[...S.done.values()].sort((a, b) => b.done - a.done)];
+  if (dbId === 'db-note') return dbItems(dbId).sort((a, b) => b.updated - a.updated);
+  const l = dbItems(dbId), r = dbId === 'db-project' ? projRoots() : catRoots();
+  return [...new Set(r.concat(l.filter(x => !r.includes(x))))];
+}
+// numbered items by their number; items that came later go after them
+function byOrd(list, key) {
+  const rank = new Map(list.map((y, i) => [y.id, i])), has = y => y.ord && Number.isFinite(y.ord[key]);
+  let max = -1; for (const y of list) if (has(y) && y.ord[key] > max) max = y.ord[key];
+  const k = y => has(y) ? y.ord[key] : max + 1 + rank.get(y.id);
+  return [...list].sort((a, b) => k(a) - k(b) || rank.get(a.id) - rank.get(b.id));
+}
+function manualOrder(dbId, v) {
+  const list = byOrd(natOrder(dbId), '#db'), key = vOrdKey(v);
+  return key === '#db' ? list : byOrd(list, key);
+}
+// a row, card or list item put somewhere by hand: maybe in another group (its value changes), at that place in the view
+function dbPlace(dbId, v, id, o) {
+  const x = anyItem(id); if (!x || !guard()) { render(); return; }
+  if (v.group && o.toG != null && o.toG !== o.fromG) {
+    const p = findProp(dbId, v.group.p);
+    if (!groupMovable(dbId, p)) { toast('Rows can’t move between these groups.'); render(); return; }
+    moveToGroup(x, dbId, p, o.fromG, o.toG);
+    if (v.sort.length) return; // the sort decides where it goes in its group
+  }
+  if (v.sort.length) { askUnsort(dbId, v, id, o.prev, o.next); return; }
+  reorder(kindOf(x), id, o.key || vOrdKey(v), o.prev, o.next, o.full || manualOrder(dbId, v));
+}
+// like Notion: moving a row by hand in a sorted view removes the sort, and keeps the order you see
+function askUnsort(dbId, v, id, prev, next) {
+  const names = v.sort.map(s => '“' + ((findProp(dbId, s.p) || {}).name || '…') + '”').join(', ');
+  confirmSheet('Keep the rows where you put them?', 'This view is sorted by ' + names + '. To keep your order, its sort is removed. Your other views don’t change.', [{ label: 'Remove the sort', cls: 'pri', fn: () => {
+    const me = anyItem(id); if (!me) return;
+    const shown = dbRows(dbId, v, true).filter(y => y.id !== id);
+    let i = next ? shown.findIndex(y => y.id === next) : -1;
+    if (i < 0) i = prev ? shown.findIndex(y => y.id === prev) + 1 : 0;
+    if (i < 0) i = shown.length;
+    shown.splice(i, 0, me);
+    const seen = new Set(shown.map(y => y.id)), key = vOrdKey(v);
+    [...shown, ...manualOrder(dbId, v).filter(y => !seen.has(y.id))].forEach((y, n) => { const cur = anyItem(y.id); if (cur && !(cur.ord && cur.ord[key] === n)) KPUT[kindOf(cur)]({ ...cur, ord: { ...(cur.ord || {}), [key]: n } }); });
+    saveView(dbId, v.id, { sort: [] });
+  } }]);
+  render();
+}
+const isDbBox = box => !!box && (box.id === 'dbRows' || box.id === 'dbList');
+// a row dropped (or moved with Alt+arrows) in a table or a list
+function dbRowDropped(row) {
+  const dbId = dbState.id; if (!dbId) return;
+  const v = curView(dbId), blocks = sibBlocks(row).map(b => b[0]), i = blocks.indexOf(row);
+  const nb = j => { const el = blocks[j]; return el && el.dataset.id ? el.dataset.id : null; }; // a group header ends the group
+  let toG = null;
+  if (inGroups(row)) {
+    let h = row.previousElementSibling; while (h && h.dataset.gh === undefined) h = h.previousElementSibling;
+    if (!h) { h = row.nextElementSibling; while (h && h.dataset.gh === undefined) h = h.nextElementSibling; }
+    toG = h ? h.dataset.gh : row.dataset.g;
+  }
+  if (+row.dataset.d > 0 && v.sort.length) { toast('This view is sorted: remove its sort to put sub-items in your order.'); return; }
+  dbPlace(dbId, v, row.dataset.id, { fromG: row.dataset.g, toG, prev: nb(i - 1), next: nb(i + 1), key: row.dataset.p, full: fullOf(row) });
+}
+
+/* ---------- row(), rank(): where a row is ---------- */
+const posCache = new Map(), posBusy = new Set();
+function positions(dbId) {
+  const v = curView(dbId), key = dbId + '|' + v.id;
+  const c = posCache.get(key);
+  if (c && c.gen === dbGen && now() - c.at < 30000) return c;
+  if (posBusy.has(key)) return null; // still working them out: a filter or sort of this view uses row()
+  posBusy.add(key);
+  try {
+    const list = dbRows(dbId, v, true), m = new Map(), gm = new Map();
+    if (v.group) { const gr = groupRows(list, dbId, v); let n = 0; for (const g of gr ? gr.groups : []) { let k = 0; for (const x of g.rows) { k++; if (!m.has(x.id)) { m.set(x.id, ++n); gm.set(x.id, k); } } } }
+    else list.forEach((x, i) => { m.set(x.id, i + 1); gm.set(x.id, i + 1); });
+    const out = { gen: dbGen, at: now(), m, gm, n: list.length, list, vid: v.id };
+    posCache.set(key, out);
+    return out;
+  } finally { posBusy.delete(key); }
+}
+function rowInfo(x, dbId, f) {
+  if (!dbId) return null;
+  const c = positions(dbId);
+  if (!c) { const l = manualOrder(dbId, curView(dbId)), i = l.findIndex(y => y.id === x.id); return f === 'rows' ? l.length : i < 0 ? null : i + 1; }
+  if (f === 'rows') return c.n;
+  return (f === 'grouprow' ? c.gm : c.m).get(x.id) ?? null;
+}
+const rankCache = new WeakMap(), rankBusy = new Set();
+function rankOf(x, dbId, node, dir) {
+  const c = positions(dbId), list = c ? c.list : manualOrder(dbId, curView(dbId));
+  const key = (c ? c.gen + '|' + c.vid : 'all|' + dbGen) + '|' + dbId + '|' + dir;
+  let rc = rankCache.get(node);
+  if (!rc || rc.key !== key) {
+    if (rankBusy.has(node)) throw new Error('rank() can’t rank a value that uses this same rank.');
+    rankBusy.add(node);
+    try {
+      const vals = list.map(y => { try { const r = T.evalFormula(node, fEnv(y, dbId, new Set())); const n = r instanceof Date ? r.getTime() : typeof r === 'number' ? r : typeof r === 'boolean' ? (r ? 1 : 0) : r == null || r === '' ? NaN : parseFloat(r); return Number.isFinite(n) ? n : null; } catch (e) { return null; } });
+      const nums = vals.filter(n => n != null).sort((a, b) => dir === 'asc' ? a - b : b - a), m = new Map();
+      list.forEach((y, i) => { const n = vals[i]; if (n != null) m.set(y.id, nums.indexOf(n) + 1); });
+      rc = { key, m }; rankCache.set(node, rc);
+    } finally { rankBusy.delete(node); }
+  }
+  return rc.m.get(x.id) ?? null;
+}
+
+/* ---------- cells, like a spreadsheet ---------- */
+// Click a cell to choose it, click it again (or double-click, Enter, or just type) to change it. Shift or a drag chooses
+// several; copy, cut and paste them (from and to Excel or Google Sheets too), Delete clears them, Ctrl+D fills down,
+// the little square at the corner fills by dragging, Ctrl+Z undoes.
+const COARSE = matchMedia('(pointer: coarse)');
+const rowEls = () => [...document.querySelectorAll('#dbRows .dbr')];
+const rkey = r => r.dataset.id + '|' + (r.dataset.g || '');
+const colIds = () => [...document.querySelectorAll('#dbWrap .dbhr .dbh[data-col]')].map(h => h.dataset.col);
+const cellIn = (r, c) => r ? r.querySelector('.dbc[data-c="' + CSS.escape(c) + '"]') : null;
+function selBox() {
+  const s = dbState.cell; if (!s || !$('dbRows')) return null;
+  const rows = rowEls(), cols = colIds();
+  const ra = rows.findIndex(r => rkey(r) === s.a.k), ca = cols.indexOf(s.a.c);
+  if (ra < 0 || ca < 0) return null;
+  let rb = rows.findIndex(r => rkey(r) === s.e.k), cb = cols.indexOf(s.e.c); if (rb < 0) rb = ra; if (cb < 0) cb = ca;
+  return { rows, cols, ra, ca, rb, cb, r0: Math.min(ra, rb), r1: Math.max(ra, rb), c0: Math.min(ca, cb), c1: Math.max(ca, cb) };
+}
+function paintCells(focus) {
+  for (const el of document.querySelectorAll('#dbRows .dbc.act, #dbRows .dbc.insel, #dbRows .dbc.fillpre')) el.classList.remove('act', 'insel', 'fillpre');
+  const old = $('dbFill'); if (old) old.remove();
+  const b = selBox();
+  if (!b) { if (dbState.cell && $('dbRows')) dbState.cell = null; drawCellBar(); return; }
+  const multi = b.r0 !== b.r1 || b.c0 !== b.c1;
+  if (multi) for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) { const el = cellIn(b.rows[r], b.cols[c]); if (el) el.classList.add('insel'); }
+  const act = cellIn(b.rows[b.ra], b.cols[b.ca]);
+  if (act) {
+    act.classList.add('act');
+    for (const el of document.querySelectorAll('#dbRows .dbc[tabindex="0"]')) if (el !== act) el.tabIndex = -1;
+    act.tabIndex = 0;
+    if (focus && document.activeElement !== act) act.focus();
+  }
+  if (!locked(dbState.id)) { const h = document.createElement('span'); h.id = 'dbFill'; h.className = 'dbfill'; h.title = 'Drag to fill'; h.setAttribute('aria-hidden', 'true'); const t = b.rows[0].closest('.dbtable'); if (t) { t.append(h); placeFill(); } }
+  drawCellBar();
+}
+function placeFill() {
+  const h = $('dbFill'), b = selBox(); if (!h || !b) return;
+  const br = cellIn(b.rows[b.r1], b.cols[b.c1]); if (!br) { h.remove(); return; }
+  const t = h.parentNode.getBoundingClientRect(), r = br.getBoundingClientRect();
+  h.style.left = (r.right - t.left - 5) + 'px'; h.style.top = (r.bottom - t.top - 5) + 'px';
+}
+function setCell(k, c, extend, focus) {
+  if (extend && dbState.cell) dbState.cell = { a: dbState.cell.a, e: { k, c } };
+  else dbState.cell = { a: { k, c }, e: { k, c } };
+  paintCells(focus);
+}
+function moveCell(dr, dc, extend, edge) {
+  const b = selBox(); if (!b) return;
+  let r = extend ? b.rb : b.ra, c = extend ? b.cb : b.ca;
+  if (edge) { if (dr) r = dr < 0 ? 0 : b.rows.length - 1; if (dc) c = dc < 0 ? 0 : b.cols.length - 1; }
+  else { r = Math.max(0, Math.min(b.rows.length - 1, r + dr)); c = Math.max(0, Math.min(b.cols.length - 1, c + dc)); }
+  setCell(rkey(b.rows[r]), b.cols[c], extend, true);
+  const el = cellIn(b.rows[r], b.cols[c]); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+const focusCellSoon = () => { dbState.wantFocus = true; };
+// writing values, with undo
+const titlePatch = (x, t) => S.nodes.has(x.id) ? { name: t || x.name } : { title: t };
+const snapItem = x => ({ id: x.id, props: JSON.parse(JSON.stringify(x.props || {})), t: S.nodes.has(x.id) ? x.name : x.title, done: S.done.has(x.id), timed: x.timed, ps: x.ps, pst: x.pst, pe: x.pe, pet: x.pet });
+function restoreSnap(s) {
+  let x = anyItem(s.id); if (!x) return;
+  if (S.tasks.has(s.id) || S.done.has(s.id)) { if (s.done && S.tasks.has(s.id)) tick(s.id); else if (!s.done && S.done.has(s.id)) untick(s.id); x = anyItem(s.id); }
+  const patch = { props: s.props, ...titlePatch(x, s.t) };
+  if (S.tasks.has(s.id) || S.done.has(s.id) || S.nodes.has(s.id)) Object.assign(patch, { ps: s.ps, pe: s.pe, ...(S.nodes.has(s.id) ? {} : { pst: s.pst, pet: s.pet, timed: s.timed }) });
+  putAny(x, patch);
+}
+const cellHist = { undo: [], redo: [] };
+// op: { snaps: items as they were, add: entries to put back, del: entries to take away }
+function applyOp(op) {
+  const inv = { snaps: op.snaps.map(s => anyItem(s.id)).filter(Boolean).map(snapItem), add: op.del.map(id => S.entries.get(id)).filter(Boolean), del: op.add.map(e => e.id) };
+  for (const e of op.add) Store.putEntry(e);
+  for (const s of op.snaps) restoreSnap(s);
+  for (const id of op.del) Store.delEntry(id);
+  return inv;
+}
+function undoCells(redo) {
+  const from = redo ? cellHist.redo : cellHist.undo, to = redo ? cellHist.undo : cellHist.redo;
+  const op = from.pop(); if (!op) { toast(redo ? 'Nothing to redo.' : 'Nothing to undo in this table.'); return; }
+  to.push(applyOp(op)); focusCellSoon();
+}
+// changes: [item, property, value]; made: entries just made (undo takes them away)
+function cellWrite(changes, made) {
+  if (!changes.length && !(made || []).length) return;
+  const ids = new Set(changes.map(([x]) => x.id));
+  for (const [x, p] of changes) if (p.type === 'relation' && p.own === false && p.pair) for (const y of dbItems(p.target)) ids.add(y.id);
+  const snaps = [...ids].map(anyItem).filter(Boolean).filter(x => !(made || []).some(e => e.id === x.id)).map(snapItem);
+  for (const [x, p, v] of changes) writeVal(x, p, v);
+  cellHist.undo.push({ snaps, add: [], del: (made || []).map(e => e.id) });
+  if (cellHist.undo.length > 60) cellHist.undo.shift();
+  cellHist.redo = [];
+}
+function writeVal(x, p, v) {
+  x = anyItem(x.id); if (!x) return;
+  if (p.type === 'title') { putAny(x, titlePatch(x, v == null ? '' : String(v))); return; }
+  if (p.builtin) {
+    if (p.id === '$done') { if (!!v !== S.done.has(x.id)) { if (v) tick(x.id); else untick(x.id); } }
+    else if (p.id === '$timed') putAny(x, { timed: !!v });
+    else if (p.id === '$ps' || p.id === '$pe') { const k = p.id.slice(1), task = S.tasks.has(x.id) || S.done.has(x.id), s = v ? String(v).split('/')[0] : ''; putAny(x, task ? { [k]: s.slice(0, 10), [k + 't']: s.length > 10 ? s.slice(11, 16) : '' } : { [k]: s.slice(0, 10) }); }
+    return;
+  }
+  if (p.type === 'relation') { setRel(x, p, Array.isArray(v) ? v : []); return; }
+  setProp(x, p.id, v);
+}
+const writable = p => !!p && p.type !== 'button' && p.type !== 'files' && (p.type === 'title' || (p.builtin ? ['$done', '$timed', '$ps', '$pe'].includes(p.id) : !isRO(p)));
+// a value as it is kept (to copy and paste inside the app)
+function rawOf(x, p, dbId) {
+  if (p.type === 'title') return itemName(x);
+  if (p.builtin || ROTYPES.includes(p.type)) { const v = pval(x, p, dbId); return isTyped(v) ? (v.rt === 'f' ? v.v : v.v) : v; }
+  if (p.type === 'relation') return [...relIds(x, p)];
+  const v = (x.props || {})[p.id];
+  return v == null ? null : JSON.parse(JSON.stringify(v));
+}
+// a value as text, the way Excel and Google Sheets read it
+function copyText(x, p, dbId) {
+  const v = pval(x, p, dbId);
+  if (p.type === 'title') return itemName(x);
+  if (p.type === 'check' || (isTyped(v) && v.rt === 'f' && typeof v.v === 'boolean')) return (isTyped(v) ? v.v : v) ? 'TRUE' : 'FALSE';
+  if (p.type === 'number' || p.type === 'dur') return v == null || v === '' ? '' : p.type === 'dur' ? String(Math.round(v / 36000) / 100) : String(v);
+  if (p.type === 'date') { const d = dParts(v); return !d ? '' : typeof v === 'number' ? T.dayKey(v) : String(v).replace('/', ' → ').replace(/T/g, ' '); }
+  if (p.type === 'created' || p.type === 'edited') { if (!v) return ''; const d = new Date(v); return T.dayKey(v) + ' ' + z2(d.getHours()) + ':' + z2(d.getMinutes()); }
+  if (isTyped(v) && (v.rt === 'number' || v.rt === 'pct') && v.v != null) return String(Math.round(v.v * 1e6) / 1e6);
+  if (isTyped(v) && v.rt === 'f' && typeof v.v === 'number') return Number.isFinite(v.v) ? String(Math.round(v.v * 1e6) / 1e6) : '';
+  if (isTyped(v) && v.rt === 'f' && v.v instanceof Date) return T.dayKey(v.v.getTime());
+  return valText(x, p, dbId, v);
+}
+const tsvCell = s => /[\t\n\r"]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+function parseTSV(s) {
+  s = String(s || '').replace(/\r\n?/g, '\n'); if (s.endsWith('\n')) s = s.slice(0, -1);
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) { if (ch === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+    else if (ch === '"' && cell === '') q = true;
+    else if (ch === '\t') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  row.push(cell); rows.push(row);
+  return rows;
+}
+function parseNum(t) {
+  let s = String(t).trim().replace(/[\s\u00a0\u202f]/g, '').replace(/[^\d.,\-+eE%]/g, '');
+  if (!s) return NaN;
+  const pct = s.endsWith('%'); s = s.replace('%', '');
+  const c = s.lastIndexOf(','), d = s.lastIndexOf('.');
+  if (c >= 0 && d >= 0) s = c > d ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (c >= 0) s = /,\d{3}$/.test(s) && s.indexOf(',') !== c ? s.replace(/,/g, '') : s.replace(',', '.');
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+// "2026-03-02", "02/03/2026", "Mar 2, 2026", "2026-03-02 14:30", "… → …", or an Excel date number
+function parseDateText(t, p) {
+  t = String(t).trim(); if (!t) return null;
+  const parts = t.split(/\s*(?:→|->)\s*/);
+  if (parts.length === 1 && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?\/\d{4}-\d{2}-\d{2}/.test(t)) parts.splice(0, 1, ...t.split('/'));
+  const one = s => {
+    s = s.trim(); let m;
+    if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(s))) return mk(+m[1], +m[2], +m[3], m[4], m[5]);
+    if ((m = /^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2}))?$/.exec(s))) {
+      let a = +m[1], b = +m[2], y = +m[3]; if (y < 100) y += 2000;
+      const mdy = a <= 12 && (b > 12 || (p && p.dfmt === 'mdy'));
+      return mdy ? mk(y, a, b, m[4], m[5]) : mk(y, b, a, m[4], m[5]);
+    }
+    if (/^\d{5}(\.\d+)?$/.test(s) && +s > 20000 && +s < 80000) { const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 86400000); return mk(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); }
+    const ms = Date.parse(s); if (Number.isFinite(ms)) { const d = new Date(ms); return mk(d.getFullYear(), d.getMonth() + 1, d.getDate(), /\d:\d\d/.test(s) ? d.getHours() : null, /\d:\d\d/.test(s) ? d.getMinutes() : null); }
+    return null;
+  };
+  function mk(y, mo, d, h, mi) {
+    if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && y > 999)) return null;
+    const dt = new Date(y, mo - 1, d); if (dt.getMonth() !== mo - 1) return null;
+    return y + '-' + z2(mo) + '-' + z2(d) + (h != null && h !== undefined && h !== '' && mi != null ? 'T' + z2(+h) + ':' + z2(+mi) : '');
+  }
+  const a = one(parts[0]); if (!a) return undefined;
+  if (parts[1]) { const b = one(parts[1]); if (b && dateMsOf(b) >= dateMsOf(a)) return a + '/' + b; }
+  return a;
+}
+// text pasted into a cell, as a value of that property (new options are made as needed; undefined: leave the cell)
+function parseCell(dbId, p, text, acc) {
+  const raw = String(text ?? ''), t = raw.trim();
+  const optId = nm => {
+    const all = [...(p.options || []), ...(acc[p.id] || [])];
+    let o = all.find(y => y.name.toLowerCase() === nm.toLowerCase());
+    if (!o) { o = { id: T.uid('o') + all.length, name: nm.slice(0, 100), color: NEXT_COLOR(all.length), ...(p.type === 'status' ? { g: 'todo' } : {}) }; (acc[p.id] = acc[p.id] || []).push(o); }
+    return o.id;
+  };
+  const yes = s => /^(true|yes|oui|vrai|x|✓|✔|1|checked|☑)$/i.test(s);
+  if (p.type === 'title') return t;
+  if (p.builtin) {
+    if (p.id === '$done' || p.id === '$timed') return yes(t);
+    if (p.id === '$ps' || p.id === '$pe') { const d = t ? parseDateText(t, p) : null; return d === undefined ? undefined : d ? d.split('/')[0] : null; }
+    return undefined;
+  }
+  switch (p.type) {
+    case 'text': return raw.replace(/\s+$/, '') || null;
+    case 'url': case 'email': case 'phone': return t || null;
+    case 'number': { if (!t) return null; const n = parseNum(t); return Number.isFinite(n) ? n : undefined; }
+    case 'check': return yes(t);
+    case 'select': case 'status': { if (!t) return null; const whole = [...(p.options || []), ...(acc[p.id] || [])].some(y => y.name.toLowerCase() === t.toLowerCase()); return optId(whole ? t : t.split(/\s*[,;]\s*/)[0]); }
+    case 'multi': return t ? [...new Set(t.split(/\s*[,;]\s*/).filter(Boolean).map(optId))] : [];
+    case 'date': return t ? parseDateText(t, p) : null;
+    case 'relation': {
+      if (!t) return [];
+      const items = dbItems(p.target), out = [];
+      for (const nm of t.split(/\s*[,;]\s*/)) { const y = items.find(z => itemName(z).toLowerCase() === nm.toLowerCase()); if (y && !out.includes(y.id)) out.push(y.id); }
+      return out;
+    }
+  }
+  return undefined;
+}
+let cellClip = null;
+function copyCells() {
+  const b = selBox(); if (!b) return null;
+  const dbId = dbState.id, lines = [], grid = [];
+  for (let r = b.r0; r <= b.r1; r++) {
+    const x = anyItem(b.rows[r].dataset.id), line = [], g = [];
+    for (let c = b.c0; c <= b.c1; c++) { const p = findProp(dbId, b.cols[c]); if (!x || !p) { line.push(''); g.push(null); continue; } line.push(tsvCell(copyText(x, p, dbId))); g.push({ id: p.id, type: p.type, target: p.target, v: rawOf(x, p, dbId) }); }
+    lines.push(line.join('\t')); grid.push(g);
+  }
+  const text = lines.join('\n');
+  cellClip = { text, grid };
+  return text;
+}
+function clearCells() {
+  const b = selBox(); if (!b || !guard()) return;
+  const dbId = dbState.id, ch = [];
+  for (let r = b.r0; r <= b.r1; r++) {
+    const x = anyItem(b.rows[r].dataset.id); if (!x) continue;
+    for (let c = b.c0; c <= b.c1; c++) { const p = findProp(dbId, b.cols[c]); if (!writable(p) || (p.type === 'title' && S.nodes.has(x.id))) continue; ch.push([x, p, p.type === 'check' || p.builtin && p.type === 'check' ? false : p.type === 'relation' || p.type === 'multi' ? [] : p.type === 'title' ? '' : null]); }
+  }
+  cellWrite(ch); focusCellSoon();
+}
+function pasteCells(text) {
+  const b = selBox(); if (!b || !guard()) return;
+  const grid = parseTSV(text); if (!grid.length || (grid.length === 1 && grid[0].length === 1 && grid[0][0] === '' && !text)) return;
+  const dbId = dbState.id, v = curView(dbId), mine = !BUILTIN_DB[dbId];
+  const inner = cellClip && cellClip.text === text ? cellClip.grid : null;
+  const one = grid.length === 1 && grid[0].length === 1, multi = b.r0 !== b.r1 || b.c0 !== b.c1;
+  const targets = []; // [row index or item, column index, text, copied value]
+  if (one && multi) { for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) targets.push([r, c, grid[0][0], inner ? inner[0][0] : null]); }
+  else grid.forEach((line, i) => line.forEach((t, j) => targets.push([b.r0 + i, b.c0 + j, t, inner && inner[i] ? inner[i][j] : null])));
+  // more rows than the table: new entries at the end (in a database of yours)
+  const made = [], extra = Math.max(0, b.r0 + grid.length - b.rows.length);
+  if (extra && !one) {
+    if (!mine) toast('Only the rows already here were filled: new ones can’t be made here.');
+    else { const pre = presetFor(dbId, v); for (let i = 0; i < extra; i++) { const e = newEntry(dbId, '', { props: pre.props }); made.push(e); } }
+  }
+  const itemAt = r => r < b.rows.length ? anyItem(b.rows[r].dataset.id) : made[r - b.rows.length] ? anyItem(made[r - b.rows.length].id) : null;
+  const acc = {}, ch = [];
+  for (const [r, c, t, cv] of targets) {
+    if (c >= b.cols.length) continue;
+    const x = itemAt(r), p = findProp(dbId, b.cols[c]); if (!x || !writable(p)) continue;
+    let val;
+    if (cv && cv.id === p.id) val = JSON.parse(JSON.stringify(cv.v ?? null));
+    else if (cv && cv.type === p.type && !OPT_TYPES.includes(p.type) && !(p.type === 'relation' && cv.target !== p.target) && !p.builtin) val = JSON.parse(JSON.stringify(cv.v ?? null));
+    else val = parseCell(dbId, p, t, acc);
+    if (val === undefined) continue;
+    if (p.type === 'relation' && p.lim === 1 && Array.isArray(val)) val = val.slice(0, 1);
+    ch.push([x, p, val]);
+  }
+  for (const pid of Object.keys(acc)) { const p = customProps(dbId).find(q => q.id === pid); if (p) saveProp(dbId, T.propDef({ ...p, options: [...(p.options || []), ...acc[pid]] })); }
+  cellWrite(ch, made);
+  // choose what was pasted
+  const lastR = one && multi ? b.r1 : b.r0 + grid.length - 1, lastC = one && multi ? b.c1 : Math.min(b.cols.length - 1, b.c0 + Math.max(...grid.map(l => l.length)) - 1);
+  render();
+  requestAnimationFrame(() => requestAnimationFrame(() => { const rows = rowEls(); const r = rows[Math.min(lastR, rows.length - 1)]; if (r) { dbState.cell = { a: { k: rkey(b.rows[b.r0]), c: b.cols[b.c0] }, e: { k: rkey(r), c: b.cols[lastC] } }; paintCells(true); } }));
+  if (made.length) toast(plural(made.length, 'new row') + ' made for what you pasted.');
+}
+// filling: a copy of the chosen cells, or a series for numbers and dates (1, 2 → 3, 4…)
+function fillRows(b, to) {
+  const dbId = dbState.id, down = to > b.r1, from = down ? b.r1 + 1 : to, till = down ? to : b.r0 - 1;
+  if (till < from) return;
+  const src = b.rows.slice(b.r0, b.r1 + 1).map(r => anyItem(r.dataset.id)), ch = [];
+  for (let c = b.c0; c <= b.c1; c++) {
+    const p = findProp(dbId, b.cols[c]); if (!writable(p)) continue;
+    const vals = src.map(x => x ? rawOf(x, p, dbId) : null), n = vals.length;
+    let step = null, kind = '';
+    if (n >= 2 && vals.every(v => typeof v === 'number')) { step = vals[1] - vals[0]; if (!vals.every((v, i) => !i || Math.abs(v - vals[i - 1] - step) < 1e-9)) step = null; else kind = 'n'; }
+    if (n >= 2 && p.type === 'date' && vals.every(v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) { const ds = vals.map(v => Math.round(T.dateMs(v) / 86400000)); step = ds[1] - ds[0]; if (!ds.every((d, i) => !i || d - ds[i - 1] === step)) step = null; else kind = 'd'; }
+    for (let r = from; r <= till; r++) {
+      const x = anyItem(b.rows[r].dataset.id); if (!x || (p.type === 'title' && S.nodes.has(x.id) && !vals[0])) continue;
+      const k = down ? r - b.r1 : b.r0 - r; // 1, 2, 3… away from the chosen cells
+      let val;
+      if (kind === 'n') val = down ? vals[n - 1] + step * k : vals[0] - step * k;
+      else if (kind === 'd') { const base = down ? vals[n - 1] : vals[0], d = new Date(T.dateMs(base)); d.setDate(d.getDate() + (down ? 1 : -1) * step * k); val = T.dayKey(d.getTime()); }
+      else val = JSON.parse(JSON.stringify(down ? vals[(k - 1) % n] : vals[n - 1 - ((k - 1) % n)]));
+      ch.push([x, p, val]);
+    }
+  }
+  cellWrite(ch);
+  dbState.cell = { a: { k: rkey(b.rows[down ? b.r0 : b.r1]), c: b.cols[b.c0] }, e: { k: rkey(b.rows[down ? till : from]), c: b.cols[b.c1] } };
+  focusCellSoon();
+}
+function fillDown() {
+  const b = selBox(); if (!b || b.r0 === b.r1 || !guard()) { if (b && b.r0 === b.r1) toast('Choose the cells to fill first: the first row is copied into the others.'); return; }
+  const dbId = dbState.id, top = anyItem(b.rows[b.r0].dataset.id), ch = [];
+  for (let c = b.c0; c <= b.c1; c++) {
+    const p = findProp(dbId, b.cols[c]); if (!writable(p) || !top) continue;
+    const v = rawOf(top, p, dbId);
+    for (let r = b.r0 + 1; r <= b.r1; r++) { const x = anyItem(b.rows[r].dataset.id); if (x && !(p.type === 'title' && S.nodes.has(x.id) && !v)) ch.push([x, p, JSON.parse(JSON.stringify(v))]); }
+  }
+  cellWrite(ch); focusCellSoon();
+}
+// changing the chosen cell: ch is the key you typed, if you started by typing
+let editAt = 0;
+function editActive(ch) {
+  const b = selBox(); if (!b || !guard()) return;
+  editAt = Date.now();
+  const r = b.rows[b.ra], col = b.cols[b.ca], el = cellIn(r, col), x = anyItem(r.dataset.id), dbId = dbState.id, p = findProp(dbId, col);
+  if (!x || !p || !el) return;
+  if (b.r0 !== b.r1 || b.c0 !== b.c1) { dbState.cell = { a: dbState.cell.a, e: dbState.cell.a }; paintCells(false); }
+  const after = (key, shift) => { focusCellSoon(); if (key === 'Enter') requestAnimationFrame(() => requestAnimationFrame(() => moveCell(shift ? -1 : 1, 0))); else if (key === 'Tab') requestAnimationFrame(() => requestAnimationFrame(() => moveCell(0, shift ? -1 : 1))); };
+  if (p.type === 'title' && !p.ro) { inlineInput(el, ch != null ? ch : itemName(x), 'title', t => { if (t !== itemName(x) && (t || !S.nodes.has(x.id))) cellWrite([[x, p, t]]); }, { end: ch != null, after }); return; }
+  if (!p.builtin && ['text', 'number', 'url', 'email', 'phone'].includes(p.type)) { const v = pval(x, p, dbId); inlineInput(el, ch != null ? ch : v, p.type, nv => { if (nv !== v && !(nv == null && (v == null || v === ''))) cellWrite([[x, p, nv]]); }, { end: ch != null, after }); return; }
+  if (!p.builtin && OPT_TYPES.includes(p.type)) { optionPicker(dbId, p.id, x, { q: ch && ch.trim() ? ch : '', back: () => { focusCellSoon(); render(); } }); return; }
+  if (ch != null && p.type === 'check') return;
+  if (p.type === 'check' && !p.ro) { cellWrite([[x, p, !pval(x, p, dbId)]]); focusCellSoon(); return; }
+  focusCellSoon();
+  editCell(x, p, dbId, el);
+}
+function cellMenu() {
+  const b = selBox(); if (!b) return;
+  const dbId = dbState.id, v = curView(dbId), x = anyItem(b.rows[b.ra].dataset.id), mine = !BUILTIN_DB[dbId], n = b.r1 - b.r0 + 1;
+  const items = [['Change it', () => editActive()], ['Copy', () => clipWrite()], ['Cut', () => { if (clipWrite()) clearCells(); }], ['Paste', () => clipRead()], ['Clear', () => clearCells()]];
+  if (n > 1) items.push(['Fill down (copy the first row)', () => fillDown()]);
+  if (x) items.push(['Open the page', () => openItem(x, true)]);
+  if (mine && x && n === 1) items.push(['Insert a row above', () => insertRow(dbId, v, x, -1)], ['Insert a row below', () => insertRow(dbId, v, x, 1)]);
+  if (mine) items.push([n > 1 ? 'Duplicate these rows' : 'Duplicate the row', () => bulkDup(dbId, [...new Set(b.rows.slice(b.r0, b.r1 + 1).map(r => r.dataset.id))])],
+    [n > 1 ? 'Delete these rows' : 'Delete the row', () => dbBulkDelete(dbId, [...new Set(b.rows.slice(b.r0, b.r1 + 1).map(r => r.dataset.id))]), 'warn']);
+  items.push(['Undo', () => undoCells(false)], ['Redo', () => undoCells(true)]);
+  menuSheet(n > 1 || b.c0 !== b.c1 ? (n * (b.c1 - b.c0 + 1)) + ' cells' : (findProp(dbId, b.cols[b.ca]) || {}).name || 'Cell', items);
+}
+function insertRow(dbId, v, x, dir) {
+  if (v.sort.length) toast('This view is sorted: the new row goes where its sort puts it.');
+  const pre = presetFor(dbId, v), e = newEntry(dbId, '', { props: pre.props, rel: pre.rel });
+  const l = manualOrder(dbId, v).filter(y => y.id !== e.id), i = l.findIndex(y => y.id === x.id);
+  if (i >= 0) reorder('e', e.id, vOrdKey(v), dir < 0 ? (l[i - 1] || {}).id : x.id, dir < 0 ? x.id : (l[i + 1] || {}).id, manualOrder(dbId, v));
+  cellHist.undo.push({ snaps: [], add: [], del: [e.id] }); cellHist.redo = [];
+  draw();
+  const row = document.querySelector('#dbRows .dbr[data-id="' + e.id + '"]');
+  if (row) { setCell(rkey(row), '$title', false, true); editActive(''); }
+}
+// the clipboard, from buttons and menus (the keyboard uses the copy, cut and paste events)
+function clipWrite() {
+  const t = copyCells(); if (t == null) return false;
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast('Copied.'), () => toast('Copied (inside the app).'));
+  else toast('Copied (inside the app).');
+  return true;
+}
+async function clipRead() {
+  let t = null;
+  try { if (navigator.clipboard && navigator.clipboard.readText) t = await navigator.clipboard.readText(); } catch (e) { t = null; }
+  if (t == null) { if (cellClip) t = cellClip.text; else { toast('Paste with Ctrl+V (or ⌘V), or allow the app to read the clipboard.'); return; } }
+  pasteCells(t);
+}
+// on a phone: a bar of buttons for the chosen cells
+let cellMore = false;
+function drawCellBar() {
+  let bar = $('dbCellBar');
+  const b = dbState.cell && ui.view === 'db' && COARSE.matches && curView(dbState.id).type === 'table' ? selBox() : null;
+  if (!b) { if (bar) bar.hidden = true; return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'dbCellBar'; bar.className = 'dbcellbar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Cells'); document.body.append(bar); bar.addEventListener('click', cellBarClick); }
+  const n = (b.r1 - b.r0 + 1) * (b.c1 - b.c0 + 1);
+  bar.innerHTML = '<span class="cbn">' + (n > 1 ? n + ' cells' : esc((findProp(dbState.id, b.cols[b.ca]) || {}).name || '')) + '</span>' +
+    '<button type="button" data-cb="edit">Change</button><button type="button" data-cb="more" aria-pressed="' + cellMore + '">Select more</button><button type="button" data-cb="copy">Copy</button><button type="button" data-cb="paste">Paste</button>' +
+    '<button type="button" data-cb="clear">Clear</button>' + (b.r0 !== b.r1 ? '<button type="button" data-cb="fill">Fill down</button>' : '') + '<button type="button" data-cb="menu" aria-label="More">' + dotsSVG + '</button><button type="button" data-cb="x" aria-label="Done">×</button>';
+  bar.hidden = false;
+}
+function cellBarClick(e) {
+  const b = e.target.closest('[data-cb]'); if (!b) return;
+  const k = b.dataset.cb;
+  if (k === 'edit') editActive(); else if (k === 'copy') clipWrite(); else if (k === 'paste') clipRead(); else if (k === 'clear') clearCells(); else if (k === 'fill') fillDown(); else if (k === 'menu') cellMenu();
+  else if (k === 'more') { cellMore = !cellMore; drawCellBar(); }
+  else if (k === 'x') { cellMore = false; dbState.cell = null; paintCells(false); }
+}
+// choosing cells with the mouse or a finger
+let cellDown = null, cellTap = null, fillDrag = null, chipSel = 0;
+$('dbv').addEventListener('pointerdown', e => {
+  if (e.button !== 0 || drag || gd) return;
+  if (e.target.closest('#dbFill')) { startFill(e); return; }
+  const c = e.target.closest('#dbRows .dbc[data-c]'); if (!c || c.classList.contains('editing')) return;
+  // a related entry in a cell opens its page only once the cell is chosen
+  if (e.target.closest('[data-open]')) { if (c.classList.contains('act')) { chipSel = 0; return; } chipSel = Date.now(); }
+  else if (e.target.closest('a,button,input,textarea,select,.dbck')) return;
+  const r = c.closest('.dbr'), k = rkey(r), col = c.dataset.c, s = dbState.cell;
+  const same = !!s && s.a.k === k && s.a.c === col && s.e.k === k && s.e.c === col;
+  if (e.pointerType === 'mouse') {
+    if (e.shiftKey && s) { e.preventDefault(); setCell(k, col, true, true); return; }
+    e.preventDefault();
+    cellDown = { k, c: col, same, moved: false };
+    setCell(k, col, false, true);
+  } else cellTap = { k, c: col, same, x: e.clientX, y: e.clientY, t: Date.now() };
+});
+addEventListener('pointermove', e => {
+  if (fillDrag) { moveFill(e); return; }
+  if (!cellDown || e.pointerType !== 'mouse' || !(e.buttons & 1)) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY), c = el && el.closest('#dbRows .dbc[data-c]');
+  if (!c) return;
+  const k = rkey(c.closest('.dbr'));
+  if (k === dbState.cell.e.k && c.dataset.c === dbState.cell.e.c) return;
+  cellDown.moved = true; setCell(k, c.dataset.c, true, false);
+});
+addEventListener('pointerup', e => {
+  if (fillDrag) { endFill(true); return; }
+  if (cellDown && e.pointerType === 'mouse') { const d = cellDown; cellDown = null; if (!d.moved && d.same && !e.shiftKey) editActive(); return; }
+  if (cellTap && e.pointerType !== 'mouse') {
+    const t = cellTap; cellTap = null;
+    if (drag || Date.now() - dragEndAt < 300 || Date.now() - t.t > 600 || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) return;
+    if (cellMore && dbState.cell) setCell(t.k, t.c, true, false);
+    else if (t.same) editActive();
+    else setCell(t.k, t.c, false, false);
+  }
+});
+addEventListener('pointercancel', () => { cellDown = null; cellTap = null; if (fillDrag) endFill(false); });
+$('dbv').addEventListener('dblclick', e => { const c = e.target.closest('#dbRows .dbc[data-c]'); if (c && !e.target.closest('a,button,.dbck,[data-open],.dbin') && Date.now() - editAt > 600 && !document.querySelector('.pkov,.dtp')) { e.preventDefault(); editActive(); } });
+$('dbv').addEventListener('contextmenu', e => {
+  const c = e.target.closest('#dbRows .dbc[data-c]'); if (!c || drag || dpend || COARSE.matches) return;
+  e.preventDefault();
+  const k = rkey(c.closest('.dbr')), b = selBox();
+  const inside = b && (() => { const rows = b.rows, i = rows.indexOf(c.closest('.dbr')), j = b.cols.indexOf(c.dataset.c); return i >= b.r0 && i <= b.r1 && j >= b.c0 && j <= b.c1; })();
+  if (!inside) setCell(k, c.dataset.c, false, true);
+  cellMenu();
+});
+document.addEventListener('scroll', e => { if (e.target && e.target.id === 'dbWrap') placeFill(); }, { capture: true, passive: true });
+addEventListener('resize', placeFill);
+// the fill handle
+function startFill(e) {
+  const b = selBox(); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  fillDrag = { b, to: null };
+  document.documentElement.classList.add('filling');
+}
+function moveFill(e) {
+  const d = fillDrag; if (!d) return;
+  if (e.clientY > innerHeight - 40) window.scrollBy(0, 12); else if (e.clientY < 90) window.scrollBy(0, -12);
+  const el = document.elementFromPoint(e.clientX, e.clientY), r = el && el.closest('#dbRows .dbr');
+  if (!r) return;
+  const rows = rowEls(), i = rows.indexOf(r);
+  d.to = i > d.b.r1 || i < d.b.r0 ? i : null;
+  for (const c of document.querySelectorAll('#dbRows .dbc.fillpre')) c.classList.remove('fillpre');
+  if (d.to == null) return;
+  const lo = Math.min(d.to, d.b.r0), hi = Math.max(d.to, d.b.r1);
+  for (let k = lo; k <= hi; k++) if (k < d.b.r0 || k > d.b.r1) for (let c = d.b.c0; c <= d.b.c1; c++) { const cell = cellIn(rows[k], d.b.cols[c]); if (cell) cell.classList.add('fillpre'); }
+}
+function endFill(keep) {
+  const d = fillDrag; fillDrag = null; document.documentElement.classList.remove('filling'); dragEndAt = Date.now();
+  for (const c of document.querySelectorAll('#dbRows .dbc.fillpre')) c.classList.remove('fillpre');
+  if (keep && d && d.to != null && guard()) fillRows({ ...d.b, rows: rowEls() }, d.to);
+}
+// the keyboard on a chosen cell
+$('dbv').addEventListener('keydown', e => {
+  const c = e.target.closest && e.target.closest('#dbRows .dbc[data-c]');
+  if (!c || e.target !== c || e.altKey) return;
+  if (!dbState.cell || !selBox()) setCell(rkey(c.closest('.dbr')), c.dataset.c, false, false);
+  const mod = e.ctrlKey || e.metaKey, k = e.key;
+  const go = (dr, dc) => { e.preventDefault(); moveCell(dr, dc, e.shiftKey, mod); };
+  if (k === 'ArrowUp') go(-1, 0); else if (k === 'ArrowDown') go(1, 0); else if (k === 'ArrowLeft') go(0, -1); else if (k === 'ArrowRight') go(0, 1);
+  else if (k === 'Tab') { e.preventDefault(); moveCell(0, e.shiftKey ? -1 : 1, false, false); }
+  else if (k === 'Home' || k === 'End') { e.preventDefault(); moveCell(mod ? (k === 'Home' ? -1 : 1) : 0, k === 'Home' ? -1 : 1, e.shiftKey, true); }
+  else if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); moveCell(k === 'PageUp' ? -10 : 10, 0, e.shiftKey, false); }
+  else if (k === 'Enter' || k === 'F2') { e.preventDefault(); editActive(); }
+  else if (k === 'Escape') { if (dbState.cell) { dbState.cell = { a: dbState.cell.a, e: dbState.cell.a }; paintCells(true); } }
+  else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); clearCells(); }
+  else if (mod && k.toLowerCase() === 'a') { e.preventDefault(); const rows = rowEls(), cols = colIds(); if (rows.length) { dbState.cell = { a: { k: rkey(rows[0]), c: cols[0] }, e: { k: rkey(rows[rows.length - 1]), c: cols[cols.length - 1] } }; paintCells(true); } }
+  else if (mod && k.toLowerCase() === 'd') { e.preventDefault(); fillDown(); }
+  else if (mod && (k.toLowerCase() === 'y' || (k.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); undoCells(true); }
+  else if (mod && k.toLowerCase() === 'z') { e.preventDefault(); undoCells(false); }
+  else if (k === ' ' && (findProp(dbState.id, c.dataset.c) || {}).type === 'check') { e.preventDefault(); editActive(); }
+  else if (k.length === 1 && !mod) { e.preventDefault(); editActive(k); }
+});
+const cellsFocused = () => { const a = document.activeElement; return !!(a && a.matches && a.matches('#dbRows .dbc[data-c]') && dbState.cell); };
+document.addEventListener('copy', e => { if (!cellsFocused()) return; const t = copyCells(); if (t == null) return; e.preventDefault(); e.clipboardData.setData('text/plain', t); });
+document.addEventListener('cut', e => { if (!cellsFocused()) return; const t = copyCells(); if (t == null) return; e.preventDefault(); e.clipboardData.setData('text/plain', t); clearCells(); });
+document.addEventListener('paste', e => { if (!cellsFocused()) return; e.preventDefault(); pasteCells(e.clipboardData.getData('text/plain')); });
+
+/* ---------- gallery and list views ---------- */
+const VT_NAMES = { table: 'Table', gallery: 'Gallery', list: 'List' };
+const galSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7.5" height="7" rx="1.5"/><rect x="13" y="4" width="7.5" height="7" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7" rx="1.5"/><rect x="13" y="13" width="7.5" height="7" rx="1.5"/></svg>';
+const listSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></svg>';
+const vtIco = t => t === 'gallery' ? galSVG : t === 'list' ? listSVG : tableSVG;
+// the properties a view shows: the table's columns, or the ones chosen for cards and lists
+function viewProps(dbId, v) {
+  if (v.type === 'table') return dbColumns(dbId, v);
+  return [findProp(dbId, '$title'), ...v.show.map(id => findProp(dbId, id)).filter(p => p && p.id !== '$title')];
+}
+function coverOf(x, v, dbId) {
+  if (v.cover === 'none') return null;
+  if (v.cover) { const p = customProps(dbId).find(q => q.id === v.cover && q.type === 'files'), l = p ? pval(x, p, dbId) : null; return Array.isArray(l) && l.length ? l[0] : ''; }
+  const ids = T.noteImages(x.body || x.note || '');
+  return ids.length ? ids[0] : '';
+}
+const rowColor = (x, v, dbId) => { for (const c of v.colors) if (!c.p && treeCount(c.f) && matchTree(x, c.f, dbId)) return c.color; return ''; };
+function capRows(list, gk, v) { const lim = v.limit || 1e9, n = lim + ((dbState.more || {})[gk] || 0); return [list.slice(0, n), list.length - n]; }
+const moreBtn = (left, gk, v) => left > 0 ? '<button type="button" class="dbmore" data-skip data-more="' + esc(gk) + '">Load ' + Math.min(left, v.limit || left) + ' more <small>(' + left + ' not shown)</small></button>' : '';
+function groupHead(g, gp, v, dbId, mine, attrs) {
+  const shut = v.group.closed.includes(g.key), sample = g.rows[0] ? pval(g.rows[0], gp, dbId) : null;
+  const info = isTyped(sample) ? { rt: sample.rt, v: sample.v, text: valText(g.rows[0], gp, dbId, sample) } : sample != null && !['select', 'status', 'multi', 'check', 'relation', 'nodes', 'tasks'].includes(gp.type) ? { text: valText(g.rows[0], gp, dbId, sample) } : null;
+  return '<div class="dbgh' + (shut ? ' shut' : '') + '" role="heading" aria-level="3" data-gh="' + esc(g.key) + '"' + (attrs || '') + '><span class="dbghi"><button type="button" class="dbghb" data-gtog="' + esc(g.key) + '" aria-expanded="' + !shut + '">' + chevSVG +
+    '<span class="dbghl">' + groupLabel(g.key, gp, v.group, info) + '</span><span class="gsn">' + g.rows.length + '</span></button>' +
+    (mine ? '<button type="button" class="dbgadd" data-db="' + (v.type === 'table' ? 'addrow' : 'addcard') + '" data-gk="' + esc(g.key) + '" aria-label="New in this group">' + plusSVG + '</button>' : '') + '</span></div>';
+}
+function cardHTML(x, dbId, v, props, gk) {
+  const cov = coverOf(x, v, dbId), rc = rowColor(x, v, dbId), on = dbState.sel.has(x.id);
+  return '<div class="dbcard' + (rc ? ' rc o-' + rc : '') + (on ? ' sel' : '') + (S.done.has(x.id) ? ' done' : '') + '" role="listitem" tabindex="0" data-id="' + esc(x.id) + '"' + (gk != null ? ' data-g="' + esc(gk) + '"' : '') + '>' +
+    '<button type="button" class="dbsel" data-sel="' + esc(x.id) + '" aria-pressed="' + on + '" aria-label="Select “' + esc(itemName(x)) + '”">' + checkSVG + '</button>' +
+    (cov === null ? '' : '<div class="dbcov' + (v.fit ? ' fit' : '') + '">' + (cov ? '<img data-img="' + esc(cov) + '" alt="">' : '') + '</div>') +
+    '<div class="dbcb"><div class="dbct">' + (v.icons ? itemIco(x, true) : '') + '<span class="dbtn">' + esc(itemName(x) || 'Untitled') + '</span></div>' +
+    props.filter(p => p.id !== '$title').map(p => {
+      const val = pval(x, p, dbId); if (p.type !== 'button' && p.type !== 'check' && isEmptyV(val)) return '';
+      const label = ['number', 'formula', 'rollup', 'dur', 'uid', 'date', 'created', 'edited'].includes(p.type) ? '<small class="dbcpk">' + esc(p.name) + '</small>' : '';
+      return '<div class="dbcp t-' + p.type + '" title="' + esc(p.name) + '">' + label + valHTML(val, p, dbId, x) + (p.type === 'check' ? '<span>' + esc(p.name) + '</span>' : '') + '</div>';
+    }).join('') + '</div></div>';
+}
+function drawGallery(dbId, v) {
+  const rows = dbRows(dbId, v), mine = !BUILTIN_DB[dbId], props = viewProps(dbId, v), gr = v.group ? groupRows(rows, dbId, v) : null;
+  const grid = (list, gk) => { const [show, left] = capRows(list, gk == null ? '' : gk, v); return '<div class="dbgal c-' + v.card + '" role="list"' + (gk != null ? ' data-grp data-gk="' + esc(gk) + '"' : '') + '>' + show.map(x => cardHTML(x, dbId, v, props, gk)).join('') +
+    (mine ? '<button type="button" class="dbcard dbcnew" data-db="addcard"' + (gk != null ? ' data-gk="' + esc(gk) + '"' : '') + '>' + plusSVG + ' New</button>' : '') + '</div>' + moreBtn(left, gk == null ? '' : gk, v); };
+  const body = gr ? gr.groups.map(g => groupHead(g, gr.p, v, dbId, mine) + (v.group.closed.includes(g.key) ? '' : grid(g.rows, g.key))).join('') : grid(rows, null);
+  $('dbWrap').innerHTML = '<div class="dbgalw">' + (rows.length || mine || gr ? body : '<p class="empty">Nothing here.</p>') + '</div>';
+  fillImages($('dbWrap'));
+  dbCount(dbId, rows);
+}
+function drawList(dbId, v) {
+  const rows = dbRows(dbId, v), mine = !BUILTIN_DB[dbId], props = viewProps(dbId, v).filter(p => p.id !== '$title'), gr = v.group ? groupRows(rows, dbId, v) : null;
+  const drag = !pkNorm(dbState.q), key = vOrdKey(v);
+  const item = (x, gk) => {
+    const rc = rowColor(x, v, dbId), on = dbState.sel.has(x.id);
+    return '<div class="dbli' + (rc ? ' rc o-' + rc : '') + (on ? ' sel' : '') + (S.done.has(x.id) ? ' done' : '') + '" role="listitem" tabindex="0" data-id="' + esc(x.id) + '"' + (drag ? ' data-k="' + kindOf(x) + '" data-p="' + esc(key) + '" data-d="0"' : '') + (gk != null ? ' data-g="' + esc(gk) + '"' : '') + '>' +
+      '<button type="button" class="dbsel" data-sel="' + esc(x.id) + '" aria-pressed="' + on + '" aria-label="Select “' + esc(itemName(x)) + '”">' + checkSVG + '</button>' +
+      '<span class="dbt">' + (v.icons ? itemIco(x, true) : '') + '<span class="dbtn">' + esc(itemName(x) || 'Untitled') + '</span></span><span class="dblp">' +
+      props.map(p => { const val = pval(x, p, dbId); if (p.type !== 'button' && isEmptyV(val)) return ''; return '<span class="dblv t-' + p.type + '" title="' + esc(p.name) + '">' + valHTML(val, p, dbId, x) + '</span>'; }).join('') + '</span></div>';
+  };
+  const addB = gk => mine ? '<button type="button" class="dbadd" data-skip data-db="addcard"' + (gk != null ? ' data-gk="' + esc(gk) + '"' : '') + '>' + plusSVG + ' New</button>' : '';
+  let body = '';
+  if (gr) for (const g of gr.groups) {
+    body += groupHead(g, gr.p, v, dbId, mine, drag ? ' data-p="' + esc(key) + '" data-d="0"' : '');
+    if (v.group.closed.includes(g.key)) continue;
+    const [show, left] = capRows(g.rows, g.key, v);
+    body += show.map(x => item(x, g.key)).join('') + moreBtn(left, g.key, v) + addB(g.key);
+  } else { const [show, left] = capRows(rows, '', v); body = show.map(x => item(x, null)).join('') + moreBtn(left, '', v) + addB(null); }
+  $('dbWrap').innerHTML = '<div class="dblist" id="dbList" role="list"' + (gr ? ' data-grouped' : '') + '>' + body + '</div>';
+  fillImages($('dbWrap'));
+  dbCount(dbId, rows);
+}
+LISTS.dbList = p => LISTS.dbRows(p);
+function dbCount(dbId, rows) {
+  const all = dbItems(dbId).length;
+  $('dbCount').textContent = rows.length === all ? plural(all, BUILTIN_DB[dbId] ? 'item' : 'entry', BUILTIN_DB[dbId] ? 'items' : 'entries') : rows.length + ' of ' + all + ' shown';
+}
+function addCard(dbId, gk) {
+  if (!guard()) return;
+  const v = curView(dbId), pre = presetFor(dbId, v, gk == null ? null : gk);
+  const e = newEntry(dbId, '', { props: pre.props, rel: pre.rel });
+  if (vOrdKey(v) !== '#db') { const l = manualOrder(dbId, v), last = l.filter(y => y.id !== e.id).pop(); if (last) reorder('e', e.id, vOrdKey(v), last.id, null, l); }
+  openItem(e, true);
+}
+// dragging cards: press and hold on a phone, or drag with the mouse
+let gd = null, gpend = null;
+function gStart(card, x, y, touch) {
+  const r = card.getBoundingClientRect();
+  const ghost = card.cloneNode(true); ghost.classList.add('gghost'); ghost.setAttribute('aria-hidden', 'true');
+  ghost.style.width = r.width + 'px'; ghost.style.left = r.left + 'px'; ghost.style.top = r.top + 'px';
+  document.body.append(ghost);
+  const mark = document.createElement('div'); mark.className = 'gmark'; mark.hidden = true; document.body.append(mark);
+  card.classList.add('dragsrc'); document.documentElement.classList.add('dragging');
+  gd = { card, ghost, mark, dx: x - r.left, dy: y - r.top, x, y, touch, drop: null, raf: 0 };
+  if (touch && navigator.vibrate) try { navigator.vibrate(12); } catch (e) { /* no vibration */ }
+  gLoop();
+}
+function gLoop() {
+  const d = gd; if (!d) return;
+  const t = document.querySelector('.top').getBoundingClientRect(), top = (t.width < innerWidth / 2 ? 0 : Math.max(0, t.bottom)) + 48, bot = innerHeight - 48;
+  const sv = d.y < top ? -Math.min(20, (top - d.y) / 3 + 3) : d.y > bot ? Math.min(20, (d.y - bot) / 3 + 3) : 0;
+  if (sv) window.scrollBy(0, sv);
+  d.ghost.style.left = (d.x - d.dx) + 'px'; d.ghost.style.top = (d.y - d.dy) + 'px';
+  d.ghost.style.visibility = 'hidden'; const el = document.elementFromPoint(d.x, d.y); d.ghost.style.visibility = '';
+  let grid = el && el.closest('.dbgal');
+  if (!grid && el) { const h = el.closest('.dbgh'); if (h && h.nextElementSibling && h.nextElementSibling.classList.contains('dbgal')) grid = h.nextElementSibling; }
+  d.drop = null; d.mark.hidden = true;
+  if (grid && $('dbWrap').contains(grid)) {
+    const cards = [...grid.querySelectorAll('.dbcard[data-id]')].filter(c => c !== d.card);
+    let index = cards.length;
+    for (let i = 0; i < cards.length; i++) { const r = cards[i].getBoundingClientRect(); if (d.y < r.top || (d.y <= r.bottom && d.x < r.left + r.width / 2)) { index = i; break; } }
+    d.drop = { grid, index, ids: cards.map(c => c.dataset.id) };
+    const ref = cards[index] || cards[cards.length - 1], r = ref ? ref.getBoundingClientRect() : grid.getBoundingClientRect();
+    const x = ref ? (cards[index] ? r.left - 6 : r.right + 4) : r.left;
+    Object.assign(d.mark.style, { left: x + 'px', top: r.top + 'px', height: (ref ? r.height : 60) + 'px' });
+    d.mark.hidden = false;
+  }
+  d.raf = requestAnimationFrame(gLoop);
+}
+function gEnd(keep) {
+  const d = gd; if (!d) return;
+  gd = null; cancelAnimationFrame(d.raf); dragEndAt = Date.now();
+  d.ghost.remove(); d.mark.remove(); d.card.classList.remove('dragsrc'); document.documentElement.classList.remove('dragging');
+  if (keep && d.drop) {
+    const { grid, index, ids } = d.drop, prev = ids[index - 1] || null, next = ids[index] || null;
+    const fromG = d.card.dataset.g, toG = grid.dataset.grp !== undefined ? grid.dataset.gk : undefined;
+    const old = [...d.card.parentNode.querySelectorAll('.dbcard[data-id]')].map(c => c.dataset.id), i = old.indexOf(d.card.dataset.id);
+    const same = d.card.parentNode === grid && (old[i - 1] || null) === prev && (old[i + 1] || null) === next;
+    if (!same) { dbPlace(dbState.id, curView(dbState.id), d.card.dataset.id, { fromG, toG, prev, next }); return; }
+  }
+  render();
+}
+const cardAt = e => { const c = e.target.closest('.dbcard[data-id]'); return c && $('dbWrap').contains(c) && !e.target.closest('.dbsel,a,button,[data-open],input') && !pkNorm(dbState.q) ? c : null; };
+$('dbv').addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' || e.button !== 0 || gd) return; const c = cardAt(e); if (c) gpend = { card: c, x: e.clientX, y: e.clientY }; });
+addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  if (gd && !gd.touch) { gd.x = e.clientX; gd.y = e.clientY; return; }
+  if (gpend && !gpend.touch && Math.hypot(e.clientX - gpend.x, e.clientY - gpend.y) > 6) { const p = gpend; gpend = null; if (p.card.isConnected) gStart(p.card, p.x, p.y, false); }
+});
+addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') return; if (gpend && !gpend.touch) gpend = null; if (gd && !gd.touch) gEnd(true); });
+$('dbv').addEventListener('touchstart', e => {
+  if (gpend) { clearTimeout(gpend.timer); gpend = null; }
+  if (gd || e.touches.length !== 1) return;
+  const c = cardAt(e); if (!c) return;
+  const t = e.touches[0];
+  gpend = { card: c, x: t.clientX, y: t.clientY, touch: true };
+  gpend.timer = setTimeout(() => { const p = gpend; gpend = null; if (p && p.card.isConnected) gStart(p.card, p.x, p.y, true); }, 380);
+}, { passive: true });
+$('dbv').addEventListener('touchmove', e => {
+  if (gd && gd.touch) { e.preventDefault(); gd.x = e.touches[0].clientX; gd.y = e.touches[0].clientY; return; }
+  if (gpend && gpend.touch) { const t = e.touches[0]; if (Math.hypot(t.clientX - gpend.x, t.clientY - gpend.y) > 10) { clearTimeout(gpend.timer); gpend = null; } }
+}, { passive: false });
+addEventListener('touchend', () => { if (gpend && gpend.touch) { clearTimeout(gpend.timer); gpend = null; } if (gd && gd.touch) gEnd(true); });
+addEventListener('touchcancel', () => { if (gpend) { clearTimeout(gpend.timer); gpend = null; } if (gd) gEnd(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && gd) { e.stopPropagation(); gEnd(false); } }, true);
+$('dbv').addEventListener('contextmenu', e => { if (gd || gpend) e.preventDefault(); });
 
 /* ---------- pages: groups, activities and tasks open as pages, like in Notion ---------- */
 // #page/<id>. The title and the text save as you type, the properties change in place, and the lists under them
