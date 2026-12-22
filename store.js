@@ -335,6 +335,8 @@
     for (const e of S.entries.values()) if (e.body) for (const id of T.noteImages(e.body)) u.add(id);
     // pictures of things in the Trash stay until the Trash is emptied
     for (const t of S.trash.values()) for (const i of t.items) { const v = i.v; for (const b of [v.body, v.note]) if (typeof b === 'string') for (const id of T.noteImages(b)) u.add(id); if (v.props && typeof v.props === 'object') for (const x of Object.values(v.props)) if (Array.isArray(x)) for (const id of x) if (/^img[a-z0-9]{6,40}$/.test(id)) u.add(id); }
+    // the pictures of your scenes
+    for (const x of S.scenes.values()) if (x.pic) u.add(x.pic);
     // pictures kept in a “Pictures” property
     for (const m of [S.nodes, S.tasks, S.done, S.notes, S.entries]) for (const x of m.values()) if (x.props) for (const v of Object.values(x.props)) if (Array.isArray(v)) for (const id of v) if (/^img[a-z0-9]{6,40}$/.test(id)) u.add(id);
     return u;

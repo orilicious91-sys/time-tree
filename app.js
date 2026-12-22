@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.18.0';
+const APP_VERSION = '2.19.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -7548,7 +7548,8 @@ async function loadLookPic() {
 }
 // shrinks the picture (at most 2400 px wide or high), and reads its colours: how dark it is, and a few vivid colours for the accent
 async function readPicture(file) {
-  const bmp = await createImageBitmap(file);
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmp = await createImageBitmap(file); }
   const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
@@ -7612,12 +7613,32 @@ const FX_CSS = {
   glow: c => 'radial-gradient(120% 55% at 50% 108%,' + rgbaHex(c, 0.6) + ' 0%,' + rgbaHex(c, 0.3) + ' 38%,transparent 64%)'
 };
 const FX_ORDER = ['stars', 'ring', 'ripples', 'dome', 'hills', 'sand', 'sea', 'moon', 'sun', 'flash', 'clouds', 'aurora', 'glow'];
-// the CSS background of a scene: the extras on top, the colours underneath
+// the pictures of scenes, once this device has them (they come from GitHub the first time on another device)
+const scenePics = new Map();
+let lookSync = null; // redraws the Appearance sheet or the scene editor when a picture arrives
+function scenePicURL(id) {
+  if (!id) return null;
+  if (scenePics.has(id)) return scenePics.get(id);
+  scenePics.set(id, null);
+  Store.imageURL(id).then(u => {
+    if (!u) { scenePics.delete(id); return; }
+    scenePics.set(id, u); sceneShown = ''; applyLook(); if (lookSync) lookSync();
+  }).catch(() => scenePics.delete(id));
+  return null;
+}
+// the CSS background of a scene: your picture with the colours laid over it as strongly as you chose,
+// or (with no picture) the colours, with the drawn details of the scenes that came with the app on top
 function sceneCSS(sc) {
+  const st = a => sc.stops.map((c, i) => (a == null ? c : rgbaHex(c, a)) + ' ' + Math.round(i / (sc.stops.length - 1) * 100) + '%').join(',');
+  const grad = a => sc.dir === 'radial' ? 'radial-gradient(ellipse 120% 90% at 50% 35%,' + st(a) + ')' : 'linear-gradient(' + (sc.dir === 'diag' ? 150 : 180) + 'deg,' + st(a) + ')';
+  if (sc.pic) {
+    const url = scenePicURL(sc.pic);
+    if (!url) return grad();
+    return [sc.tint > 0 ? grad(sc.tint / 100) : '', "url('" + url + "') " + (sc.px ?? 50) + '% ' + (sc.py ?? 50) + '% / cover no-repeat', grad()].filter(Boolean).join(',');
+  }
   const fx = new Map((sc.fx || []).map(f => [f.t, f.c]));
-  const st = sc.stops.map((c, i) => c + ' ' + Math.round(i / (sc.stops.length - 1) * 100) + '%').join(',');
   const layers = FX_ORDER.filter(t => fx.has(t)).map(t => FX_CSS[t](fx.get(t)));
-  layers.push(sc.dir === 'radial' ? 'radial-gradient(ellipse 120% 90% at 50% 35%,' + st + ')' : 'linear-gradient(' + (sc.dir === 'diag' ? 150 : 180) + 'deg,' + st + ')');
+  layers.push(grad());
   return layers.join(',');
 }
 let sceneDraft = null; // a scene being edited, shown behind the app while you edit it
@@ -7627,6 +7648,7 @@ function applyScene(L) {
   const sc = sceneDraft || (L.bg === 'scene' ? sceneById(L.scene) || (S.ready ? sceneList()[0] : null) : null);
   const css = sc ? sceneCSS(sc) : '';
   if (css !== sceneShown) { sceneShown = css; lay.style.background = css; lay.style.backgroundSize = 'cover'; }
+  if (L.bg === 'scene') document.documentElement.style.setProperty('--lkblur', (sc && sc.pic && scenePics.get(sc.pic) ? sc.blur || 0 : 0) + 'px');
 }
 // a colour picker: colour, shade and strength sliders, and a hex box
 function colourPicker(box, hex, onChange, extra) {
@@ -7658,16 +7680,23 @@ function colourPicker(box, hex, onChange, extra) {
 function editScene(id) {
   const old = id ? sceneById(id) : null;
   const base = old || sceneById(look().scene) || sceneList()[0] || SCENE_BUILTIN[0];
-  const d = JSON.parse(JSON.stringify({ name: old ? old.name : 'My scene', mode: base.mode, accent: base.accent, theme: base.theme, dir: base.dir, stops: base.stops, fx: base.fx || [] }));
-  let pick = null; // what the colour picker is changing: { k: 'stop', i } | { k: 'fx', t } | { k: 'acc' }
+  const d = JSON.parse(JSON.stringify({ name: old ? old.name : 'My scene', mode: base.mode, accent: base.accent, theme: base.theme, dir: base.dir, stops: base.stops, fx: base.fx || [],
+    pic: base.pic || '', blur: base.blur || 0, tint: base.tint || 0, px: base.px ?? 50, py: base.py ?? 50, picSw: base.picSw || [] }));
+  let pick = null; // what the colour picker is changing: { k: 'stop', i } | { k: 'acc' }
   sceneDraft = { ...d }; applyLook();
   const seg = (k, opts) => '<div class="lseg" role="group">' + opts.map(([v, l]) => '<button type="button" data-set="' + k + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+  const rng = (rid, label, min, max) => '<label class="lrange"><span>' + label + '</span><input type="range" id="' + rid + '" min="' + min + '" max="' + max + '" step="1"><output id="' + rid + 'O"></output></label>';
   openSheet('<h3 id="sheetTitle">' + (old ? 'Edit the scene' : 'New scene') + '</h3>' +
-    '<div class="seprev" id="seP"><span></span></div>' +
+    '<div class="seprev" id="seP"><i class="sepbg"></i><span></span></div>' +
     '<label class="f">Name<input type="text" id="seName" maxlength="40" enterkeyhint="done" value="' + esc(d.name) + '"></label>' +
-    '<div class="lk"><span class="lkl">Colours <small>from the top of the screen to the bottom</small></span><div class="sestops" id="seStops"></div><div class="lcol" id="seStopPick" hidden></div></div>' +
+    '<div class="lk"><span class="lkl">Picture <small>a photo of your own as the background</small></span>' +
+      '<div class="lpacts"><button type="button" class="btn" id="sePick">Choose a picture</button><button type="button" class="btn warn" id="seNoPic" hidden>Remove the picture</button></div>' +
+      '<input type="file" id="seFile" accept="image/*" hidden>' +
+      '<div id="sePicOpts" hidden>' + rng('seBlur', 'Blur', 0, 30) + rng('seTint', 'Colours on top', 0, 100) + rng('sePx', 'Left – right', 0, 100) + rng('sePy', 'Top – bottom', 0, 100) + '</div>' +
+      '<p class="hint" id="sePicHint"></p></div>' +
+    '<div class="lk"><span class="lkl">Colours <small id="seStopsHint"></small></span><div class="sestops" id="seStops"></div><div class="lcol" id="seStopPick" hidden></div></div>' +
     '<div class="lk"><span class="lkl">Blend</span>' + seg('dir', [['down', 'Top to bottom'], ['diag', 'Slanted'], ['radial', 'From the middle']]) + '</div>' +
-    '<div class="lk"><span class="lkl">Extras <small>drawn on top of the colours</small></span><div class="sefx" id="seFx"></div><div class="lcol" id="seFxPick" hidden></div></div>' +
+    '<div class="sefxn hint" id="seFxNote"></div>' +
     '<div class="lk"><span class="lkl">Text</span>' + seg('mode', [['light', 'Dark text, for a light scene'], ['dark', 'Light text, for a dark scene']]) + '</div>' +
     '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw" id="seAcc"></div><div class="lcol" id="seAccPick" hidden></div></div>' +
     '<div class="lk"><span class="lkl">Panel colours</span><div class="lthemes sethemes">' + THEMES.map(([v, name, bg, side, ink]) =>
@@ -7675,29 +7704,45 @@ function editScene(id) {
     '<div class="btns sebtns">' + (old ? '<button type="button" class="btn warn left" id="seDel">Delete</button><button type="button" class="btn" id="seCopy">Save as a new scene</button>' : '') +
       '<button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="seSave">Save</button></div>', sh => {
     const q = x => sh.querySelector(x);
-    const picker = { stop: q('#seStopPick'), fx: q('#seFxPick'), acc: q('#seAccPick') };
-    const live = () => { sceneDraft = { ...d }; applyLook(); q('#seP').style.background = sceneCSS(d); q('#seP span').textContent = d.name || 'Scene'; q('#seP').dataset.mode = d.mode; };
+    const picker = { stop: q('#seStopPick'), acc: q('#seAccPick') };
+    const live = () => {
+      sceneDraft = { ...d }; applyLook();
+      const bg = q('#seP .sepbg'), on = d.pic && scenePics.get(d.pic);
+      bg.style.background = sceneCSS(d); bg.style.backgroundSize = 'cover';
+      const k = on ? d.blur * 0.35 : 0; bg.style.filter = k ? 'blur(' + k + 'px)' : ''; bg.style.inset = k ? -k * 2 + 'px' : '0';
+      q('#seP span').textContent = d.name || 'Scene'; q('#seP').dataset.mode = d.mode;
+    };
+    const putR = (rid, v, txt) => { const r = q('#' + rid); if (document.activeElement !== r) r.value = v; q('#' + rid + 'O').textContent = txt; };
     const draw = () => {
+      const has = !!d.pic;
+      q('#sePick').textContent = has ? 'Change the picture' : 'Choose a picture';
+      q('#seNoPic').hidden = !has; q('#sePicOpts').hidden = !has;
+      q('#sePicHint').textContent = has ? (scenePics.get(d.pic) ? 'It’s kept with your other pictures, so your other devices get it when they sync.' : 'Loading the picture…')
+        : 'A photo from your phone or computer. It syncs with the scene, so your other devices show it too.';
+      putR('seBlur', d.blur, d.blur + ' px'); putR('seTint', d.tint, d.tint + '%'); putR('sePx', d.px, d.px + '%'); putR('sePy', d.py, d.py + '%');
+      q('#seStopsHint').textContent = has ? 'laid over the picture as strongly as “Colours on top” says, and shown while the picture loads' : 'from the top of the screen to the bottom';
       q('#seStops').innerHTML = d.stops.map((c, i) => '<button type="button" class="sechip" data-stop="' + i + '" style="background:' + c + '" aria-label="Colour ' + (i + 1) + ' of ' + d.stops.length + '" aria-pressed="' + (!!pick && pick.k === 'stop' && pick.i === i) + '"></button>').join('') +
         (d.stops.length < 6 ? '<button type="button" class="seadd" data-stopadd aria-label="Add a colour" title="Add a colour">+</button>' : '');
-      const on = new Map(d.fx.map(f => [f.t, f.c]));
-      q('#seFx').innerHTML = T.SCENE_FX.map(t => '<span class="sefxp' + (on.has(t) ? ' on' : '') + '"><button type="button" data-fx="' + t + '" aria-pressed="' + on.has(t) + '">' + SCENE_FX_NAMES[t] + '</button>' +
-        (on.has(t) ? '<button type="button" class="sechip sm" data-fxc="' + t + '" style="background:' + on.get(t) + '" aria-label="Colour of ' + SCENE_FX_NAMES[t] + '" aria-pressed="' + (!!pick && pick.k === 'fx' && pick.t === t) + '"></button>' : '') + '</span>').join('');
-      const accs = [...new Set([...d.stops.map(c => { const [h, s] = hexHSL(c); return s > 0.15 ? hslHex(h, Math.min(0.85, Math.max(0.45, s)), 0.46) : null; }).filter(Boolean), ...ACCENTS.map(a => a[0])])].slice(0, 15);
+      const fxn = q('#seFxNote');
+      fxn.hidden = has || !d.fx.length;
+      fxn.innerHTML = d.fx.length ? '<span>This scene also has drawn details: ' + esc(d.fx.map(f => SCENE_FX_NAMES[f.t].toLowerCase()).join(', ')) + '.</span><button type="button" class="btn sm" id="seFxDrop">Remove them</button>' : '';
+      const fromStops = d.stops.map(c => { const [h, s2] = hexHSL(c); return s2 > 0.15 ? hslHex(h, Math.min(0.85, Math.max(0.45, s2)), 0.46) : null; }).filter(Boolean);
+      const accs = [...new Set([...(has ? d.picSw : []), ...fromStops, ...ACCENTS.map(a => a[0])])].slice(0, 16);
       q('#seAcc').innerHTML = accs.map(c => '<button type="button" data-set="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + c + '" title="' + c + '"></button>').join('') +
         '<button type="button" class="lcust" id="seAccC" aria-expanded="' + (!!pick && pick.k === 'acc') + '" aria-label="Your own colour" title="Your own colour"></button>';
       for (const b of sh.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', String(String(d[b.dataset.set]).toLowerCase() === b.dataset.v.toLowerCase()));
       for (const [k, el] of Object.entries(picker)) el.hidden = !pick || pick.k !== k;
       live();
     };
+    lookSync = () => { if (q('#seP') && q('#seP').isConnected) draw(); else lookSync = null; };
     const openPick = p => {
       pick = p;
-      const cur = p.k === 'stop' ? d.stops[p.i] : p.k === 'fx' ? d.fx.find(f => f.t === p.t).c : d.accent;
+      const cur = p.k === 'stop' ? d.stops[p.i] : d.accent;
       const extra = p.k === 'stop' ? '<div class="lpacts"><button type="button" class="btn sm" data-sm="-1"' + (p.i === 0 ? ' disabled' : '') + '>Move up</button><button type="button" class="btn sm" data-sm="1"' + (p.i === d.stops.length - 1 ? ' disabled' : '') + '>Move down</button>' +
         '<button type="button" class="btn sm warn" data-srm' + (d.stops.length <= 2 ? ' disabled' : '') + '>Remove this colour</button></div>' : '';
       colourPicker(picker[p.k], cur, c => {
-        if (pick.k === 'stop') d.stops[pick.i] = c; else if (pick.k === 'fx') d.fx.find(f => f.t === pick.t).c = c; else d.accent = c;
-        const chip = pick.k === 'stop' ? q('[data-stop="' + pick.i + '"]') : pick.k === 'fx' ? q('[data-fxc="' + pick.t + '"]') : null;
+        if (pick.k === 'stop') d.stops[pick.i] = c; else d.accent = c;
+        const chip = pick.k === 'stop' ? q('[data-stop="' + pick.i + '"]') : null;
         if (chip) chip.style.background = c;
         for (const b of sh.querySelectorAll('[data-set=accent]')) b.setAttribute('aria-pressed', String(b.dataset.v === d.accent));
         live();
@@ -7705,32 +7750,55 @@ function editScene(id) {
       draw();
     };
     sh.addEventListener('click', e => {
-      const b = e.target.closest('[data-stop],[data-stopadd],[data-fx],[data-fxc],[data-set],#seAccC,[data-sm],[data-srm],#seSave,#seCopy,#seDel'); if (!b) return;
+      const b = e.target.closest('[data-stop],[data-stopadd],[data-set],#seAccC,[data-sm],[data-srm],#sePick,#seNoPic,#seFxDrop,#seSave,#seCopy,#seDel'); if (!b) return;
       if (b.dataset.stop != null) { const i = +b.dataset.stop; if (pick && pick.k === 'stop' && pick.i === i) { pick = null; draw(); } else openPick({ k: 'stop', i }); }
       else if (b.dataset.stopadd != null) { d.stops.push(shadeHex(d.stops[d.stops.length - 1], hexHSL(d.stops[d.stops.length - 1])[2] > 0.5 ? -0.12 : 0.12)); openPick({ k: 'stop', i: d.stops.length - 1 }); }
       else if (b.dataset.sm != null) { const i = pick.i, j = i + +b.dataset.sm; [d.stops[i], d.stops[j]] = [d.stops[j], d.stops[i]]; openPick({ k: 'stop', i: j }); }
       else if (b.dataset.srm != null) { if (d.stops.length > 2) { d.stops.splice(pick.i, 1); pick = null; draw(); } }
-      else if (b.dataset.fx) { const t = b.dataset.fx, i = d.fx.findIndex(f => f.t === t); if (i >= 0) { d.fx.splice(i, 1); if (pick && pick.t === t) pick = null; draw(); } else { d.fx.push({ t, c: SCENE_BUILTIN.flatMap(s => s.fx).find(f => f.t === t)?.c || '#ffffff' }); draw(); } }
-      else if (b.dataset.fxc) { const t = b.dataset.fxc; if (pick && pick.k === 'fx' && pick.t === t) { pick = null; draw(); } else openPick({ k: 'fx', t }); }
       else if (b.dataset.set) { d[b.dataset.set] = b.dataset.v; if (b.dataset.set === 'accent' && pick && pick.k === 'acc') pick = null; draw(); }
       else if (b.id === 'seAccC') { if (pick && pick.k === 'acc') { pick = null; draw(); } else openPick({ k: 'acc' }); }
+      else if (b.id === 'sePick') q('#seFile').click();
+      else if (b.id === 'seNoPic') { d.pic = ''; d.picSw = []; draw(); }
+      else if (b.id === 'seFxDrop') { d.fx = []; draw(); }
       else if (b.id === 'seSave' || b.id === 'seCopy') {
         d.name = q('#seName').value.trim() || 'My scene';
         const asNew = !old || b.id === 'seCopy';
         const nid = asNew ? T.uid('scn') : old.id;
         const order = asNew ? Math.max(SCENE_BUILTIN.length - 1, ...sceneList().map(s => s.order), ...[...S.scenes.values()].map(s => s.order)) + 1 : old.order;
         Store.putScene({ ...d, id: nid, order, name: asNew && b.id === 'seCopy' && d.name === old.name ? d.name + ' (copy)' : d.name });
-        sceneDraft = null;
+        sceneDraft = null; lookSync = null;
         setLooks({ bg: 'scene', scene: nid, mode: d.mode, accent: d.accent, theme: d.theme });
         openLook('scene');
         toast(asNew ? 'Scene added.' : 'Scene saved.');
       }
       else if (b.id === 'seDel') deleteScene(old.id, true);
     });
+    q('#seFile').addEventListener('change', async e => {
+      const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+      if (!guard()) return;
+      try {
+        toast('Reading your picture…');
+        const r = await readPicture(f);
+        const pid = await Store.addImage(r.blob);
+        if (!pid) throw new Error('not kept');
+        await Store.imageURL(pid).then(u => { if (u) scenePics.set(pid, u); });
+        Object.assign(d, { pic: pid, picSw: r.sw, mode: r.dark ? 'dark' : 'light' }, r.sw[0] ? { accent: r.sw[0] } : {});
+        if (!q('#seP') || !q('#seP').isConnected) return;
+        pick = null; draw();
+        toast('Picture added. ' + (r.dark ? 'It’s dark, so the text is light.' : 'It’s light, so the text is dark.') + ' Save to keep it.');
+      } catch (err) { toast('That picture couldn’t be read. Try a JPEG or PNG.'); }
+    });
+    sh.addEventListener('input', e => {
+      const m = { seBlur: 'blur', seTint: 'tint', sePx: 'px', sePy: 'py' }[e.target.id];
+      if (!m) return;
+      d[m] = +e.target.value;
+      putR(e.target.id, d[m], d[m] + (m === 'blur' ? ' px' : '%'));
+      live();
+    });
     q('#seName').addEventListener('input', e => { d.name = e.target.value; live(); });
     q('#seName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
     draw();
-  }, { cls: 'lookm', noFocus: true, onClose: replaced => { sceneDraft = null; applyLook(); if (!replaced) setTimeout(() => openLook('scene'), 0); } });
+  }, { cls: 'lookm', noFocus: true, onClose: replaced => { sceneDraft = null; lookSync = null; applyLook(); if (!replaced) setTimeout(() => openLook('scene'), 0); } });
 }
 function deleteScene(id, fromEditor) {
   const sc = sceneById(id); if (!sc) return;
@@ -7759,7 +7827,7 @@ function applyLook() {
   d.setAttribute('data-lk-bg', bg);
   d.style.setProperty('--accent', T.safeColor(L.accent));
   d.style.setProperty('--lkblur', (L.bg === 'pic' ? L.blur : 0) + 'px');
-  d.style.setProperty('--lkfade', String(L.fade / 100));
+  d.style.setProperty('--lkfade', String(bg === 'pic' ? L.fade / 100 : 0));
   d.style.setProperty('--lkglass', (100 - L.glass) + '%');
   applyScene({ ...L, bg });
   for (const a of document.querySelectorAll('.tabs a')) a.hidden = a.dataset.v !== 'data' && L.hide.includes(a.dataset.v);
@@ -7785,7 +7853,7 @@ function openLook(start) {
         '<button type="button" data-lk="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div>' +
         '<p class="hint" style="margin-top:8px">A plain background in these colours. A scene or your own picture uses them for the panels on top.</p></div>' +
       '<div class="lpane" data-p="scene"><div class="lscenes" id="lkScenes"></div>' +
-        '<p class="hint" style="margin-top:8px">Picking a scene also picks the mode, accent and panel colours that suit it. Tap ✎ to change a scene’s name and colours, or to delete it. Your scenes sync between your devices.</p>' +
+        '<p class="hint" style="margin-top:8px">Picking a scene also picks the mode, accent and panel colours that suit it. Tap ✎ to change a scene’s name, colours or picture, or to delete it. Your scenes sync between your devices.</p>' +
         '<button type="button" class="btn sm" id="lkScRestore" hidden>Bring back the scenes that came with the app</button></div>' +
       '<div class="lpane" data-p="pic"><div class="lpic"><div class="lpv" id="lkPv"></div>' +
         '<div class="lpacts"><button type="button" class="btn" id="lkPick">Choose a picture</button><button type="button" class="btn" id="lkUse" hidden>Use it</button><button type="button" class="btn warn" id="lkDrop" hidden>Remove it</button></div>' +
@@ -7851,6 +7919,7 @@ function openLook(start) {
       for (const c of sh.querySelectorAll('[data-tab]')) if (c.dataset.tab !== 'data') c.checked = !L.hide.includes(c.dataset.tab);
       sh.querySelector('#lkStart').value = L.start;
     };
+    lookSync = () => { if (q('#lkScenes') && q('#lkScenes').isConnected) sync(); else lookSync = null; };
     const pickFile = () => q('#lkFile').click();
     sh.addEventListener('click', e => {
       const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],#lkScRestore,#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;

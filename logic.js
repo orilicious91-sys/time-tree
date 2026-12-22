@@ -486,6 +486,11 @@
     while (o.stops.length < 2) o.stops.push(o.stops[0] || '#a8c8ec');
     const seen = new Set();
     o.fx = (Array.isArray(x.fx) ? x.fx : []).filter(f => f && SCENE_FX.includes(f.t) && !seen.has(f.t) && seen.add(f.t)).map(f => ({ t: f.t, c: hex(f.c) || '#ffffff' }));
+    // your own picture (2.19): kept with your other pictures, so it syncs; how blurred it is, how much of the colours lie on top, and which part shows
+    const pct = (v, d, mx) => Number.isFinite(+v) ? Math.min(mx || 100, Math.max(0, Math.round(+v))) : d;
+    o.pic = typeof x.pic === 'string' && /^img[a-z0-9]{6,40}$/.test(x.pic) ? x.pic : '';
+    o.blur = pct(x.blur, 0, 30); o.tint = pct(x.tint, 0); o.px = pct(x.px, 50); o.py = pct(x.py, 50);
+    o.picSw = (Array.isArray(x.picSw) ? x.picSw : []).map(hex).filter(Boolean).slice(0, 6);
     return o;
   }
 
