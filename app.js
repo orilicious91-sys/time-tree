@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.16.0';
+const APP_VERSION = '2.17.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -16,7 +16,7 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'))
 
 /* ---------- screen state (remembered on this device) ---------- */
 const ui = { view: 'track', open: {}, topen: {}, tclosed: {}, arch: false, fin: false, hAct: '', hDays: 14, range: 'today', from: '', to: '',
-  tFilter: '', showDone: false, doneN: 40, nq: '', qAct: '', qTimed: false, rscope: [], rchart: 'bars', rmetric: 'time', roff: 0 };
+  tFilter: '', showDone: false, doneN: 40, nq: '', qAct: '', qTimed: false, rscope: [], rchart: 'bars', rmetric: 'time', roff: 0, cq: '', ck: 'all', cN: 150, xq: '' };
 try { Object.assign(ui, JSON.parse(localStorage.getItem('time-tree.ui') || '{}')); } catch (e) { /* defaults */ }
 ui.sel = null; ui.selLast = null; ui.asel = null; ui.ksel = null;
 ui.view = 'track'; ui.hDays = 14; ui.doneN = 40;
@@ -605,12 +605,71 @@ function tick(id, when) {
   }
   toast('Done: ' + k.title + (ids.length > 1 ? ' (and ' + plural(ids.length - 1, 'subtask') + ')' : ''), 'Undo', () => ids.forEach(untick));
 }
+function deleteDone(id) {
+  const t = S.done.get(id); if (!t) return;
+  const tid = toTrash('task', t.title, [['done', t]]);
+  Store.delDone(id);
+  trashToast(tid, '“' + t.title + '” moved to the Trash.');
+}
 function untick(id) {
   const t = S.done.get(id); if (!t) return;
   Store.delDone(id);
   putTask(withParents({ ...t, done: null }, parentsOf(t).filter(p => S.tasks.has(p))));
 }
+/* ---------- Trash (2.17): what you delete waits there until you restore it or delete it forever ---------- */
+const TRASH_PUT = { nodes: 'putNode', tasks: 'putTask', done: 'putDone', notes: 'putNote', sessions: 'putSession', tags: 'putTag', dbs: 'putDb', entries: 'putEntry' };
+const TRASH_ORDER = ['dbs', 'nodes', 'tags', 'tasks', 'done', 'notes', 'entries', 'sessions'];
+let trashBag = null;
+// items: [[kind, value]…]; refs: links other things had to what went, to give back on restore:
+// { k, id, f: 'parents' | 'acts' | 'links' | 'tags' | 'props', add: ids to add back, drop: ids the deletion added, props: property definitions }
+function toTrash(what, label, items, refs) {
+  items = items.filter(x => x[1] && x[1].id);
+  if (trashBag) { trashBag.items.push(...items); trashBag.refs.push(...(refs || [])); return null; }
+  if (!items.length) return null;
+  const t = T.trash({ id: T.uid('x'), at: now(), what, label: String(label || '').slice(0, 300), items: items.map(([k, v]) => ({ k, v: JSON.parse(JSON.stringify(v)) })), refs: refs || [] });
+  Store.putTrash(t);
+  return t.id;
+}
+// several deletions at once make one entry in the Trash
+function trashMany(what, label, fn) {
+  const bag = trashBag = { items: [], refs: [] };
+  try { fn(); } finally { trashBag = null; }
+  return toTrash(what, label, bag.items, bag.refs);
+}
+function trashToast(tid, msg) {
+  if (tid) toast(msg || 'Moved to the Trash.', 'Undo', () => restoreTrash(tid, true));
+  else if (msg) toast(msg);
+}
+const liveAny = id => S.nodes.has(id) || S.tasks.has(id) || S.done.has(id) || S.notes.has(id) || S.tags.has(id) || S.entries.has(id) || S.dbs.has(id);
+const liveHas = (k, id) => k === 'tasks' || k === 'done' ? S.tasks.has(id) || S.done.has(id) : S[k].has(id);
+function restoreTrash(id, quiet) {
+  const t = S.trash.get(id); if (!t || !guard()) return false;
+  for (const k of TRASH_ORDER) for (const i of t.items) if (i.k === k && !liveHas(k, i.v.id)) Store[TRASH_PUT[k]](i.v);
+  const get = { parents: parentsOf, acts: actsOf, links: linksOf, tags: x => x.t || [] };
+  const set = { parents: withParents, acts: withActs, links: withLinks, tags: (x, l) => ({ ...x, t: l }) };
+  for (const r of t.refs) {
+    const done = r.k === 'tasks' && !S.tasks.has(r.id) && S.done.has(r.id);
+    const cur = done ? S.done.get(r.id) : S[r.k] && S[r.k].get(r.id);
+    if (!cur) continue;
+    const putFn = Store[done ? 'putDone' : TRASH_PUT[r.k]];
+    if (r.f === 'props') {
+      const have = new Set((cur.props || []).map(p => p.id)), add = (r.props || []).filter(p => !have.has(p.id));
+      if (add.length) putFn({ ...cur, props: [...cur.props, ...add] });
+      continue;
+    }
+    const drop = new Set(r.drop || []), was = get[r.f](cur);
+    const l = [...new Set([...was.filter(x => !drop.has(x)), ...r.add.filter(liveAny)])];
+    if (l.join() !== was.join()) putFn(set[r.f](cur, l));
+  }
+  Store.delTrash(id);
+  if (!quiet) toast('Restored: ' + (t.label || 'it') + '.');
+  else toast('Back where it was.');
+  return true;
+}
+function forgetTrash(ids) { for (const id of ids) Store.delTrash(id); }
+
 function deleteTask(id) {
+  if (!S.tasks.has(id)) return null;
   const gone = new Set([id]);
   const kids = taskKids();
   let grew = true;
@@ -618,9 +677,11 @@ function deleteTask(id) {
     grew = false;
     for (const g of [...gone]) for (const c of kids.get(g) || []) if (!gone.has(c.id) && parentsOf(c).filter(p => S.tasks.has(p)).every(p => gone.has(p))) { gone.add(c.id); grew = true; }
   }
+  const first = S.tasks.get(id), items = [...gone].map(x => ['tasks', S.tasks.get(x)]), refs = [];
   for (const x of gone) { const r = runList().find(q => q.k === x); if (r) stopTimer(r.id); Store.delTask(x); }
-  for (const t of [...S.tasks.values()]) if (parentsOf(t).some(p => gone.has(p))) putTask(withParents(t, parentsOf(t).filter(p => !gone.has(p))));
-  for (const n of [...S.notes.values()]) if (linksOf(n).some(l => gone.has(l))) Store.putNote(withLinks(n, linksOf(n).filter(l => !gone.has(l))));
+  for (const t of [...S.tasks.values()]) if (parentsOf(t).some(p => gone.has(p))) { refs.push({ k: 'tasks', id: t.id, f: 'parents', add: parentsOf(t).filter(p => gone.has(p)) }); putTask(withParents(t, parentsOf(t).filter(p => !gone.has(p)))); }
+  for (const n of [...S.notes.values()]) if (linksOf(n).some(l => gone.has(l))) { refs.push({ k: 'notes', id: n.id, f: 'links', add: linksOf(n).filter(l => gone.has(l)) }); Store.putNote(withLinks(n, linksOf(n).filter(l => !gone.has(l)))); }
+  return toTrash('task', (first ? first.title : 'A task') + (gone.size > 1 ? ' (with ' + plural(gone.size - 1, 'subtask') + ')' : ''), items, refs);
 }
 const taskTime = () => { const m = new Map(); for (const r of S.sessions.values()) if (r.k) m.set(r.k, (m.get(r.k) || 0) + r.e - r.s); return m; };
 
@@ -906,23 +967,30 @@ function copyNote(id) {
 /* ---------- groups and activities ---------- */
 function nextOrder(parent) { const sib = nodes().filter(x => (x.parent || null) === (parent || null)); return Math.max(-1, ...sib.map(x => x.o || 0)) + 1; }
 function deleteNode(id, withSessions) {
-  const a = S.nodes.get(id); if (!a) return;
-  for (const c of nodes().filter(x => parentsOf(x).includes(id))) { const rest = parentsOf(c).filter(p => p !== id); putNode(withParents(c, rest.length ? rest : parentsOf(a).filter(p => p !== c.id))); }
+  const a = S.nodes.get(id); if (!a) return null;
+  const items = [['nodes', a]], refs = [];
+  for (const c of nodes().filter(x => parentsOf(x).includes(id))) {
+    const rest = parentsOf(c).filter(p => p !== id), np = rest.length ? rest : parentsOf(a).filter(p => p !== c.id);
+    refs.push({ k: 'nodes', id: c.id, f: 'parents', add: [id], drop: np.filter(p => !parentsOf(c).includes(p)) });
+    putNode(withParents(c, np));
+  }
   for (const t of runList().filter(t => t.a === id)) { if (withSessions) Store.delTimer(t.id); else stopTimer(t.id); }
-  if (withSessions) for (const r of [...S.sessions.values()]) if (r.a === id) Store.delSession(r.id);
-  for (const k of [...S.tasks.values()]) if (actsOf(k).includes(id)) putTask(withActs(k, actsOf(k).filter(x => x !== id)));
-  for (const n of [...S.notes.values()]) if (linksOf(n).includes(id)) Store.putNote(withLinks(n, linksOf(n).filter(x => x !== id)));
+  if (withSessions) for (const r of [...S.sessions.values()]) if (r.a === id) { items.push(['sessions', r]); Store.delSession(r.id); }
+  for (const k of [...S.tasks.values()]) if (actsOf(k).includes(id)) { refs.push({ k: 'tasks', id: k.id, f: 'acts', add: [id] }); putTask(withActs(k, actsOf(k).filter(x => x !== id))); }
+  for (const n of [...S.notes.values()]) if (linksOf(n).includes(id)) { refs.push({ k: 'notes', id: n.id, f: 'links', add: [id] }); Store.putNote(withLinks(n, linksOf(n).filter(x => x !== id))); }
   Store.delNode(id);
+  const ns = items.length - 1;
+  return toTrash(isProject(a) ? 'project' : isGroup(a) ? 'group' : 'activity', a.name + (ns ? ' (with ' + plural(ns, 'session') + ')' : ''), items, refs);
 }
 function askDeleteNode(id) {
   const a = S.nodes.get(id); if (!a) return;
   const n = [...S.sessions.values()].filter(r => r.a === id).length;
   const subs = nodes().filter(x => parentsOf(x).includes(id)).length;
   const subTxt = subs ? ' What’s inside it (' + subs + ') moves up one level.' : '';
-  const back = () => showDetails(id);
-  if (n) confirmSheet('Delete “' + a.name + '”?', 'It has ' + plural(n, 'session') + ', and deleting it deletes them too. Archiving hides it and keeps its history.' + subTxt,
-    [{ label: 'Delete with its sessions', cls: 'warn', fn: () => deleteNode(id, true) }, { label: 'Archive instead', cls: 'pri', fn: () => putNode({ ...a, arch: true }) }], back);
-  else confirmSheet('Delete “' + a.name + '”?', 'It has no sessions.' + subTxt, [{ label: 'Delete', cls: 'warn', fn: () => deleteNode(id, false) }], back);
+  const back = () => showDetails(id), gone = '“' + a.name + '” moved to the Trash.';
+  if (n) confirmSheet('Delete “' + a.name + '”?', 'It has ' + plural(n, 'session') + '; they go to the Trash with it. Archiving hides it and keeps its history.' + subTxt,
+    [{ label: 'Delete with its sessions', cls: 'warn', fn: () => trashToast(deleteNode(id, true), gone) }, { label: 'Archive instead', cls: 'pri', fn: () => putNode({ ...a, arch: true }) }], back);
+  else confirmSheet('Delete “' + a.name + '”?', 'It goes to the Trash, where you can restore it.' + subTxt, [{ label: 'Delete', cls: 'warn', fn: () => trashToast(deleteNode(id, false), gone) }], back);
 }
 
 /* ---------- icon picker: Emoji and Icons tabs, by category, with search ---------- */
@@ -1309,8 +1377,8 @@ function editTask(id, preset, back) {
     if (k) {
       q('#kDel').addEventListener('click', () => {
         const n = T.descendants(k.id, taskKids()).size;
-        confirmSheet('Delete “' + k.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' are deleted too. ' : '') + 'Time already tracked on it stays in your history. To mark it as done instead, tick it.',
-          [{ label: 'Delete', cls: 'warn', fn: () => deleteTask(k.id) }], back);
+        confirmSheet('Delete “' + k.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' go with it. ' : '') + 'It goes to the Trash; time already tracked on it stays in your history. To mark it as done instead, tick it.',
+          [{ label: 'Delete', cls: 'warn', fn: () => trashToast(deleteTask(k.id), '“' + k.title + '” moved to the Trash.') }], back);
       });
       q('#kSub').addEventListener('click', () => { const v = read(); if (v.title) putTask({ ...k, ...v }); editTask(null, { parents: [k.id], parent: k.id, acts: v.acts, a: v.a, timed: v.timed }, back); });
       q('#kCopy').addEventListener('click', () => { // keeps what you changed here, then copies
@@ -1586,7 +1654,7 @@ function editSession(id, preset) {
     q('#sC').value = cur.c || '';
     bindPicks(q('#sTags'), () => tags, v => { tags = v; });
     if (r) q('#sDel').addEventListener('click', () => confirmSheet('Delete this session?', path(r.a).join(' › ') + ', ' + hm(r.s) + ' – ' + hm(r.e) + ' on ' + dayTitle(r.s) + '.',
-      [{ label: 'Delete', cls: 'warn', fn: () => Store.delSession(r.id) }]));
+      [{ label: 'Delete', cls: 'warn', fn: () => { const tid = toTrash('session', path(r.a).join(' › ') + ', ' + hm(r.s) + ' – ' + hm(r.e) + ', ' + shortDay(r.s), [['sessions', S.sessions.get(r.id) || r]]); Store.delSession(r.id); trashToast(tid, 'Session moved to the Trash.'); } }]));
     const show = () => {
       setDT(q('#sS'), s); setDT(q('#sE'), e);
       const aid = q('#sAct').value, a = S.nodes.get(aid), ok = e > s;
@@ -1678,7 +1746,11 @@ function editTag(id) {
     if (t) q('#gDel').addEventListener('click', () => {
       const n = [...S.sessions.values()].filter(r => (r.t || []).includes(id)).length;
       confirmSheet('Delete the tag “' + t.name + '”?', n ? 'It comes off the ' + plural(n, 'session') + ' that have it. The sessions stay.' : 'No session uses it.',
-        [{ label: 'Delete', cls: 'warn', fn: () => { for (const r of [...S.sessions.values()]) if ((r.t || []).includes(id)) Store.putSession({ ...r, t: r.t.filter(x => x !== id) }); Store.delTag(id); } }]);
+        [{ label: 'Delete', cls: 'warn', fn: () => {
+          const refs = [];
+          for (const r of [...S.sessions.values()]) if ((r.t || []).includes(id)) { refs.push({ k: 'sessions', id: r.id, f: 'tags', add: [id] }); Store.putSession({ ...r, t: r.t.filter(x => x !== id) }); }
+          const tid = toTrash('tag', t.name, [['tags', S.tags.get(id) || t]], refs); Store.delTag(id); trashToast(tid, 'Tag moved to the Trash.');
+        } }]);
     });
     q('form').addEventListener('submit', e => {
       e.preventDefault();
@@ -2018,7 +2090,7 @@ function openNote(id, preset, back) {
     });
     q('#nDel').addEventListener('click', () => {
       clearTimeout(saveT);
-      confirmSheet('Delete this note?', (cur.title || 'This note') + ' will be deleted.', [{ label: 'Delete', cls: 'warn', fn: () => { saved = false; Store.delNote(cur.id); } }], back);
+      confirmSheet('Delete this note?', (cur.title || 'This note') + ' goes to the Trash, where you can restore it.', [{ label: 'Delete', cls: 'warn', fn: () => { saved = false; const tid = toTrash('note', cur.title || 'Untitled note', [['notes', S.notes.get(cur.id)]]); Store.delNote(cur.id); trashToast(tid, 'Note moved to the Trash.'); } }], back);
     });
     q('#nCopy').addEventListener('click', () => { save(); if (saved) copyNote(cur.id); });
     q('#nProps').addEventListener('click', e => {
@@ -3894,10 +3966,11 @@ function bulkEdit(dbId, ids) {
 }
 function dbBulkDelete(dbId, ids) {
   const keep = ids.map(id => S.entries.get(id)).filter(Boolean);
-  confirmSheet('Delete ' + plural(keep.length, 'entry', 'entries') + '?', 'Their pages go too.', [{ label: 'Delete', cls: 'warn', fn: () => {
+  confirmSheet('Delete ' + plural(keep.length, 'entry', 'entries') + '?', 'They go to the Trash with their pages.', [{ label: 'Delete', cls: 'warn', fn: () => {
+    const tid = toTrash(keep.length > 1 ? 'entries' : 'entry', keep.length > 1 ? plural(keep.length, 'entry', 'entries') + ' from ' + dbName(dbId) : (keep[0].title || 'Untitled'), keep.map(e => ['entries', e]));
     for (const e of keep) Store.delEntry(e.id);
     dbState.sel = new Set();
-    toast(plural(keep.length, 'entry', 'entries') + ' deleted.', 'Undo', () => { for (const e of keep) Store.putEntry(e); });
+    trashToast(tid, plural(keep.length, 'entry', 'entries') + ' moved to the Trash.');
   } }]);
 }
 function copyEntry(e, extra) {
@@ -3949,7 +4022,7 @@ function tplSheet(dbId) {
       if (b.dataset.te) { closeSheet(); openPage(b.dataset.te); return; }
       if (b.dataset.td) { const d = dbDef(dbId); saveDb(dbId, { defTpl: d.defTpl === b.dataset.td ? '' : b.dataset.td }); }
       else if (b.dataset.tc) { const t = S.entries.get(b.dataset.tc); if (t) copyEntry(t, { title: copyName(t.title || 'Template') }); }
-      else if (b.dataset.tx) { const t = S.entries.get(b.dataset.tx); if (t) { Store.delEntry(t.id); if (dbDef(dbId).defTpl === t.id) saveDb(dbId, { defTpl: '' }); toast('Template deleted.', 'Undo', () => Store.putEntry(t)); } }
+      else if (b.dataset.tx) { const t = S.entries.get(b.dataset.tx); if (t) { const tid = toTrash('template', t.title || 'Untitled template', [['entries', t]]); Store.delEntry(t.id); if (dbDef(dbId).defTpl === t.id) saveDb(dbId, { defTpl: '' }); trashToast(tid, 'Template moved to the Trash.'); } }
       setTimeout(() => { if (sh.isConnected) sh.innerHTML = html(); }, 0);
     });
   });
@@ -4040,10 +4113,13 @@ function dbMenu(dbId) {
   items.push([d.lock ? 'Unlock the database' : 'Lock the database', () => saveDb(dbId, { lock: !d.lock })], ['Save this view as a CSV file', () => exportDb(dbId)]);
   if (mine) items.push(['Change the icon', () => dbIcon(dbId)], ['Make a copy (with its entries)', () => copyDb(dbId)], ['Delete the database', () => {
     const n = dbItems(dbId).length;
-    confirmSheet('Delete “' + dbName(dbId) + '”?', 'Its ' + plural(n, 'entry', 'entries') + ' and their pages are deleted too. Relations pointing to it stop working.', [{ label: 'Delete', cls: 'warn', fn: () => {
-      for (const e of [...S.entries.values()].filter(e => e.db === dbId)) Store.delEntry(e.id);
-      for (const id of allDbIds()) if (id !== dbId) { const od = dbDef(id); if (od.props.some(p => p.type === 'relation' && p.target === dbId)) stripProps(id, od.props.filter(p => p.type === 'relation' && p.target === dbId).map(p => p.id)); }
-      Store.delDb(dbId); toast('Database deleted.'); location.hash = '#dbs';
+    confirmSheet('Delete “' + dbName(dbId) + '”?', 'It goes to the Trash with its ' + plural(n, 'entry', 'entries') + ' and their pages. Relations pointing to it stop working until you restore it.', [{ label: 'Delete', cls: 'warn', fn: () => {
+      const ents = [...S.entries.values()].filter(e => e.db === dbId), refs = [];
+      const items = [['dbs', S.dbs.get(dbId)], ...ents.map(e => ['entries', e])];
+      for (const e of ents) Store.delEntry(e.id);
+      for (const id of allDbIds()) if (id !== dbId) { const od = dbDef(id); const rel = od.props.filter(p => p.type === 'relation' && p.target === dbId); if (rel.length) { if (S.dbs.has(id)) refs.push({ k: 'dbs', id, f: 'props', add: [], props: rel }); stripProps(id, rel.map(p => p.id)); } }
+      const tid = toTrash('database', dbName(dbId) + (ents.length ? ' (with ' + plural(ents.length, 'entry', 'entries') + ')' : ''), items, refs);
+      Store.delDb(dbId); trashToast(tid, 'Database moved to the Trash.'); location.hash = '#dbs';
     } }]);
   }, 'warn']);
   menuSheet(dbName(dbId), items);
@@ -5602,9 +5678,9 @@ function taskMenu(id) {
   if (open) items.push(['Make a copy', () => askCopyTask(id)]);
   if (open) items.push(['Edit in a window', () => editTask(id)]);
   items.push(['Delete', () => {
-    if (!open) { confirmSheet('Delete “' + t.title + '”?', 'It’s a finished task. Time tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => Store.delDone(id) }]); return; }
+    if (!open) { confirmSheet('Delete “' + t.title + '”?', 'It’s a finished task; it goes to the Trash. Time tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => deleteDone(id) }]); return; }
     const n = T.descendants(id, taskKids()).size;
-    confirmSheet('Delete “' + t.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' are deleted too. ' : '') + 'Time already tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => deleteTask(id) }]);
+    confirmSheet('Delete “' + t.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' go with it. ' : '') + 'It goes to the Trash; time already tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => trashToast(deleteTask(id), '“' + t.title + '” moved to the Trash.') }]);
   }, 'warn']);
   menuSheet(t.title, items);
 }
@@ -5646,13 +5722,13 @@ function entryMenu(id) {
       ['New entry from this template', () => { const n = newEntry(e.db, '', { tpl: id }); openPage(n.id); }],
       ['Make a copy', () => { const c = copyEntry(e, { title: copyName(e.title || 'Template') }); toast('Copy made.', 'Undo', () => Store.delEntry(c.id)); }],
       ['Open the database', () => openDb(e.db)],
-      ['Delete the template', () => { const back = { ...e }; Store.delEntry(id); if (def) saveDb(e.db, { defTpl: '' }); pageBack(); toast('Template deleted.', 'Undo', () => Store.putEntry(back)); }, 'warn']]);
+      ['Delete the template', () => { const tid = toTrash('template', e.title || 'Untitled template', [['entries', e]]); Store.delEntry(id); if (def) saveDb(e.db, { defTpl: '' }); pageBack(); trashToast(tid, 'Template moved to the Trash.'); }, 'warn']]);
     return;
   }
   menuSheet(e.title || 'Untitled', [
     ['Make a copy', () => { const c = T.entry({ ...e, id: T.uid('e'), title: copyName(e.title || 'Untitled'), created: now(), updated: now(), ord: { ...(e.ord || {}), '#db': okey(e, '#db') + 0.5 } }); Store.putEntry(c); toast('Copy made: “' + c.title + '”.', 'Undo', () => Store.delEntry(c.id)); }],
     ['Open the database', () => openDb(e.db)],
-    ['Delete', () => confirmSheet('Delete “' + (e.title || 'Untitled') + '”?', 'Its page goes too.', [{ label: 'Delete', cls: 'warn', fn: () => { const back = { ...e }; Store.delEntry(id); toast('Deleted.', 'Undo', () => Store.putEntry(back)); } }]), 'warn']]);
+    ['Delete', () => confirmSheet('Delete “' + (e.title || 'Untitled') + '”?', 'It goes to the Trash with its page.', [{ label: 'Delete', cls: 'warn', fn: () => { const tid = toTrash('entry', e.title || 'Untitled', [['entries', e]]); Store.delEntry(id); trashToast(tid, 'Moved to the Trash.'); } }]), 'warn']]);
 }
 dragWire($('pg')); dragWire($('dbv'));
 $('pg').addEventListener('click', e => {
@@ -5735,6 +5811,8 @@ function draw() {
   else if (ui.view === 'notes') drawNotes();
   else if (ui.view === 'history') drawHist();
   else if (ui.view === 'totals') drawTotals();
+  else if (ui.view === 'completed') drawCompleted();
+  else if (ui.view === 'trash') drawTrash();
   else if (ui.view === 'page') { drawPage(); if (document.body.classList.contains('peek') && dbState.id) drawDb(); }
   else if (ui.view === 'dbs') drawDbs();
   else if (ui.view === 'db') drawDb();
@@ -5920,10 +5998,11 @@ function bulkActs(w) {
     const kidsOut = nodes().filter(x => parentsOf(x).some(p => ids.has(p)) && !ids.has(x.id)).length;
     const extra = kidsOut ? ' What’s inside them (' + kidsOut + ') moves up one level.' : '';
     const done = () => { ui.asel.clear(); };
-    if (ses) confirmSheet('Delete ' + what + '?', 'They have ' + plural(ses, 'session') + ', and deleting them deletes those too. Archiving hides them and keeps their history.' + extra,
-      [{ label: 'Delete with their sessions', cls: 'warn', fn: () => { for (const a of list) deleteNode(a.id, true); done(); toast(what + ' deleted.'); } },
+    const go = withSes => { const tid = trashMany(list.every(isGroup) ? 'groups' : 'activities', list.map(a => a.name).slice(0, 4).join(', ') + (list.length > 4 ? '…' : ''), () => { for (const a of list) deleteNode(a.id, withSes); }); done(); trashToast(tid, what + ' moved to the Trash.'); };
+    if (ses) confirmSheet('Delete ' + what + '?', 'They have ' + plural(ses, 'session') + '; those go to the Trash with them. Archiving hides them and keeps their history.' + extra,
+      [{ label: 'Delete with their sessions', cls: 'warn', fn: () => go(true) },
        { label: 'Archive instead', cls: 'pri', fn: () => { for (const a of list) putNode({ ...a, arch: true }); toast(what + ' archived.'); } }]);
-    else confirmSheet('Delete ' + what + '?', 'They have no sessions.' + extra, [{ label: 'Delete', cls: 'warn', fn: () => { for (const a of list) deleteNode(a.id, false); done(); toast(what + ' deleted.'); } }]);
+    else confirmSheet('Delete ' + what + '?', 'They go to the Trash, where you can restore them.' + extra, [{ label: 'Delete', cls: 'warn', fn: () => go(false) }]);
   }
 }
 function bulkTasks(w) {
@@ -5970,11 +6049,10 @@ function bulkTasks(w) {
     });
   } else if (w === 'del') {
     const all = withSubs(), subs = all.length - n;
-    confirmSheet('Delete ' + what + '?', (subs ? 'Their subtasks (' + subs + ') are deleted too. ' : '') + 'You can undo it right after.', [{ label: 'Delete', cls: 'warn', fn: () => {
-      const before = all.map(t => ({ ...t }));
-      for (const t of list) deleteTask(t.id);
+    confirmSheet('Delete ' + what + '?', (subs ? 'Their subtasks (' + subs + ') go with them. ' : '') + 'They go to the Trash, where you can restore them.', [{ label: 'Delete', cls: 'warn', fn: () => {
+      const tid = trashMany('tasks', list.map(t => t.title).slice(0, 4).join(', ') + (list.length > 4 ? '…' : '') + ' (' + plural(all.length, 'task') + ')', () => { for (const t of list) deleteTask(t.id); });
       ui.ksel.clear();
-      toast('Deleted ' + plural(before.length, 'task') + '.', 'Undo', () => { for (const t of before) putTask(t); toast('Tasks restored.'); });
+      trashToast(tid, plural(all.length, 'task') + ' moved to the Trash.');
     } }]);
   }
 }
@@ -6175,6 +6253,109 @@ function drawNotes() {
   fillImages($('nlist'));
 }
 
+/* ---------- Completed (2.17): ticked tasks and finished projects ---------- */
+function dayHead(ms) {
+  const d = T.dayStart(ms), t = T.dayStart(now());
+  return d === t ? 'Today' : d === T.addDays(t, -1) ? 'Yesterday' : dayTitle(ms);
+}
+function reopenDone(id) {
+  const t = S.done.get(id); if (!t) return;
+  untick(id);
+  toast('Back in your open tasks: ' + t.title, 'Undo', () => { if (S.tasks.has(id)) { Store.delTask(id); Store.putDone(t); } });
+}
+function reopenProject(id) {
+  const n = S.nodes.get(id); if (!n || !n.finished) return;
+  const was = n.finished;
+  putNode({ ...n, finished: null });
+  toast('“' + n.name + '” is open again.', 'Undo', () => { const x = S.nodes.get(id); if (x) putNode({ ...x, finished: was }); });
+}
+function drawCompleted() {
+  const qi = $('cq'); if (document.activeElement !== qi && qi.value !== ui.cq) qi.value = ui.cq;
+  const k = ['all', 'tasks', 'projects'].includes(ui.ck) ? ui.ck : 'all';
+  for (const b of document.querySelectorAll('#cKinds [data-ck]')) b.setAttribute('aria-pressed', String(b.dataset.ck === k));
+  const q = ui.cq.trim().toLowerCase(), tt = taskTime();
+  const where = x => { const a = actsOf(x).filter(y => S.nodes.has(y)); return a.length ? a.map(y => path(y).join(' › ')).join(' · ') : ''; };
+  let items = [];
+  if (k !== 'projects') for (const t of S.done.values()) items.push({ p: false, at: t.done, x: t, name: t.title, sub: where(t) });
+  if (k !== 'tasks') for (const n of S.nodes.values()) if (isProject(n) && n.finished) items.push({ p: true, at: n.finished, x: n, name: n.name, sub: path(n.id).slice(0, -1).join(' › ') });
+  if (q) items = items.filter(i => (i.name + '\n' + i.sub).toLowerCase().includes(q));
+  items.sort((a, b) => b.at - a.at);
+  const nt = items.filter(i => !i.p).length, np = items.length - nt;
+  $('cSum').textContent = !S.ready || !items.length ? '' : [nt ? plural(nt, 'task') : '', np ? plural(np, 'project') : ''].filter(Boolean).join(' and ') + (q ? ' match.' : ' finished.');
+  if (!items.length) { $('clist').innerHTML = '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'Nothing finished matches “' + esc(ui.cq.trim()) + '”.' : k === 'projects' ? 'No finished projects yet. Mark a project as finished and it lands here.' : 'Nothing finished yet. Tick a task, or mark a project as finished, and it lands here.') + '</p>'; return; }
+  let html = '', day = null;
+  const dots = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>';
+  for (const i of items.slice(0, ui.cN)) {
+    const d = T.dayStart(i.at);
+    if (d !== day) { day = d; const n = items.filter(j => T.dayStart(j.at) === d).length; html += '<div class="sec">' + esc(dayHead(i.at)) + ' <span>' + n + '</span></div>'; }
+    const x = i.x, id = esc(x.id);
+    if (i.p) html += '<div class="task done crow proj" data-id="' + id + '"><button type="button" class="tick" data-c="reopenp" aria-label="Reopen “' + esc(x.name) + '”"><i></i></button>' +
+      '<button type="button" class="tb" data-c="open"><span class="tt"><span class="ckind">Project</span>' + esc(x.name) + listNo(x) + '</span><span class="tm">Finished at ' + esc(hm(i.at)) + (i.sub ? ' · ' + esc(i.sub) : '') + '</span></button>' +
+      '<button type="button" class="cmore" data-c="menu" aria-label="More for “' + esc(x.name) + '”">' + dots + '</button></div>';
+    else html += '<div class="task done crow" data-id="' + id + '"><button type="button" class="tick" data-c="reopen" aria-label="Mark “' + esc(x.title) + '” as not done"><i></i></button>' +
+      '<button type="button" class="tb" data-c="open"><span class="tt">' + esc(x.title) + listNo(x) + '</span><span class="tm">Done at ' + esc(hm(i.at)) + (i.sub ? ' · ' + esc(i.sub) : '') + (tt.get(x.id) ? ' · ⏱ ' + T.fmtDur(tt.get(x.id)) : '') + '</span></button>' +
+      '<button type="button" class="cmore" data-c="menu" aria-label="More for “' + esc(x.title) + '”">' + dots + '</button></div>';
+  }
+  if (items.length > ui.cN) html += '<button type="button" class="btn" data-c="more" style="margin-top:12px">Show more</button>';
+  $('clist').innerHTML = html;
+}
+
+/* ---------- the Trash view ---------- */
+const TRASH_WHAT = { task: 'Task', tasks: 'Tasks', group: 'Group', groups: 'Groups', project: 'Project', activity: 'Activity', activities: 'Activities', note: 'Note', session: 'Session',
+  records: 'Records', tag: 'Tag', database: 'Database', entry: 'Entry', entries: 'Entries', template: 'Template' };
+const TRASH_KIND_NAME = { nodes: ['item', 'items'], tasks: ['task', 'tasks'], done: ['finished task', 'finished tasks'], notes: ['note', 'notes'], sessions: ['session', 'sessions'], tags: ['tag', 'tags'], dbs: ['database', 'databases'], entries: ['entry', 'entries'] };
+function trashIcon(what) {
+  const p = /^task/.test(what) ? '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.3 12.3l2.6 2.6 4.8-5.6"/>'
+    : /^(group|project)/.test(what) ? '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'
+    : /^activit/.test(what) ? '<circle cx="12" cy="12" r="8.5"/><path d="M10.2 8.6v6.8l5.4-3.4z"/>'
+    : what === 'note' ? '<path d="M7 3.5h6.8l4.7 4.7V19a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M13.5 3.8v4.7h4.7"/>'
+    : what === 'session' || what === 'records' ? '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'
+    : what === 'tag' ? '<path d="M3.8 12.2V4.8a1 1 0 0 1 1-1h7.4l8 8-8.4 8.4z"/><circle cx="8.3" cy="8.3" r="1.4"/>'
+    : '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/>';
+  return '<svg viewBox="0 0 24 24" aria-hidden="true">' + p + '</svg>';
+}
+function trashCounts(t) {
+  const c = {};
+  for (const i of t.items) { const k = i.k === 'nodes' ? (i.v.kind === 'group' ? (i.v.nature === 'project' ? 'project' : 'group') : 'activity') : i.k; c[k] = (c[k] || 0) + 1; }
+  const names = { group: ['group', 'groups'], project: ['project', 'projects'], activity: ['activity', 'activities'], ...TRASH_KIND_NAME };
+  return Object.entries(c).map(([k, n]) => n + ' ' + (names[k] || [k, k])[n === 1 ? 0 : 1]);
+}
+function drawTrash() {
+  const qi = $('xq'); if (document.activeElement !== qi && qi.value !== ui.xq) qi.value = ui.xq;
+  const q = ui.xq.trim().toLowerCase();
+  let list = [...S.trash.values()].sort((a, b) => b.at - a.at);
+  $('xEmpty').disabled = !list.length;
+  if (q) list = list.filter(t => (t.label + '\n' + (TRASH_WHAT[t.what] || '') + '\n' + t.items.map(i => i.v.title || i.v.name || '').join('\n')).toLowerCase().includes(q));
+  if (!list.length) { $('xlist').innerHTML = '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'Nothing in the Trash matches “' + esc(ui.xq.trim()) + '”.' : 'The Trash is empty. What you delete waits here, so you can bring it back.') + '</p>'; return; }
+  const bin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2a1.5 1.5 0 0 0 1.5 1.3h6.2a1.5 1.5 0 0 0 1.5-1.3L17.5 7"/><path d="M10 10.5v6.5M14 10.5v6.5"/></svg>';
+  let html = '', day = null;
+  for (const t of list) {
+    const d = T.dayStart(t.at);
+    if (d !== day) { day = d; html += '<div class="sec">' + esc(dayHead(t.at)) + ' <span>' + list.filter(j => T.dayStart(j.at) === d).length + '</span></div>'; }
+    const cnt = t.items.length > 1 ? ' · ' + trashCounts(t).join(', ') : '';
+    html += '<div class="xrow" data-id="' + esc(t.id) + '"><span class="xico">' + trashIcon(t.what) + '</span>' +
+      '<button type="button" class="xtx linkish" data-x="what" style="border:0;background:none;padding:0;text-align:start;color:inherit"><b>' + esc(t.label || 'Untitled') + '</b><small>' + esc((TRASH_WHAT[t.what] || 'Item') + ' · deleted at ' + hm(t.at) + cnt) + '</small></button>' +
+      '<button type="button" class="btn xres" data-x="restore">Restore</button>' +
+      '<button type="button" class="xdel" data-x="forget" aria-label="Delete “' + esc(t.label || 'this') + '” forever" title="Delete forever">' + bin + '</button></div>';
+  }
+  $('xlist').innerHTML = html;
+}
+// what a Trash entry holds, before you restore it
+function trashSheet(id) {
+  const t = S.trash.get(id); if (!t) return;
+  const order = ['dbs', 'nodes', 'tasks', 'done', 'notes', 'entries', 'tags', 'sessions'];
+  const rows = [...t.items].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k)).slice(0, 60).map(i => {
+    const v = i.v, name = i.k === 'sessions' ? path(v.a).join(' › ') + ', ' + shortDay(v.s) + ' ' + hm(v.s) + ' – ' + hm(v.e) : (v.title || v.name || 'Untitled');
+    return '<li>' + esc(name) + (v.no ? ' <span class="hint">#' + v.no + '</span>' : '') + '</li>';
+  }).join('');
+  openSheet('<h3 id="sheetTitle">' + esc(t.label || 'In the Trash') + '</h3><p class="hint" style="margin-top:-6px">' + esc((TRASH_WHAT[t.what] || 'Item') + ' · deleted ' + dayTitle(t.at) + ' at ' + hm(t.at)) + '</p>' +
+    '<p style="margin:10px 0 4px">' + esc(trashCounts(t).join(', ')) + '</p><ul class="xitems">' + rows + (t.items.length > 60 ? '<li class="hint">and ' + (t.items.length - 60) + ' more</li>' : '') + '</ul>' +
+    '<div class="btns"><button type="button" class="btn warn left" id="xsForget">Delete forever</button><button type="button" class="btn" data-x>Close</button><button type="button" class="btn pri" id="xsBack">Restore</button></div>', sh => {
+    sh.querySelector('#xsBack').addEventListener('click', () => { closeSheet(); restoreTrash(id); });
+    sh.querySelector('#xsForget').addEventListener('click', () => confirmSheet('Delete forever?', '“' + (t.label || 'This') + '” can’t be restored after this.', [{ label: 'Delete forever', cls: 'warn', fn: () => { forgetTrash([id]); toast('Deleted forever.'); } }]));
+  });
+}
+
 // Records: every session (of an activity, or of a task with a timer), and every task ticked off without a timer.
 function records() {
   const out = [], withSes = new Set();
@@ -6276,7 +6457,7 @@ function doneSheet(id) {
     });
     show();
     sh.querySelector('#dUn').addEventListener('click', () => { onCloseFn = null; closeSheet(); untick(id); toast('Back in your tasks: ' + t.title, 'Undo', () => tick(id)); });
-    sh.querySelector('#dDel').addEventListener('click', () => confirmSheet('Delete this task?', '“' + t.title + '” is removed from your records.', [{ label: 'Delete', cls: 'warn', fn: () => { Store.delDone(id); toast('Task deleted.', 'Undo', () => Store.putDone(t)); } }]));
+    sh.querySelector('#dDel').addEventListener('click', () => confirmSheet('Delete this task?', '“' + t.title + '” leaves your records and goes to the Trash.', [{ label: 'Delete', cls: 'warn', fn: () => deleteDone(id) }]));
   }, { noFocus: true });
 }
 
@@ -6336,12 +6517,12 @@ function bulkTags() {
 }
 function bulkDelete() {
   const { ses, done } = selItems(), n = ses.length + done.length; if (!n) return;
-  confirmSheet('Delete ' + plural(n, 'record') + '?', 'You can undo it right after.', [{ label: 'Delete', cls: 'warn', fn: () => {
-    const bs = ses.map(r => ({ ...r })), bd = done.map(t => ({ ...t }));
+  confirmSheet('Delete ' + plural(n, 'record') + '?', 'They go to the Trash, where you can restore them.', [{ label: 'Delete', cls: 'warn', fn: () => {
+    const tid = toTrash(n > 1 ? 'records' : ses.length ? 'session' : 'task', plural(n, 'record'), [...ses.map(r => ['sessions', r]), ...done.map(t => ['done', t])]);
     for (const r of ses) Store.delSession(r.id);
     for (const t of done) Store.delDone(t.id);
     ui.sel.clear(); ui.selLast = null;
-    toast('Deleted ' + plural(n, 'record') + '.', 'Undo', () => { for (const r of bs) Store.putSession(r); for (const t of bd) Store.putDone(t); toast('Records restored.'); });
+    trashToast(tid, plural(n, 'record') + ' moved to the Trash.');
   } }]);
 }
 
@@ -6480,6 +6661,7 @@ function repItems(C, scope, recs) {
 }
 const repName = (C, key) => !key ? 'Everything' : key.startsWith('k:') ? ((C.taskOf(key.slice(2)) || {}).title || 'Deleted task') : (S.nodes.get(key) || {}).name || 'Deleted item';
 function repScope(C) {
+  if (!S.ready) return ''; // still loading: keep where you were
   const st = Array.isArray(ui.rscope) ? ui.rscope : [];
   let i = 0;
   for (; i < st.length; i++) { const k = st[i]; if (typeof k !== 'string' || (k.startsWith('k:') ? !C.taskOf(k.slice(2)) : !S.nodes.has(k))) break; }
@@ -7013,6 +7195,34 @@ $('tlist').addEventListener('click', taskClicks);
 $('tdone').addEventListener('click', taskClicks);
 
 $('nq').addEventListener('input', e => { ui.nq = e.target.value; render(); });
+$('cq').addEventListener('input', e => { ui.cq = e.target.value; ui.cN = 150; render(); });
+$('xq').addEventListener('input', e => { ui.xq = e.target.value; render(); });
+$('cKinds').addEventListener('click', e => { const b = e.target.closest('[data-ck]'); if (!b) return; ui.ck = b.dataset.ck; ui.cN = 150; saveUI(); render(); });
+$('clist').addEventListener('click', e => {
+  const b = e.target.closest('[data-c]'); if (!b) return;
+  const row = b.closest('[data-id]'), id = row && row.dataset.id, c = b.dataset.c;
+  if (c === 'more') { ui.cN += 150; render(); return; }
+  if (!id) return;
+  const t = S.done.get(id), n = S.nodes.get(id);
+  if (c === 'open') { if (pageItem(id)) openPage(id); }
+  else if (c === 'reopen' && t) reopenDone(id);
+  else if (c === 'reopenp' && n) reopenProject(id);
+  else if (c === 'menu') {
+    if (t) menuSheet(t.title, [['Open its page', () => openPage(id)], ['Details and time', () => doneSheet(id)], ['Back to my open tasks', () => reopenDone(id)], ['Delete', () => deleteDone(id), 'warn']]);
+    else if (n) menuSheet(n.name, [['Open its page', () => openPage(id)], ['Reopen the project', () => reopenProject(id)], ['Delete', () => askDeleteNode(id), 'warn']]);
+  }
+});
+$('xlist').addEventListener('click', e => {
+  const b = e.target.closest('[data-x]'); if (!b) return;
+  const row = b.closest('[data-id]'), t = row && S.trash.get(row.dataset.id); if (!t) return;
+  if (b.dataset.x === 'restore') restoreTrash(t.id);
+  else if (b.dataset.x === 'forget') confirmSheet('Delete forever?', '“' + (t.label || 'This') + '” can’t be restored after this.', [{ label: 'Delete forever', cls: 'warn', fn: () => { forgetTrash([t.id]); toast('Deleted forever.'); } }]);
+  else if (b.dataset.x === 'what') trashSheet(t.id);
+});
+$('xEmpty').addEventListener('click', () => {
+  const n = S.trash.size; if (!n) return;
+  confirmSheet('Empty the Trash?', plural(n, 'thing') + ' will be deleted forever, on every device. This can’t be undone.', [{ label: 'Delete forever', cls: 'warn', fn: () => { forgetTrash([...S.trash.keys()]); toast('The Trash is empty.'); } }]);
+});
 $('addNote').addEventListener('click', () => openNote(null, null));
 
 $('hAct').addEventListener('change', e => { ui.hAct = e.target.value; ui.hDays = 14; saveUI(); render(); });
@@ -7212,7 +7422,7 @@ try {
 } catch (e) { /* keep icons as they are */ }
 
 /* ---------- routing and start ---------- */
-const VIEWS = ['groups', 'track', 'tasks', 'history', 'notes', 'dbs', 'totals', 'data'];
+const VIEWS = ['groups', 'track', 'tasks', 'history', 'notes', 'dbs', 'totals', 'completed', 'trash', 'data'];
 let routed = false;
 function route() {
   const h = location.hash.slice(1), start = look().start;
@@ -7266,35 +7476,138 @@ function route() {
 addEventListener('hashchange', route);
 
 /* ---------- appearance (Data → Appearance; kept on this device) ---------- */
-const LOOK0 = { mode: 'auto', theme: 'default', accent: '#2383e2', font: 'default', size: 'm', density: 'cozy', icons: 'soft', width: 'normal', nav: 'side', pnav: 'top', hide: [], start: 'last' };
+const LOOK0 = { mode: 'auto', theme: 'default', accent: '#2383e2', font: 'default', size: 'm', density: 'cozy', icons: 'soft', width: 'normal', nav: 'side', pnav: 'top', hide: [], start: 'last',
+  bg: 'none', scene: 'bluehour', blur: 0, fade: 0, glass: null, side: 'plain', pic: false, picSw: [] };
 const ACCENTS = [['#2383e2', 'Blue'], ['#0a6aa1', 'Sea'], ['#0f7b6c', 'Teal'], ['#448361', 'Green'], ['#9065b0', 'Purple'], ['#c14c8a', 'Pink'],
   ['#d44c47', 'Red'], ['#e0603a', 'Coral'], ['#d9730d', 'Orange'], ['#9f6b53', 'Brown'], ['#55534e', 'Graphite']];
 const THEMES = [['default', 'Default', '#ffffff,#191919', '#f7f7f5,#202020', '#37352f,#e6e5e3'], ['warm', 'Warm', '#fbf9f5,#1c1a17', '#f3efe7,#23201c', '#3d3731,#ece6dc'],
   ['sea', 'Sea', '#f8fbfd,#0b141c', '#e8f1f7,#0f1d29', '#0b1a24,#e6f0f6'], ['rose', 'Rose', '#fffafa,#1b1517', '#faedf0,#241b1e', '#3b2e32,#f1e4e7'],
-  ['forest', 'Forest', '#f9fbf8,#121814', '#ebf2e8,#18201a', '#26332a,#e2ece4'], ['lavender', 'Lavender', '#fbfaff,#16141d', '#efedfa,#1d1a28', '#2f2b3d,#e8e5f3']];
-const look = () => { const L = { ...LOOK0, ...(ui.look || {}) }; if (!Array.isArray(L.hide)) L.hide = []; return L; };
+  ['forest', 'Forest', '#f9fbf8,#121814', '#ebf2e8,#18201a', '#26332a,#e2ece4'], ['lavender', 'Lavender', '#fbfaff,#16141d', '#efedfa,#1d1a28', '#2f2b3d,#e8e5f3'],
+  ['sky', 'Sky', '#f7fbff,#0c1520', '#e6f1fc,#111d2b', '#10253a,#e3eef9'], ['mint', 'Mint', '#f7fcfa,#0f1816', '#e3f4ee,#14201d', '#183229,#e0f0ea'],
+  ['peach', 'Peach', '#fffaf6,#1c1613', '#fdebdf,#251c18', '#3e2c24,#f2e6df'], ['sand', 'Sand', '#fbf8f1,#1a1814', '#f1e9d8,#221f19', '#3a3426,#ebe4d5'],
+  ['slate', 'Slate', '#f8f9fb,#121417', '#e9ecf1,#181b20', '#1f2630,#e3e7ed'], ['grape', 'Grape', '#fdf9fe,#18121b', '#f3e8f7,#211826', '#352840,#efe4f4']];
+// scenes drawn in CSS (.scn-…): [id, name, the mode that reads best on it, its accent colour, a colour theme that suits it]
+const SCENES = [['bluehour', 'Blue hour', 'dark', '#6a7fdb', 'sky'], ['sunrise', 'Sunrise', 'light', '#e0603a', 'peach'], ['santorini', 'Santorini', 'light', '#1f6fb8', 'sky'],
+  ['tropical', 'Tropical sea', 'light', '#0b8fa3', 'mint'], ['storm', 'Storm', 'dark', '#6f8fc0', 'slate'], ['pool', 'Pool party', 'light', '#d63f86', 'sky'],
+  ['aurora', 'Aurora', 'dark', '#14a08a', 'mint'], ['dunes', 'Dunes', 'light', '#c26a2b', 'sand'], ['night', 'Starry night', 'dark', '#4a7fe0', 'sea']];
+const look = () => {
+  const L = { ...LOOK0, ...(ui.look || {}) };
+  if (!Array.isArray(L.hide)) L.hide = [];
+  if (!Array.isArray(L.picSw)) L.picSw = [];
+  if (!['none', 'scene', 'pic'].includes(L.bg)) L.bg = 'none';
+  if (!SCENES.some(x => x[0] === L.scene)) L.scene = LOOK0.scene;
+  const n = (v, a, b, d) => Number.isFinite(+v) ? Math.min(b, Math.max(a, +v)) : d;
+  // on a phone the panel covers the whole width, so by default it lets more of the background through
+  L.blur = n(L.blur, 0, 30, 0); L.fade = n(L.fade, 0, 85, 0); L.glass = n(ui.look && ui.look.glass != null ? ui.look.glass : innerWidth < 900 ? 30 : 14, 0, 60, 14);
+  return L;
+};
+/* colour helpers for the custom accent and the picture's colours */
+function hexHSL(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(T.safeColor(hex).slice(i, i + 2), 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0, s = 0;
+  if (d) { s = d / (1 - Math.abs(2 * l - 1)); h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h = (h * 60 + 360) % 360; }
+  return [h, s, l];
+}
+function hslHex(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return '#' + [r, g, b].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
+}
+/* your own picture: kept on this device only, in its own little database (it never goes to GitHub) */
+function lookDB() {
+  return new Promise((res, rej) => { const r = indexedDB.open('time-tree-look', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function lookPicGet() {
+  try { const d = await lookDB(); return await new Promise(res => { const q = d.transaction('kv').objectStore('kv').get('pic'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; }
+}
+async function lookPicPut(blob) {
+  const d = await lookDB();
+  await new Promise((res, rej) => { const tx = d.transaction('kv', 'readwrite'); if (blob) tx.objectStore('kv').put(blob, 'pic'); else tx.objectStore('kv').delete('pic'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+}
+let lookPicURL = null, lookPicLoaded = false;
+async function loadLookPic() {
+  const b = await lookPicGet();
+  if (lookPicURL) URL.revokeObjectURL(lookPicURL);
+  lookPicURL = b ? URL.createObjectURL(b) : null; lookPicLoaded = true;
+  document.documentElement.style.setProperty('--lkpic', lookPicURL ? 'url("' + lookPicURL + '")' : 'none');
+  applyLook();
+}
+// shrinks the picture (at most 2400 px wide or high), and reads its colours: how dark it is, and a few vivid colours for the accent
+async function readPicture(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+  const sm = document.createElement('canvas'); sm.width = 64; sm.height = 64;
+  const g = sm.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, 64, 64);
+  const px = g.getImageData(0, 0, 64, 64).data;
+  const bins = Array.from({ length: 24 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+  let lum = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i], gg = px[i + 1], b = px[i + 2];
+    lum += (0.2126 * r + 0.7152 * gg + 0.0722 * b) / 255;
+    const [h, s, l] = hexHSL('#' + [r, gg, b].map(v => v.toString(16).padStart(2, '0')).join(''));
+    if (s < 0.22 || l < 0.12 || l > 0.9) continue;
+    const bin = bins[Math.floor(h / 15) % 24], w = s * (1 - Math.abs(l - 0.5));
+    bin.w += w; bin.r += r * w; bin.g += gg * w; bin.b += b * w;
+  }
+  const order = bins.map((x, i) => ({ ...x, i })).filter(x => x.w > 0).sort((a, b) => b.w - a.w), picked = [];
+  for (const x of order) { if (picked.length >= 6) break; if (picked.some(p => Math.min(Math.abs(p.i - x.i), 24 - Math.abs(p.i - x.i)) < 2)) continue; picked.push(x); }
+  const sw = picked.map(x => { const [h, s] = hexHSL('#' + [x.r, x.g, x.b].map(v => Math.round(v / x.w).toString(16).padStart(2, '0')).join('')); return hslHex(h, Math.min(0.85, Math.max(0.45, s)), 0.46); });
+  return { blob, dark: lum / (64 * 64) < 0.5, sw };
+}
 function applyLook() {
   const L = look(), d = document.documentElement;
+  const bg = L.bg === 'pic' && !lookPicURL && lookPicLoaded ? 'none' : L.bg;
   // "data-lk-…" so these never clash with buttons inside the app that carry data-mode and the like
-  for (const k of ['mode', 'theme', 'font', 'size', 'density', 'icons', 'width', 'nav', 'pnav']) { d.removeAttribute('data-' + k); d.setAttribute('data-lk-' + k, L[k]); }
+  for (const k of ['mode', 'theme', 'font', 'size', 'density', 'icons', 'width', 'nav', 'pnav', 'scene', 'side']) { d.removeAttribute('data-' + k); d.setAttribute('data-lk-' + k, L[k]); }
+  d.setAttribute('data-lk-bg', bg);
   d.style.setProperty('--accent', T.safeColor(L.accent));
+  d.style.setProperty('--lkblur', (L.bg === 'pic' ? L.blur : 0) + 'px');
+  d.style.setProperty('--lkfade', String(L.fade / 100));
+  d.style.setProperty('--lkglass', (100 - L.glass) + '%');
+  const lay = $('lkbg'); if (lay) lay.className = bg === 'scene' ? 'scn-' + L.scene : '';
   for (const a of document.querySelectorAll('.tabs a')) a.hidden = a.dataset.v !== 'data' && L.hide.includes(a.dataset.v);
   requestAnimationFrame(() => {
     const m = document.querySelector('meta[name=theme-color]');
-    if (m) m.content = getComputedStyle(document.body).backgroundColor;
+    if (m) m.content = getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)' ? getComputedStyle(d).backgroundColor : getComputedStyle(document.body).backgroundColor;
   });
 }
+function lookNow() { return { ...look(), picLoaded: !!lookPicURL }; } // the look as it is now (for checks)
 function setLook(k, v) { ui.look = { ...look(), [k]: v }; applyLook(); saveUI(); }
+function setLooks(o) { ui.look = { ...look(), ...o }; applyLook(); saveUI(); }
 function openLook() {
   const seg = (k, opts, cls) => '<div class="lseg' + (cls ? ' ' + cls : '') + '" role="group">' + opts.map(([v, label, style]) =>
     '<button type="button" data-lk="' + k + '" data-v="' + v + '"' + (style ? ' style="' + style + '"' : '') + '>' + label + '</button>').join('') + '</div>';
+  const range = (id, label, min, max, unit) => '<label class="lrange"><span>' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="1"><output id="' + id + 'O"></output></label>';
   const tabs = [...document.querySelectorAll('.tabs a')].map(a => [a.dataset.v, a.querySelector('span').textContent]);
+  let pane = look().bg === 'none' ? 'colour' : look().bg === 'scene' ? 'scene' : 'pic', custOpen = false;
   openSheet('<h3 id="sheetTitle">Appearance</h3><p class="hint" style="margin:-6px 0 16px">Changes show right away. They’re kept on this device, so your phone and computer can each look their own way.</p>' +
     '<div class="lk"><span class="lkl">Mode</span>' + seg('mode', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['black', 'Black']]) + '</div>' +
-    '<div class="lk"><span class="lkl">Theme</span><div class="lthemes">' + THEMES.map(([v, name, bg, side, ink]) =>
-      '<button type="button" data-lk="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div></div>' +
+    '<div class="lk"><span class="lkl">Theme</span>' +
+      '<div class="lseg lbgseg" role="tablist"><button type="button" role="tab" data-pane="colour">Colour</button><button type="button" role="tab" data-pane="scene">Scene</button><button type="button" role="tab" data-pane="pic">My picture</button></div>' +
+      '<div class="lpane" data-p="colour"><div class="lthemes">' + THEMES.map(([v, name, bg, side, ink]) =>
+        '<button type="button" data-lk="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div>' +
+        '<p class="hint" style="margin-top:8px">A plain background in these colours. A scene or your own picture uses them for the panels on top.</p></div>' +
+      '<div class="lpane" data-p="scene"><div class="lscenes">' + SCENES.map(([v, name]) =>
+        '<button type="button" data-scene="' + v + '"><span class="sv scn-' + v + '"></span><span>' + name + '</span></button>').join('') + '</div>' +
+        '<p class="hint" style="margin-top:8px">Picking a scene also picks the mode, accent and panel colours that suit it; change them after if you like.</p></div>' +
+      '<div class="lpane" data-p="pic"><div class="lpic"><div class="lpv" id="lkPv"></div>' +
+        '<div class="lpacts"><button type="button" class="btn" id="lkPick">Choose a picture</button><button type="button" class="btn" id="lkUse" hidden>Use it</button><button type="button" class="btn warn" id="lkDrop" hidden>Remove it</button></div>' +
+        '<input type="file" id="lkFile" accept="image/*" hidden>' +
+        range('lkBlur', 'Blur', 0, 30) + range('lkFade', 'Fade', 0, 85) +
+        '<div id="lkSwBox"><div class="lsub">Accent colours from your picture</div><div class="lsw" id="lkSw"></div></div>' +
+        '<p class="hint">The picture fills the back, behind see-through panels. It stays on this device and never goes to GitHub.</p></div></div>' +
+      '<div id="lkGlassBox" style="margin-top:12px">' + range('lkGlass', 'See-through', 0, 60) + '</div>' +
+    '</div>' +
     '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw">' + ACCENTS.map(([c, name]) =>
-      '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + name + '" title="' + name + '"></button>').join('') + '</div></div>' +
+      '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + name + '" title="' + name + '"></button>').join('') +
+      '<button type="button" class="lcust" id="lkCust" aria-expanded="false" aria-label="Your own colour" title="Your own colour"></button></div>' +
+      '<div class="lcol" id="lkCol" hidden>' + range('lkHue', 'Colour', 0, 359) + range('lkShade', 'Shade', 25, 70) + range('lkSat', 'Strength', 20, 100) +
+        '<label class="lhex"><i></i><span>Hex</span><input type="text" id="lkHex" maxlength="7" spellcheck="false" autocomplete="off"></label></div></div>' +
+    '<div class="lk"><span class="lkl">Sidebar</span>' + seg('side', [['plain', 'Plain'], ['tint', 'Tinted with the accent']]) + '</div>' +
     '<div class="lk"><span class="lkl">Font</span>' + seg('font', [['default', 'Aa<small>Default</small>', 'font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,sans-serif'],
       ['rounded', 'Aa<small>Rounded</small>', 'font-family:Figtree,sans-serif'], ['serif', 'Aa<small>Serif</small>', 'font-family:Georgia,ui-serif,serif'],
       ['mono', 'Aa<small>Mono</small>', 'font-family:ui-monospace,Consolas,monospace']], 'fonts') + '</div>' +
@@ -7310,25 +7623,83 @@ function openLook() {
     '<div class="lk"><label><span class="lkl">Open the app on</span><select id="lkStart"><option value="last">The last tab I used</option>' +
       tabs.map(([v, name]) => '<option value="' + v + '">' + esc(name) + '</option>').join('') + '</select></label></div>' +
     '<div class="btns"><button type="button" class="btn left" id="lkReset">Back to the default look</button><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
+    const q = x => sh.querySelector(x);
     const sync = () => {
       const L = look();
       for (const b of sh.querySelectorAll('[data-lk]')) b.setAttribute('aria-pressed', String(String(L[b.dataset.lk]).toLowerCase() === b.dataset.v.toLowerCase()));
+      for (const b of sh.querySelectorAll('[data-pane]')) { b.setAttribute('aria-selected', String(b.dataset.pane === pane)); b.setAttribute('aria-pressed', String(b.dataset.pane === pane)); }
+      for (const p of sh.querySelectorAll('.lpane')) p.hidden = p.dataset.p !== pane;
+      for (const b of sh.querySelectorAll('[data-scene]')) b.setAttribute('aria-pressed', String(L.bg === 'scene' && L.scene === b.dataset.scene));
+      if (pane === 'colour') for (const b of sh.querySelectorAll('[data-lk=theme]')) if (L.bg !== 'none') b.setAttribute('aria-pressed', String(b.dataset.v === L.theme));
+      q('#lkGlassBox').hidden = pane === 'colour';
+      const has = !!lookPicURL;
+      q('#lkPv').style.backgroundImage = has ? 'url("' + lookPicURL + '")' : '';
+      q('#lkPv').innerHTML = has ? '' : '<button type="button" id="lkPick2">Choose a picture from this device</button>';
+      q('#lkPick').textContent = has ? 'Change the picture' : 'Choose a picture';
+      q('#lkUse').hidden = !has || L.bg === 'pic';
+      q('#lkDrop').hidden = !has;
+      for (const id of ['lkBlur', 'lkFade']) q('#' + id).closest('.lrange').hidden = !has;
+      q('#lkSwBox').hidden = !has || !L.picSw.length;
+      q('#lkSw').innerHTML = L.picSw.map(c => '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + c + '" title="' + c + '" aria-pressed="' + (c.toLowerCase() === L.accent.toLowerCase()) + '"></button>').join('');
+      const put = (id, v, txt) => { const r = q('#' + id); if (document.activeElement !== r) r.value = v; q('#' + id + 'O').textContent = txt; };
+      put('lkBlur', L.blur, L.blur + ' px'); put('lkFade', L.fade, L.fade + '%'); put('lkGlass', L.glass, L.glass + '%');
+      const [h, s, l] = hexHSL(L.accent);
+      put('lkHue', Math.round(h), Math.round(h) + '°'); put('lkShade', Math.round(l * 100), Math.round(l * 100) + '%'); put('lkSat', Math.round(s * 100), Math.round(s * 100) + '%');
+      const sh2 = q('#lkShade'); sh2.classList.add('lshade'); q('#lkHue').classList.add('lhue');
+      sh2.style.setProperty('--sd0', hslHex(h, s, 0.25)); sh2.style.setProperty('--sd1', hslHex(h, s, 0.48)); sh2.style.setProperty('--sd2', hslHex(h, s, 0.7));
+      const st = q('#lkSat'); st.classList.add('lsat'); st.style.setProperty('--st0', hslHex(h, 0.2, l)); st.style.setProperty('--st1', hslHex(h, 1, l));
+      if (document.activeElement !== q('#lkHex')) q('#lkHex').value = L.accent;
+      q('#lkCol').hidden = !custOpen; q('#lkCust').setAttribute('aria-expanded', String(custOpen));
       for (const c of sh.querySelectorAll('[data-tab]')) if (c.dataset.tab !== 'data') c.checked = !L.hide.includes(c.dataset.tab);
       sh.querySelector('#lkStart').value = L.start;
     };
-    sh.addEventListener('click', e => { const b = e.target.closest('[data-lk]'); if (b) { setLook(b.dataset.lk, b.dataset.v); sync(); } });
+    const pickFile = () => q('#lkFile').click();
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('[data-lk],[data-pane],[data-scene],#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
+      if (b.dataset.lk) { if (b.dataset.lk === 'theme') setLooks({ theme: b.dataset.v, bg: pane === 'colour' ? 'none' : look().bg }); else setLook(b.dataset.lk, b.dataset.v); }
+      else if (b.dataset.pane) { pane = b.dataset.pane; if (pane === 'scene' && look().bg !== 'scene') { const sc = SCENES.find(x => x[0] === look().scene) || SCENES[0]; setLooks({ bg: 'scene', scene: sc[0], mode: sc[2], accent: sc[3], theme: sc[4] }); } else if (pane === 'pic' && lookPicURL) setLook('bg', 'pic'); }
+      else if (b.dataset.scene) { const sc = SCENES.find(x => x[0] === b.dataset.scene); setLooks({ bg: 'scene', scene: sc[0], mode: sc[2], accent: sc[3], theme: sc[4] }); }
+      else if (b.id === 'lkCust') custOpen = !custOpen;
+      else if (b.id === 'lkPick' || b.id === 'lkPick2') { pickFile(); return; }
+      else if (b.id === 'lkUse') setLook('bg', 'pic');
+      else if (b.id === 'lkDrop') { lookPicPut(null).then(loadLookPic).then(() => { setLooks({ bg: 'none', pic: false, picSw: [] }); pane = 'colour'; sync(); toast('Picture removed.'); }); return; }
+      sync();
+    });
+    q('#lkFile').addEventListener('change', async e => {
+      const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+      try {
+        toast('Reading your picture…');
+        const r = await readPicture(f);
+        await lookPicPut(r.blob); await loadLookPic();
+        const mode = look().mode === 'black' && r.dark ? 'black' : r.dark ? 'dark' : 'light';
+        setLooks({ bg: 'pic', pic: true, picSw: r.sw, mode, ...(r.sw[0] ? { accent: r.sw[0] } : {}) });
+        pane = 'pic'; sync();
+        toast('Your picture is the background. ' + (r.dark ? 'It’s dark, so the mode is Dark.' : 'It’s light, so the mode is Light.'));
+      } catch (err) { toast('That picture couldn’t be read. Try a JPEG or PNG.'); }
+    });
+    sh.addEventListener('input', e => {
+      const id = e.target.id, v = +e.target.value;
+      if (id === 'lkBlur') setLook('blur', v);
+      else if (id === 'lkFade') setLook('fade', v);
+      else if (id === 'lkGlass') setLook('glass', v);
+      else if (id === 'lkHue' || id === 'lkShade' || id === 'lkSat') setLook('accent', hslHex(+q('#lkHue').value, +q('#lkSat').value / 100, +q('#lkShade').value / 100));
+      else if (id === 'lkHex') { const m = /^#?([0-9a-f]{6})$/i.exec(e.target.value.trim()); if (m) setLook('accent', '#' + m[1].toLowerCase()); }
+      else return;
+      sync();
+    });
     sh.addEventListener('change', e => {
       const c = e.target.closest('[data-tab]');
       if (c) { const hide = new Set(look().hide); if (c.checked) hide.delete(c.dataset.tab); else hide.add(c.dataset.tab); setLook('hide', [...hide]); }
       if (e.target.id === 'lkStart') setLook('start', e.target.value);
     });
-    sh.querySelector('#lkReset').addEventListener('click', () => { ui.look = { ...LOOK0 }; applyLook(); saveUI(); sync(); toast('Back to the default look.'); });
+    sh.querySelector('#lkReset').addEventListener('click', () => { const keep = look(); ui.look = { ...LOOK0, pic: keep.pic, picSw: keep.picSw }; pane = 'colour'; custOpen = false; applyLook(); saveUI(); sync(); toast('Back to the default look. Your picture is still there if you want it again.'); });
     sync();
   }, { cls: 'lookm', noFocus: true });
 }
 $('lookBtn').addEventListener('click', openLook);
 $('lookOpen').addEventListener('click', openLook);
 applyLook();
+if (look().pic || look().bg === 'pic') loadLookPic(); else lookPicLoaded = true;
 setInterval(() => {
   for (const el of document.querySelectorAll('#now .run')) { const t = S.running.get(el.dataset.id); if (t) el.querySelector('.rt').textContent = T.fmtClock(now() - t.s); }
   for (const el of document.querySelectorAll('.play.on')) { const t = S.running.get(el.dataset.run); if (t) el.textContent = '■ ' + T.fmtClock(now() - t.s); }
