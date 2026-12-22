@@ -472,6 +472,23 @@
     return withLayout(x, e.layout);
   }
 
+  // a scene behind the app (2.18): its colours from the top of the screen to the bottom, and extras drawn on top
+  const SCENE_FX = ['sun', 'moon', 'stars', 'glow', 'clouds', 'flash', 'aurora', 'sea', 'sand', 'hills', 'ripples', 'ring', 'dome'];
+  function scene(x) {
+    const hex = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null;
+    const o = { id: safeId(x.id), name: str(x.name, 60).trim() || 'Scene', order: num(x.order) ?? 0 };
+    if (x.hidden) return { ...o, hidden: true };
+    o.mode = x.mode === 'dark' ? 'dark' : 'light';
+    o.accent = hex(x.accent) || '#2383e2';
+    o.theme = typeof x.theme === 'string' && /^[a-z]{2,20}$/.test(x.theme) ? x.theme : 'default';
+    o.dir = ['down', 'diag', 'radial'].includes(x.dir) ? x.dir : 'down';
+    o.stops = (Array.isArray(x.stops) ? x.stops : []).map(hex).filter(Boolean).slice(0, 6);
+    while (o.stops.length < 2) o.stops.push(o.stops[0] || '#a8c8ec');
+    const seen = new Set();
+    o.fx = (Array.isArray(x.fx) ? x.fx : []).filter(f => f && SCENE_FX.includes(f.t) && !seen.has(f.t) && seen.add(f.t)).map(f => ({ t: f.t, c: hex(f.c) || '#ffffff' }));
+    return o;
+  }
+
   // something you deleted, kept in the Trash until you restore it or delete it forever (2.17)
   const TRASH_KINDS = ['nodes', 'tasks', 'done', 'notes', 'sessions', 'tags', 'dbs', 'entries'];
   function trash(x) {
@@ -1004,6 +1021,6 @@
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
-    propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
+    propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, scene, SCENE_FX, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

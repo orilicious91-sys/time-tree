@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.17.0';
+const APP_VERSION = '2.18.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -358,6 +358,22 @@ function closeSheet() {
   if ($('modal').hidden && lastFocus && lastFocus.isConnected && lastFocus.focus) lastFocus.focus();
 }
 $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeSheet(); });
+/* ---------- the Enter key on phones (2.18) ----------
+   Android keyboards turn Enter into “Next” when another field follows: it jumps to that field and never sends Enter.
+   Giving each one-line field an Enter-key hint makes the key send Enter, so “press Enter” works as on a computer. */
+const ENTER_TYPES = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'number', 'password']);
+function enterHint(el) {
+  if (!el || el.tagName !== 'INPUT' || el.hasAttribute('enterkeyhint')) return;
+  const ty = (el.getAttribute('type') || '').toLowerCase();
+  if (ENTER_TYPES.has(ty)) el.setAttribute('enterkeyhint', ty === 'search' ? 'search' : 'done');
+}
+for (const ev of ['pointerdown', 'touchstart', 'focusin']) document.addEventListener(ev, e => enterHint(e.target), { capture: true, passive: true });
+// on a touch screen, Enter in a field that has nothing to do with it closes the keyboard, like Done
+document.addEventListener('keydown', e => {
+  const el = e.target;
+  if (e.key !== 'Enter' || e.defaultPrevented || !el || el.tagName !== 'INPUT' || el.form || !matchMedia('(pointer:coarse)').matches) return;
+  if (ENTER_TYPES.has((el.getAttribute('type') || '').toLowerCase())) el.blur();
+});
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (document.querySelector('.dtp')) return;
@@ -5802,6 +5818,7 @@ addEventListener('pagehide', pageFlush);
 let rq = 0;
 function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; draw(); }); }
 Store.on(render);
+Store.on(() => { if (S.ready) try { applyLook(); } catch (e) { /* still starting */ } });
 function draw() {
   if (drag) return; // dragEnd draws
   drawSync();
@@ -7486,16 +7503,12 @@ const THEMES = [['default', 'Default', '#ffffff,#191919', '#f7f7f5,#202020', '#3
   ['sky', 'Sky', '#f7fbff,#0c1520', '#e6f1fc,#111d2b', '#10253a,#e3eef9'], ['mint', 'Mint', '#f7fcfa,#0f1816', '#e3f4ee,#14201d', '#183229,#e0f0ea'],
   ['peach', 'Peach', '#fffaf6,#1c1613', '#fdebdf,#251c18', '#3e2c24,#f2e6df'], ['sand', 'Sand', '#fbf8f1,#1a1814', '#f1e9d8,#221f19', '#3a3426,#ebe4d5'],
   ['slate', 'Slate', '#f8f9fb,#121417', '#e9ecf1,#181b20', '#1f2630,#e3e7ed'], ['grape', 'Grape', '#fdf9fe,#18121b', '#f3e8f7,#211826', '#352840,#efe4f4']];
-// scenes drawn in CSS (.scn-…): [id, name, the mode that reads best on it, its accent colour, a colour theme that suits it]
-const SCENES = [['bluehour', 'Blue hour', 'dark', '#6a7fdb', 'sky'], ['sunrise', 'Sunrise', 'light', '#e0603a', 'peach'], ['santorini', 'Santorini', 'light', '#1f6fb8', 'sky'],
-  ['tropical', 'Tropical sea', 'light', '#0b8fa3', 'mint'], ['storm', 'Storm', 'dark', '#6f8fc0', 'slate'], ['pool', 'Pool party', 'light', '#d63f86', 'sky'],
-  ['aurora', 'Aurora', 'dark', '#14a08a', 'mint'], ['dunes', 'Dunes', 'light', '#c26a2b', 'sand'], ['night', 'Starry night', 'dark', '#4a7fe0', 'sea']];
 const look = () => {
   const L = { ...LOOK0, ...(ui.look || {}) };
   if (!Array.isArray(L.hide)) L.hide = [];
   if (!Array.isArray(L.picSw)) L.picSw = [];
   if (!['none', 'scene', 'pic'].includes(L.bg)) L.bg = 'none';
-  if (!SCENES.some(x => x[0] === L.scene)) L.scene = LOOK0.scene;
+  if (typeof L.scene !== 'string' || !L.scene) L.scene = LOOK0.scene;
   const n = (v, a, b, d) => Number.isFinite(+v) ? Math.min(b, Math.max(a, +v)) : d;
   // on a phone the panel covers the whole width, so by default it lets more of the background through
   L.blur = n(L.blur, 0, 30, 0); L.fade = n(L.fade, 0, 85, 0); L.glass = n(ui.look && ui.look.glass != null ? ui.look.glass : innerWidth < 900 ? 30 : 14, 0, 60, 14);
@@ -7558,9 +7571,189 @@ async function readPicture(file) {
   const sw = picked.map(x => { const [h, s] = hexHSL('#' + [x.r, x.g, x.b].map(v => Math.round(v / x.w).toString(16).padStart(2, '0')).join('')); return hslHex(h, Math.min(0.85, Math.max(0.45, s)), 0.46); });
   return { blob, dark: lum / (64 * 64) < 0.5, sw };
 }
+// the scenes that come with the app (2.18: you can edit, delete or add scenes; edits sync between your devices)
+const SCENE_BUILTIN = [
+  { id: 'bluehour', name: 'Blue hour', mode: 'dark', accent: '#6a7fdb', theme: 'sky', dir: 'down', stops: ['#09152e', '#122852', '#29467f', '#6668a8', '#c497b3'], fx: [{ t: 'stars', c: '#ffffff' }, { t: 'glow', c: '#ffb096' }] },
+  { id: 'sunrise', name: 'Sunrise', mode: 'light', accent: '#e0603a', theme: 'peach', dir: 'down', stops: ['#7ea6dc', '#b6c3e5', '#f1c6b9', '#f6a676', '#f5c58c', '#f2e0c0'], fx: [{ t: 'sun', c: '#ffe39c' }] },
+  { id: 'santorini', name: 'Santorini', mode: 'light', accent: '#1f6fb8', theme: 'sky', dir: 'down', stops: ['#e6f3fc', '#c4e2f7'], fx: [{ t: 'sea', c: '#3e93d3' }, { t: 'hills', c: '#ffffff' }, { t: 'dome', c: '#1f5fae' }] },
+  { id: 'tropical', name: 'Tropical sea', mode: 'light', accent: '#0b8fa3', theme: 'mint', dir: 'down', stops: ['#a8e6f3', '#5ad3e2', '#1db8cb', '#0b98b0', '#087f9a'], fx: [{ t: 'ripples', c: '#ffffff' }, { t: 'sand', c: '#f3e0b5' }] },
+  { id: 'storm', name: 'Storm', mode: 'dark', accent: '#6f8fc0', theme: 'slate', dir: 'down', stops: ['#191e27', '#2a313d', '#3a414d', '#1e232c'], fx: [{ t: 'clouds', c: '#8c96aa' }, { t: 'flash', c: '#c4d2ff' }] },
+  { id: 'pool', name: 'Pool party', mode: 'light', accent: '#d63f86', theme: 'sky', dir: 'diag', stops: ['#63e2f0', '#25c4e1', '#14a5d3'], fx: [{ t: 'ripples', c: '#ffffff' }, { t: 'ring', c: '#ff7fb5' }] },
+  { id: 'aurora', name: 'Aurora', mode: 'dark', accent: '#14a08a', theme: 'mint', dir: 'down', stops: ['#050f1d', '#0a1c2d', '#0d2234'], fx: [{ t: 'stars', c: '#ffffff' }, { t: 'aurora', c: '#3ce6aa' }] },
+  { id: 'dunes', name: 'Dunes', mode: 'light', accent: '#c26a2b', theme: 'sand', dir: 'down', stops: ['#f6e6cf', '#f3d3a8', '#eab880'], fx: [{ t: 'hills', c: '#c98a4f' }, { t: 'moon', c: '#fffaeb' }] },
+  { id: 'night', name: 'Starry night', mode: 'dark', accent: '#4a7fe0', theme: 'sea', dir: 'down', stops: ['#050a1a', '#0c1834', '#18294d'], fx: [{ t: 'stars', c: '#ffffff' }, { t: 'moon', c: '#fff8dc' }] }
+];
+const SCENE_FX_NAMES = { sun: 'Sun', moon: 'Moon', stars: 'Stars', glow: 'Glow', clouds: 'Clouds', flash: 'Lightning', aurora: 'Aurora', sea: 'Sea', sand: 'Sand', hills: 'Hills', ripples: 'Ripples', ring: 'Float ring', dome: 'Dome' };
+// every scene to choose from: the built-in ones (as you edited them, unless you deleted them), then your own
+function sceneList() {
+  const out = [];
+  SCENE_BUILTIN.forEach((b, i) => { const o = S.scenes.get(b.id); if (o && o.hidden) return; out.push({ ...b, order: i, ...(o || {}), builtin: true, edited: !!o }); });
+  for (const s of S.scenes.values()) if (!s.hidden && !SCENE_BUILTIN.some(b => b.id === s.id)) out.push(s);
+  return out.sort((a, b) => a.order - b.order);
+}
+function sceneById(id) { return sceneList().find(s => s.id === id) || null; }
+const rgbaHex = (hex, a) => 'rgba(' + [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(',') + ',' + a + ')';
+function shadeHex(hex, dl) { const [h, s, l] = hexHSL(hex); return hslHex(h, s, Math.min(0.97, Math.max(0.03, l + dl))); }
+function hueHex(hex, dh) { const [h, s, l] = hexHSL(hex); return hslHex((h + dh + 360) % 360, s, l); }
+const STARS = [['18% 12%', 1.5, 0.85], ['63% 8%', 1.2, 0.7], ['82% 20%', 1.4, 0.75], ['40% 24%', 1, 0.6], ['10% 34%', 1.2, 0.65], ['29% 6%', 1.1, 0.7], ['52% 17%', 1.3, 0.8], ['74% 31%', 1, 0.6], ['91% 9%', 1.4, 0.8], ['6% 8%', 1, 0.55]];
+const FX_CSS = {
+  stars: c => STARS.map(([p, r, a]) => 'radial-gradient(' + r + 'px ' + r + 'px at ' + p + ',' + rgbaHex(c, a) + ',transparent)').join(','),
+  ring: c => 'radial-gradient(circle at 78% 22%,transparent 0 4%,' + c + ' 4.2% 6.6%,transparent 6.8%)',
+  ripples: c => 'radial-gradient(ellipse 30% 6% at 30% 32%,' + rgbaHex(c, 0.48) + ',transparent 70%),radial-gradient(ellipse 26% 5% at 66% 56%,' + rgbaHex(c, 0.4) + ',transparent 70%),radial-gradient(ellipse 34% 6% at 42% 80%,' + rgbaHex(c, 0.36) + ',transparent 70%)',
+  dome: c => 'radial-gradient(circle at 26% 67%,' + c + ' 0 3.4%,transparent 3.6%),radial-gradient(ellipse 34% 14% at 26% 75%,#ffffff 0 62%,transparent 63%)',
+  hills: c => 'radial-gradient(ellipse 95% 30% at 14% 104%,' + c + ' 0 62%,transparent 63%),radial-gradient(ellipse 60% 22% at 86% 102%,' + shadeHex(c, 0.08) + ' 0 62%,transparent 63%)',
+  sand: c => 'radial-gradient(ellipse 150% 48% at 50% 118%,' + c + ' 0 42%,transparent 43%)',
+  sea: c => 'linear-gradient(180deg,transparent 0 52%,' + c + ' 52.3%,' + shadeHex(c, -0.22) + ' 100%)',
+  moon: c => 'radial-gradient(circle at 82% 14%,' + c + ' 0 2.4%,' + rgbaHex(c, 0.16) + ' 3%,transparent 9%)',
+  sun: c => 'radial-gradient(circle at 50% 80%,#fffaf0 0,' + c + ' 3.5%,' + rgbaHex(c, 0.72) + ' 9%,' + rgbaHex(c, 0) + ' 34%)',
+  flash: c => 'radial-gradient(circle at 70% 46%,' + rgbaHex(c, 0.34) + ',transparent 22%)',
+  clouds: c => 'radial-gradient(ellipse 70% 38% at 24% 16%,' + rgbaHex(c, 0.55) + ',transparent 70%),radial-gradient(ellipse 62% 34% at 80% 28%,' + rgbaHex(shadeHex(c, -0.12), 0.6) + ',transparent 70%)',
+  aurora: c => 'radial-gradient(ellipse 60% 34% at 30% 30%,' + rgbaHex(c, 0.5) + ',transparent 70%),radial-gradient(ellipse 50% 30% at 72% 22%,' + rgbaHex(hueHex(c, 95), 0.45) + ',transparent 70%),radial-gradient(ellipse 85% 20% at 50% 46%,' + rgbaHex(hueHex(c, 20), 0.25) + ',transparent 70%)',
+  glow: c => 'radial-gradient(120% 55% at 50% 108%,' + rgbaHex(c, 0.6) + ' 0%,' + rgbaHex(c, 0.3) + ' 38%,transparent 64%)'
+};
+const FX_ORDER = ['stars', 'ring', 'ripples', 'dome', 'hills', 'sand', 'sea', 'moon', 'sun', 'flash', 'clouds', 'aurora', 'glow'];
+// the CSS background of a scene: the extras on top, the colours underneath
+function sceneCSS(sc) {
+  const fx = new Map((sc.fx || []).map(f => [f.t, f.c]));
+  const st = sc.stops.map((c, i) => c + ' ' + Math.round(i / (sc.stops.length - 1) * 100) + '%').join(',');
+  const layers = FX_ORDER.filter(t => fx.has(t)).map(t => FX_CSS[t](fx.get(t)));
+  layers.push(sc.dir === 'radial' ? 'radial-gradient(ellipse 120% 90% at 50% 35%,' + st + ')' : 'linear-gradient(' + (sc.dir === 'diag' ? 150 : 180) + 'deg,' + st + ')');
+  return layers.join(',');
+}
+let sceneDraft = null; // a scene being edited, shown behind the app while you edit it
+let sceneShown = '';
+function applyScene(L) {
+  const lay = $('lkbg'); if (!lay) return;
+  const sc = sceneDraft || (L.bg === 'scene' ? sceneById(L.scene) || (S.ready ? sceneList()[0] : null) : null);
+  const css = sc ? sceneCSS(sc) : '';
+  if (css !== sceneShown) { sceneShown = css; lay.style.background = css; lay.style.backgroundSize = 'cover'; }
+}
+// a colour picker: colour, shade and strength sliders, and a hex box
+function colourPicker(box, hex, onChange, extra) {
+  box.innerHTML = '<label class="lrange"><span>Colour</span><input type="range" class="lhue" min="0" max="359" step="1"><output></output></label>' +
+    '<label class="lrange"><span>Shade</span><input type="range" class="lshade" min="4" max="97" step="1"><output></output></label>' +
+    '<label class="lrange"><span>Strength</span><input type="range" class="lsat" min="0" max="100" step="1"><output></output></label>' +
+    '<label class="lhex"><i></i><span>Hex</span><input type="text" class="hexin" maxlength="7" spellcheck="false" autocomplete="off" enterkeyhint="done"></label>' + (extra || '');
+  const [hu, sd, st] = ['.lhue', '.lshade', '.lsat'].map(x => box.querySelector(x)), hx = box.querySelector('.hexin');
+  let cur = T.safeColor(hex);
+  const show = () => {
+    const [h, s, l] = hexHSL(cur);
+    const put = (r, v, t) => { if (document.activeElement !== r) r.value = v; r.nextElementSibling.textContent = t; };
+    put(hu, Math.round(h), Math.round(h) + '°'); put(sd, Math.round(l * 100), Math.round(l * 100) + '%'); put(st, Math.round(s * 100), Math.round(s * 100) + '%');
+    sd.style.setProperty('--sd0', hslHex(h, s, 0.1)); sd.style.setProperty('--sd1', hslHex(h, s, 0.5)); sd.style.setProperty('--sd2', hslHex(h, s, 0.95));
+    st.style.setProperty('--st0', hslHex(h, 0, l)); st.style.setProperty('--st1', hslHex(h, 1, l));
+    if (document.activeElement !== hx) hx.value = cur;
+    box.querySelector('.lhex i').style.background = cur;
+  };
+  box.addEventListener('input', e => {
+    if (e.target === hx) { const m = /^#?([0-9a-f]{6})$/i.exec(hx.value.trim()); if (!m) return; cur = '#' + m[1].toLowerCase(); }
+    else if ([hu, sd, st].includes(e.target)) cur = hslHex(+hu.value, +st.value / 100, +sd.value / 100);
+    else return;
+    show(); onChange(cur);
+  });
+  show();
+  return { set(h) { cur = T.safeColor(h); show(); } };
+}
+// edit a scene, or make a new one (id null: a copy of the scene shown now, to start from)
+function editScene(id) {
+  const old = id ? sceneById(id) : null;
+  const base = old || sceneById(look().scene) || sceneList()[0] || SCENE_BUILTIN[0];
+  const d = JSON.parse(JSON.stringify({ name: old ? old.name : 'My scene', mode: base.mode, accent: base.accent, theme: base.theme, dir: base.dir, stops: base.stops, fx: base.fx || [] }));
+  let pick = null; // what the colour picker is changing: { k: 'stop', i } | { k: 'fx', t } | { k: 'acc' }
+  sceneDraft = { ...d }; applyLook();
+  const seg = (k, opts) => '<div class="lseg" role="group">' + opts.map(([v, l]) => '<button type="button" data-set="' + k + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+  openSheet('<h3 id="sheetTitle">' + (old ? 'Edit the scene' : 'New scene') + '</h3>' +
+    '<div class="seprev" id="seP"><span></span></div>' +
+    '<label class="f">Name<input type="text" id="seName" maxlength="40" enterkeyhint="done" value="' + esc(d.name) + '"></label>' +
+    '<div class="lk"><span class="lkl">Colours <small>from the top of the screen to the bottom</small></span><div class="sestops" id="seStops"></div><div class="lcol" id="seStopPick" hidden></div></div>' +
+    '<div class="lk"><span class="lkl">Blend</span>' + seg('dir', [['down', 'Top to bottom'], ['diag', 'Slanted'], ['radial', 'From the middle']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Extras <small>drawn on top of the colours</small></span><div class="sefx" id="seFx"></div><div class="lcol" id="seFxPick" hidden></div></div>' +
+    '<div class="lk"><span class="lkl">Text</span>' + seg('mode', [['light', 'Dark text, for a light scene'], ['dark', 'Light text, for a dark scene']]) + '</div>' +
+    '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw" id="seAcc"></div><div class="lcol" id="seAccPick" hidden></div></div>' +
+    '<div class="lk"><span class="lkl">Panel colours</span><div class="lthemes sethemes">' + THEMES.map(([v, name, bg, side, ink]) =>
+      '<button type="button" data-set="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div></div>' +
+    '<div class="btns sebtns">' + (old ? '<button type="button" class="btn warn left" id="seDel">Delete</button><button type="button" class="btn" id="seCopy">Save as a new scene</button>' : '') +
+      '<button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="seSave">Save</button></div>', sh => {
+    const q = x => sh.querySelector(x);
+    const picker = { stop: q('#seStopPick'), fx: q('#seFxPick'), acc: q('#seAccPick') };
+    const live = () => { sceneDraft = { ...d }; applyLook(); q('#seP').style.background = sceneCSS(d); q('#seP span').textContent = d.name || 'Scene'; q('#seP').dataset.mode = d.mode; };
+    const draw = () => {
+      q('#seStops').innerHTML = d.stops.map((c, i) => '<button type="button" class="sechip" data-stop="' + i + '" style="background:' + c + '" aria-label="Colour ' + (i + 1) + ' of ' + d.stops.length + '" aria-pressed="' + (!!pick && pick.k === 'stop' && pick.i === i) + '"></button>').join('') +
+        (d.stops.length < 6 ? '<button type="button" class="seadd" data-stopadd aria-label="Add a colour" title="Add a colour">+</button>' : '');
+      const on = new Map(d.fx.map(f => [f.t, f.c]));
+      q('#seFx').innerHTML = T.SCENE_FX.map(t => '<span class="sefxp' + (on.has(t) ? ' on' : '') + '"><button type="button" data-fx="' + t + '" aria-pressed="' + on.has(t) + '">' + SCENE_FX_NAMES[t] + '</button>' +
+        (on.has(t) ? '<button type="button" class="sechip sm" data-fxc="' + t + '" style="background:' + on.get(t) + '" aria-label="Colour of ' + SCENE_FX_NAMES[t] + '" aria-pressed="' + (!!pick && pick.k === 'fx' && pick.t === t) + '"></button>' : '') + '</span>').join('');
+      const accs = [...new Set([...d.stops.map(c => { const [h, s] = hexHSL(c); return s > 0.15 ? hslHex(h, Math.min(0.85, Math.max(0.45, s)), 0.46) : null; }).filter(Boolean), ...ACCENTS.map(a => a[0])])].slice(0, 15);
+      q('#seAcc').innerHTML = accs.map(c => '<button type="button" data-set="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + c + '" title="' + c + '"></button>').join('') +
+        '<button type="button" class="lcust" id="seAccC" aria-expanded="' + (!!pick && pick.k === 'acc') + '" aria-label="Your own colour" title="Your own colour"></button>';
+      for (const b of sh.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', String(String(d[b.dataset.set]).toLowerCase() === b.dataset.v.toLowerCase()));
+      for (const [k, el] of Object.entries(picker)) el.hidden = !pick || pick.k !== k;
+      live();
+    };
+    const openPick = p => {
+      pick = p;
+      const cur = p.k === 'stop' ? d.stops[p.i] : p.k === 'fx' ? d.fx.find(f => f.t === p.t).c : d.accent;
+      const extra = p.k === 'stop' ? '<div class="lpacts"><button type="button" class="btn sm" data-sm="-1"' + (p.i === 0 ? ' disabled' : '') + '>Move up</button><button type="button" class="btn sm" data-sm="1"' + (p.i === d.stops.length - 1 ? ' disabled' : '') + '>Move down</button>' +
+        '<button type="button" class="btn sm warn" data-srm' + (d.stops.length <= 2 ? ' disabled' : '') + '>Remove this colour</button></div>' : '';
+      colourPicker(picker[p.k], cur, c => {
+        if (pick.k === 'stop') d.stops[pick.i] = c; else if (pick.k === 'fx') d.fx.find(f => f.t === pick.t).c = c; else d.accent = c;
+        const chip = pick.k === 'stop' ? q('[data-stop="' + pick.i + '"]') : pick.k === 'fx' ? q('[data-fxc="' + pick.t + '"]') : null;
+        if (chip) chip.style.background = c;
+        for (const b of sh.querySelectorAll('[data-set=accent]')) b.setAttribute('aria-pressed', String(b.dataset.v === d.accent));
+        live();
+      }, extra);
+      draw();
+    };
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('[data-stop],[data-stopadd],[data-fx],[data-fxc],[data-set],#seAccC,[data-sm],[data-srm],#seSave,#seCopy,#seDel'); if (!b) return;
+      if (b.dataset.stop != null) { const i = +b.dataset.stop; if (pick && pick.k === 'stop' && pick.i === i) { pick = null; draw(); } else openPick({ k: 'stop', i }); }
+      else if (b.dataset.stopadd != null) { d.stops.push(shadeHex(d.stops[d.stops.length - 1], hexHSL(d.stops[d.stops.length - 1])[2] > 0.5 ? -0.12 : 0.12)); openPick({ k: 'stop', i: d.stops.length - 1 }); }
+      else if (b.dataset.sm != null) { const i = pick.i, j = i + +b.dataset.sm; [d.stops[i], d.stops[j]] = [d.stops[j], d.stops[i]]; openPick({ k: 'stop', i: j }); }
+      else if (b.dataset.srm != null) { if (d.stops.length > 2) { d.stops.splice(pick.i, 1); pick = null; draw(); } }
+      else if (b.dataset.fx) { const t = b.dataset.fx, i = d.fx.findIndex(f => f.t === t); if (i >= 0) { d.fx.splice(i, 1); if (pick && pick.t === t) pick = null; draw(); } else { d.fx.push({ t, c: SCENE_BUILTIN.flatMap(s => s.fx).find(f => f.t === t)?.c || '#ffffff' }); draw(); } }
+      else if (b.dataset.fxc) { const t = b.dataset.fxc; if (pick && pick.k === 'fx' && pick.t === t) { pick = null; draw(); } else openPick({ k: 'fx', t }); }
+      else if (b.dataset.set) { d[b.dataset.set] = b.dataset.v; if (b.dataset.set === 'accent' && pick && pick.k === 'acc') pick = null; draw(); }
+      else if (b.id === 'seAccC') { if (pick && pick.k === 'acc') { pick = null; draw(); } else openPick({ k: 'acc' }); }
+      else if (b.id === 'seSave' || b.id === 'seCopy') {
+        d.name = q('#seName').value.trim() || 'My scene';
+        const asNew = !old || b.id === 'seCopy';
+        const nid = asNew ? T.uid('scn') : old.id;
+        const order = asNew ? Math.max(SCENE_BUILTIN.length - 1, ...sceneList().map(s => s.order), ...[...S.scenes.values()].map(s => s.order)) + 1 : old.order;
+        Store.putScene({ ...d, id: nid, order, name: asNew && b.id === 'seCopy' && d.name === old.name ? d.name + ' (copy)' : d.name });
+        sceneDraft = null;
+        setLooks({ bg: 'scene', scene: nid, mode: d.mode, accent: d.accent, theme: d.theme });
+        openLook('scene');
+        toast(asNew ? 'Scene added.' : 'Scene saved.');
+      }
+      else if (b.id === 'seDel') deleteScene(old.id, true);
+    });
+    q('#seName').addEventListener('input', e => { d.name = e.target.value; live(); });
+    q('#seName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+    draw();
+  }, { cls: 'lookm', noFocus: true, onClose: replaced => { sceneDraft = null; applyLook(); if (!replaced) setTimeout(() => openLook('scene'), 0); } });
+}
+function deleteScene(id, fromEditor) {
+  const sc = sceneById(id); if (!sc) return;
+  confirmSheet('Delete “' + sc.name + '”?', sc.builtin ? 'You can bring the scenes that came with the app back later, from the list of scenes.' : 'It’s deleted on all your devices.', [{ label: 'Delete', cls: 'warn', fn: () => {
+    const was = S.scenes.get(id) || null;
+    if (sc.builtin) Store.putScene({ id, name: sc.name, order: sc.order, hidden: true }); else Store.delScene(id);
+    if (look().scene === id) { const next = sceneList()[0]; if (look().bg === 'scene' && next) setLooks({ scene: next.id, mode: next.mode, accent: next.accent, theme: next.theme }); else if (look().bg === 'scene') setLooks({ bg: 'none' }); }
+    sceneDraft = null; applyLook();
+    setTimeout(() => openLook('scene'), 0);
+    toast('“' + sc.name + '” deleted.', 'Undo', () => { if (was) Store.putScene(was); else if (sc.builtin) Store.delScene(id); else Store.putScene(sc); });
+  } }], () => fromEditor ? editScene(id) : openLook('scene'));
+}
+function restoreScenes() {
+  confirmSheet('Bring back the scenes that came with the app?', 'Any you deleted come back, and any you edited go back to how they were. Your own scenes stay.', [{ label: 'Bring them back', cls: 'pri', fn: () => {
+    for (const b of SCENE_BUILTIN) if (S.scenes.has(b.id)) Store.delScene(b.id);
+    setTimeout(() => openLook('scene'), 0); toast('The original scenes are back.');
+  } }], () => openLook('scene'));
+}
+
 function applyLook() {
-  const L = look(), d = document.documentElement;
-  const bg = L.bg === 'pic' && !lookPicURL && lookPicLoaded ? 'none' : L.bg;
+  const L0 = look(), d = document.documentElement;
+  const L = sceneDraft ? { ...L0, bg: 'scene', mode: sceneDraft.mode, accent: sceneDraft.accent, theme: sceneDraft.theme } : L0;
+  const bg = L.bg === 'pic' && !lookPicURL && lookPicLoaded ? 'none' : L.bg === 'scene' && S.ready && !sceneDraft && !sceneList().length ? 'none' : L.bg;
   // "data-lk-…" so these never clash with buttons inside the app that carry data-mode and the like
   for (const k of ['mode', 'theme', 'font', 'size', 'density', 'icons', 'width', 'nav', 'pnav', 'scene', 'side']) { d.removeAttribute('data-' + k); d.setAttribute('data-lk-' + k, L[k]); }
   d.setAttribute('data-lk-bg', bg);
@@ -7568,7 +7761,7 @@ function applyLook() {
   d.style.setProperty('--lkblur', (L.bg === 'pic' ? L.blur : 0) + 'px');
   d.style.setProperty('--lkfade', String(L.fade / 100));
   d.style.setProperty('--lkglass', (100 - L.glass) + '%');
-  const lay = $('lkbg'); if (lay) lay.className = bg === 'scene' ? 'scn-' + L.scene : '';
+  applyScene({ ...L, bg });
   for (const a of document.querySelectorAll('.tabs a')) a.hidden = a.dataset.v !== 'data' && L.hide.includes(a.dataset.v);
   requestAnimationFrame(() => {
     const m = document.querySelector('meta[name=theme-color]');
@@ -7578,12 +7771,12 @@ function applyLook() {
 function lookNow() { return { ...look(), picLoaded: !!lookPicURL }; } // the look as it is now (for checks)
 function setLook(k, v) { ui.look = { ...look(), [k]: v }; applyLook(); saveUI(); }
 function setLooks(o) { ui.look = { ...look(), ...o }; applyLook(); saveUI(); }
-function openLook() {
+function openLook(start) {
   const seg = (k, opts, cls) => '<div class="lseg' + (cls ? ' ' + cls : '') + '" role="group">' + opts.map(([v, label, style]) =>
     '<button type="button" data-lk="' + k + '" data-v="' + v + '"' + (style ? ' style="' + style + '"' : '') + '>' + label + '</button>').join('') + '</div>';
   const range = (id, label, min, max, unit) => '<label class="lrange"><span>' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="1"><output id="' + id + 'O"></output></label>';
   const tabs = [...document.querySelectorAll('.tabs a')].map(a => [a.dataset.v, a.querySelector('span').textContent]);
-  let pane = look().bg === 'none' ? 'colour' : look().bg === 'scene' ? 'scene' : 'pic', custOpen = false;
+  let pane = typeof start === 'string' ? start : look().bg === 'none' ? 'colour' : look().bg === 'scene' ? 'scene' : 'pic', custOpen = false;
   openSheet('<h3 id="sheetTitle">Appearance</h3><p class="hint" style="margin:-6px 0 16px">Changes show right away. They’re kept on this device, so your phone and computer can each look their own way.</p>' +
     '<div class="lk"><span class="lkl">Mode</span>' + seg('mode', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['black', 'Black']]) + '</div>' +
     '<div class="lk"><span class="lkl">Theme</span>' +
@@ -7591,9 +7784,9 @@ function openLook() {
       '<div class="lpane" data-p="colour"><div class="lthemes">' + THEMES.map(([v, name, bg, side, ink]) =>
         '<button type="button" data-lk="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div>' +
         '<p class="hint" style="margin-top:8px">A plain background in these colours. A scene or your own picture uses them for the panels on top.</p></div>' +
-      '<div class="lpane" data-p="scene"><div class="lscenes">' + SCENES.map(([v, name]) =>
-        '<button type="button" data-scene="' + v + '"><span class="sv scn-' + v + '"></span><span>' + name + '</span></button>').join('') + '</div>' +
-        '<p class="hint" style="margin-top:8px">Picking a scene also picks the mode, accent and panel colours that suit it; change them after if you like.</p></div>' +
+      '<div class="lpane" data-p="scene"><div class="lscenes" id="lkScenes"></div>' +
+        '<p class="hint" style="margin-top:8px">Picking a scene also picks the mode, accent and panel colours that suit it. Tap ✎ to change a scene’s name and colours, or to delete it. Your scenes sync between your devices.</p>' +
+        '<button type="button" class="btn sm" id="lkScRestore" hidden>Bring back the scenes that came with the app</button></div>' +
       '<div class="lpane" data-p="pic"><div class="lpic"><div class="lpv" id="lkPv"></div>' +
         '<div class="lpacts"><button type="button" class="btn" id="lkPick">Choose a picture</button><button type="button" class="btn" id="lkUse" hidden>Use it</button><button type="button" class="btn warn" id="lkDrop" hidden>Remove it</button></div>' +
         '<input type="file" id="lkFile" accept="image/*" hidden>' +
@@ -7629,7 +7822,12 @@ function openLook() {
       for (const b of sh.querySelectorAll('[data-lk]')) b.setAttribute('aria-pressed', String(String(L[b.dataset.lk]).toLowerCase() === b.dataset.v.toLowerCase()));
       for (const b of sh.querySelectorAll('[data-pane]')) { b.setAttribute('aria-selected', String(b.dataset.pane === pane)); b.setAttribute('aria-pressed', String(b.dataset.pane === pane)); }
       for (const p of sh.querySelectorAll('.lpane')) p.hidden = p.dataset.p !== pane;
-      for (const b of sh.querySelectorAll('[data-scene]')) b.setAttribute('aria-pressed', String(L.bg === 'scene' && L.scene === b.dataset.scene));
+      const pen = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l1-4.2L15.8 5a1.8 1.8 0 0 1 2.5 0l.7.7a1.8 1.8 0 0 1 0 2.5L8.7 18.5z"/><path d="M13.8 7l3.2 3.2"/></svg>';
+      const scs = sceneList(), cur = L.bg === 'scene' ? (scs.find(x => x.id === L.scene) || null) : null;
+      q('#lkScenes').innerHTML = scs.map(x => '<div class="lscn"><button type="button" data-scene="' + esc(x.id) + '" aria-pressed="' + (cur === x) + '"><span class="sv" style="background:' + sceneCSS(x) + '"></span><span>' + esc(x.name) + '</span></button>' +
+        '<button type="button" class="lscedit" data-sedit="' + esc(x.id) + '" aria-label="Edit “' + esc(x.name) + '”" title="Edit">' + pen + '</button></div>').join('') +
+        '<button type="button" class="lscnew" data-snew><span class="sv">+</span><span>New scene</span></button>';
+      q('#lkScRestore').hidden = !SCENE_BUILTIN.some(b => S.scenes.has(b.id));
       if (pane === 'colour') for (const b of sh.querySelectorAll('[data-lk=theme]')) if (L.bg !== 'none') b.setAttribute('aria-pressed', String(b.dataset.v === L.theme));
       q('#lkGlassBox').hidden = pane === 'colour';
       const has = !!lookPicURL;
@@ -7655,10 +7853,13 @@ function openLook() {
     };
     const pickFile = () => q('#lkFile').click();
     sh.addEventListener('click', e => {
-      const b = e.target.closest('[data-lk],[data-pane],[data-scene],#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
+      const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],#lkScRestore,#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
+      if (b.dataset.sedit) { editScene(b.dataset.sedit); return; }
+      if (b.dataset.snew != null) { editScene(null); return; }
+      if (b.id === 'lkScRestore') { restoreScenes(); return; }
       if (b.dataset.lk) { if (b.dataset.lk === 'theme') setLooks({ theme: b.dataset.v, bg: pane === 'colour' ? 'none' : look().bg }); else setLook(b.dataset.lk, b.dataset.v); }
-      else if (b.dataset.pane) { pane = b.dataset.pane; if (pane === 'scene' && look().bg !== 'scene') { const sc = SCENES.find(x => x[0] === look().scene) || SCENES[0]; setLooks({ bg: 'scene', scene: sc[0], mode: sc[2], accent: sc[3], theme: sc[4] }); } else if (pane === 'pic' && lookPicURL) setLook('bg', 'pic'); }
-      else if (b.dataset.scene) { const sc = SCENES.find(x => x[0] === b.dataset.scene); setLooks({ bg: 'scene', scene: sc[0], mode: sc[2], accent: sc[3], theme: sc[4] }); }
+      else if (b.dataset.pane) { pane = b.dataset.pane; if (pane === 'scene' && look().bg !== 'scene') { const sc = sceneById(look().scene) || sceneList()[0]; if (sc) setLooks({ bg: 'scene', scene: sc.id, mode: sc.mode, accent: sc.accent, theme: sc.theme }); } else if (pane === 'pic' && lookPicURL) setLook('bg', 'pic'); }
+      else if (b.dataset.scene) { const sc = sceneById(b.dataset.scene); if (sc) setLooks({ bg: 'scene', scene: sc.id, mode: sc.mode, accent: sc.accent, theme: sc.theme }); }
       else if (b.id === 'lkCust') custOpen = !custOpen;
       else if (b.id === 'lkPick' || b.id === 'lkPick2') { pickFile(); return; }
       else if (b.id === 'lkUse') setLook('bg', 'pic');
