@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.21.0';
+const APP_VERSION = '2.22.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -2138,9 +2138,9 @@ const BUILTIN_DB = {
 };
 const BUILTIN_SHOWN = {
   'db-category': ['$title', '$parents', '$kids', '$week', '$total'],
-  'db-project': ['$title', '$parents', '$kids', '$ps', '$pe', '$started', '$week', '$total'],
+  'db-project': ['$title', '$parents', '$kids', '$ps', '$pe', '$started', '$finished', '$week', '$total'],
   'db-activity': ['$title', '$parents', '$kids', '$week', '$total', '$open'],
-  'db-task': ['$title', '$done', '$parent', '$kids', '$pe', '$spent'],
+  'db-task': ['$title', '$done', '$parent', '$kids', '$pe', '$spent', '$doneat'],
   'db-note': ['$title', '$links', '$updated']
 };
 const DB_SVG = {
@@ -2226,12 +2226,12 @@ function builtinProps(dbId) {
     P('$pe', 'Due', 'date', x => x.pe ? x.pe + (x.pet ? 'T' + x.pet : '') : null, true),
     P('$timed', 'Measure time', 'check', x => !!x.timed, true),
     P('$spent', 'Time spent', 'dur', x => dbc().spent.get(x.id) || 0),
-    P('$doneat', 'Done on', 'created', x => x.done || null),
+    { ...P('$doneat', 'Completed time', 'completed', x => x.done || null), alias: ['done on'] },
     P('$no', 'ID', 'number', x => x.no || null),
     P('$created', 'Added', 'created', x => x.created > 1e12 ? x.created : null)];
   const l = [title, P('$parents', 'Parent', 'nodes', x => parentsOf(x).filter(y => S.nodes.has(y)), true), kids];
   if (dbId !== 'db-category') l.push(P('$ps', 'Planned start', 'date', x => x.ps || null, true), P('$pe', 'Planned end', 'date', x => x.pe || null, true));
-  if (dbId === 'db-project') l.push(P('$started', 'Started', 'date', x => x.started || null), P('$finished', 'Finished', 'date', x => x.finished || null));
+  if (dbId === 'db-project') l.push(P('$started', 'Started', 'date', x => x.started || null), { ...P('$finished', 'Completed time', 'completed', x => x.finished || null), alias: ['finished'] });
   l.push(P('$week', 'This week', 'dur', x => dbc().week.get(x.id) || 0), P('$total', 'Time in all', 'dur', x => dbc().total.get(x.id) || 0),
     P('$open', 'Open tasks', 'number', x => dbc().openN.get(x.id) || 0), P('$tdone', 'Tasks done', 'number', x => dbc().doneN.get(x.id) || 0),
     P('$no', 'ID', 'number', x => x.no || null), P('$created', 'Added', 'created', x => x.created > 1e12 ? x.created : null));
@@ -2240,15 +2240,15 @@ function builtinProps(dbId) {
 const customProps = dbId => (S.dbs.get(dbId) || { props: [] }).props;
 const allProps = dbId => [...builtinProps(dbId), ...customProps(dbId)];
 const findProp = (dbId, pid) => allProps(dbId).find(p => p.id === pid) || null;
-const PT_ORDER = ['text', 'number', 'select', 'multi', 'status', 'date', 'check', 'url', 'email', 'phone', 'files', 'relation', 'rollup', 'formula', 'created', 'edited', 'uid', 'button'];
+const PT_ORDER = ['text', 'number', 'select', 'multi', 'status', 'date', 'check', 'url', 'email', 'phone', 'files', 'relation', 'rollup', 'formula', 'created', 'edited', 'completed', 'uid', 'button'];
 const PT_NAMES = { text: 'Text', number: 'Number', select: 'Select', multi: 'Multi-select', status: 'Status', date: 'Date', check: 'Checkbox', url: 'Web link', email: 'Email', phone: 'Phone',
-  files: 'Pictures', relation: 'Relation', rollup: 'Rollup', formula: 'Formula', created: 'Created time', edited: 'Edited time', uid: 'ID', button: 'Button' };
+  files: 'Pictures', relation: 'Relation', rollup: 'Rollup', formula: 'Formula', created: 'Created time', edited: 'Edited time', completed: 'Completed time', uid: 'ID', button: 'Button' };
 const PT_ICON = { title: 'Aa', text: '≡', number: '#', select: '◉', multi: '☰', status: '◐', date: '▦', check: '☑', url: '🔗', email: '@', phone: '☏', files: '▣', relation: '↗', rollup: 'Σ',
-  formula: 'ƒ', created: '◷', edited: '◶', uid: '№', button: '▶', dur: '⏱', nodes: '↗', tasks: '↗', items: '↗' };
+  formula: 'ƒ', created: '◷', edited: '◶', completed: '◵', uid: '№', button: '▶', dur: '⏱', nodes: '↗', tasks: '↗', items: '↗' };
 const PT_HELP = { text: 'Words, notes', number: 'Amounts, scores, prices', select: 'One choice from a list', multi: 'Several choices from a list', status: 'To do, in progress, done',
   date: 'A day, a time, or from … to …', check: 'Yes or no', url: 'A web address', email: 'An email address', phone: 'A phone number', files: 'Pictures you add',
   relation: 'Links to entries of a database', rollup: 'Counts or sums through a relation', formula: 'Worked out from other properties', created: 'When each entry was made',
-  edited: 'When each entry last changed', uid: 'A number for each entry: TASK-12', button: 'Does something when you tap it' };
+  edited: 'When each entry last changed', completed: 'When each entry was completed: checked, or set to a Complete status', uid: 'A number for each entry: TASK-12', button: 'Does something when you tap it' };
 const ROLL_NAMES = { list: 'Show the values', ulist: 'Show unique values', count: 'Count all', values: 'Count values', unique: 'Count unique values', empty: 'Count empty', notempty: 'Count not empty',
   pctempty: 'Percent empty', pctnotempty: 'Percent not empty', sum: 'Sum', avg: 'Average', median: 'Median', min: 'Smallest', max: 'Largest', range: 'Range (largest − smallest)',
   checked: 'Count checked', unchecked: 'Count unchecked', pct: 'Percent checked', pctun: 'Percent unchecked', earliest: 'Earliest date', latest: 'Latest date', drange: 'Date range' };
@@ -2343,6 +2343,7 @@ function pval(x, p, dbId, seen) {
     case 'formula': return formula(x, p, dbId, seen);
     case 'created': return x.created > 1e11 ? x.created : null;
     case 'edited': return x.updated > 1e11 ? x.updated : x.created > 1e11 ? x.created : null;
+    case 'completed': { const t = (x.props || {})[p.id]; return typeof t === 'number' && t > 1e11 ? t : null; }
     case 'button': return null;
   }
   const v = (x.props || {})[p.id];
@@ -2356,7 +2357,7 @@ function aggregate(raw, tp, fn) {
   const n = raw.length, full = plain.filter(v => !isEmptyV(v));
   const typed0 = raw.find(isTyped), dur = tp.type === 'dur' || (typed0 && typed0.rt === 'dur');
   const yes = plain.filter(v => v === true).length;
-  const date = ['date', 'created', 'edited'].includes(tp.type) || (typed0 && typed0.rt === 'date') || full.some(v => v instanceof Date);
+  const date = ['date', 'created', 'edited', 'completed'].includes(tp.type) || (typed0 && typed0.rt === 'date') || full.some(v => v instanceof Date);
   switch (fn) {
     case 'count': return { rt: 'number', v: n };
     case 'values': case 'notempty': return { rt: 'number', v: full.length };
@@ -2402,7 +2403,7 @@ function rollup(x, p, dbId, seen) {
 const fAst = new Map();
 const astOf = src => { let a = fAst.get(src); if (!a) { try { a = { ok: T.parseFormula(src) }; } catch (e) { a = { err: e.message }; } if (fAst.size > 500) fAst.clear(); fAst.set(src, a); } return a; };
 function propByName(dbId, name, where) {
-  const nm = String(name).trim().toLowerCase(), q = allProps(dbId).find(y => y.name.toLowerCase() === nm);
+  const nm = String(name).trim().toLowerCase(), l = allProps(dbId), q = l.find(y => y.name.toLowerCase() === nm) || l.find(y => (y.alias || []).includes(nm)); // old names still work in formulas
   if (!q) throw new Error('There is no property called “' + name + '”' + (where ? ' in ' + dbName(dbId) : '') + '.');
   return q;
 }
@@ -2446,7 +2447,7 @@ function toFv(x, q, dbId, v) {
     case 'uid': return q.pre ? uidText(q, v) : v;
     case 'dur': return v / 3600000;
     case 'date': { const d = dParts(v); return !d ? null : d.e != null ? new T.FRange(new Date(d.s), new Date(d.e)) : new Date(d.s); }
-    case 'created': case 'edited': return new Date(v);
+    case 'created': case 'edited': case 'completed': return new Date(v);
     case 'select': case 'status': { const o = (q.options || []).find(o => o.id === v); return o ? o.name : null; }
     case 'multi': return (Array.isArray(v) ? v : []).map(id => ((q.options || []).find(o => o.id === id) || {}).name).filter(Boolean);
     case 'relation': case 'nodes': case 'tasks': case 'items': return (v || []).map(fPage).filter(Boolean);
@@ -2473,7 +2474,7 @@ function valText(x, p, dbId, v) {
     case 'number': return fmtNum(v, p.fmt, p.cur);
     case 'dur': return v ? T.fmtDur(v) : '';
     case 'date': return fmtDateVal(v, p);
-    case 'created': case 'edited': return fmtMs(v, true, p);
+    case 'created': case 'edited': case 'completed': return fmtMs(v, true, p);
     case 'check': return v ? 'Yes' : '';
     case 'uid': return uidText(p, v);
     case 'select': case 'status': { const o = optOf(p, v); return o ? o.name : ''; }
@@ -2515,7 +2516,7 @@ function valHTML(v, p, dbId, x) {
     case 'select': case 'status': { const o = optOf(p, v); return o ? pill(o) : ''; }
     case 'multi': return (Array.isArray(v) ? v : []).map(id => optOf(p, id)).filter(Boolean).map(pill).join('');
     case 'date': return v ? esc(fmtDateVal(v, p)) : '';
-    case 'created': case 'edited': return v ? esc(fmtMs(v, true, p)) : '';
+    case 'created': case 'edited': case 'completed': return v ? esc(fmtMs(v, true, p)) : '';
     case 'check': return checkBox(v);
     case 'dur': return v ? esc(T.fmtDur(v)) : '';
     case 'files': return (Array.isArray(v) ? v : []).map(id => '<img class="dbimg" data-img="' + esc(id) + '" alt="">').join('');
@@ -2526,7 +2527,7 @@ function valHTML(v, p, dbId, x) {
   return '';
 }
 const cellHTML = (x, p, dbId) => valHTML(pval(x, p, dbId), p, dbId, x);
-const ROTYPES = ['rollup', 'formula', 'created', 'edited', 'uid'];
+const ROTYPES = ['rollup', 'formula', 'created', 'edited', 'completed', 'uid'];
 const isRO = p => !!p.ro || ROTYPES.includes(p.type);
 
 // ID numbers: every entry gets the next one, in the order the entries were made
@@ -2726,6 +2727,39 @@ function editCell(x, p, dbId, el) {
 
 /* ---------- choosing options (select, multi-select, status) ---------- */
 const NEXT_COLOR = n => T.OPT_COLORS[(n + 2) % T.OPT_COLORS.length];
+/* ---------- Completed time (2.22): filled in when an entry becomes complete, cleared when it stops being complete ---------- */
+const doneSources = dbId => customProps(dbId).filter(y => y.type === 'check' || y.type === 'status');
+function doneSourceOf(d, p) { return d.props.find(y => y.id === p.of && (y.type === 'check' || y.type === 'status')) || d.props.find(y => y.type === 'status') || d.props.find(y => y.type === 'check') || null; }
+function entryComplete(e, src) {
+  if (!e || !src) return false;
+  const v = (e.props || {})[src.id];
+  if (src.type === 'check') return v === true;
+  const o = optOf(src, v); return !!o && o.g === 'done';
+}
+function stampCompleted(e) {
+  const d = e && e.db && S.dbs.get(e.db); if (!d) return e;
+  const cps = d.props.filter(p => p.type === 'completed'); if (!cps.length) return e;
+  let props = e.props || {}, ch = false;
+  for (const p of cps) {
+    const on = entryComplete(e, doneSourceOf(d, p)), has = typeof props[p.id] === 'number';
+    if (on && !has) { const old = S.entries.get(e.id), was = old && typeof (old.props || {})[p.id] === 'number' ? old.props[p.id] : null; props = { ...props, [p.id]: was || now() }; ch = true; }
+    else if (!on && p.id in props) { props = { ...props }; delete props[p.id]; ch = true; }
+  }
+  return ch ? { ...e, props } : e;
+}
+const putEntryRaw = Store.putEntry;
+Store.putEntry = e => putEntryRaw(stampCompleted(e));
+// a new Completed time property, or one that now follows another property: the entries already complete get their last edit time
+function restampCompleted(dbId, pid) {
+  const d = S.dbs.get(dbId), p = d && d.props.find(y => y.id === pid); if (!p) return;
+  const src = doneSourceOf(d, p);
+  for (const e of [...S.entries.values()]) {
+    if (e.db !== dbId) continue;
+    const on = entryComplete(e, src), v = (e.props || {})[pid];
+    if (on && typeof v !== 'number') putEntryRaw({ ...e, props: { ...e.props, [pid]: e.updated || e.created || now() } });
+    else if (!on && v !== undefined) { const props = { ...e.props }; delete props[pid]; putEntryRaw({ ...e, props }); }
+  }
+}
 function saveProp(dbId, def) {
   if (!unlocked(dbId)) return false;
   const d = dbDef(dbId); if (!d) return false;
@@ -3008,10 +3042,18 @@ function propEditor(dbId, pid, after, preset, opts) {
         '<label class="chk"><input type="checkbox" id="peOpen"' + (p.open ? ' checked' : '') + '> Then open the page</label>';
     }
     if (['created', 'edited'].includes(p.type)) return '<p class="hint">Filled in on its own.</p>';
+    if (p.type === 'completed') {
+      const srcs = doneSources(dbId);
+      if (!srcs.length) return '<p class="hint">Add a checkbox or a status property first. The completed time is filled in when an entry is checked, or set to a Complete status.</p>';
+      const cur = srcs.find(y => y.id === p.of) || srcs.find(y => y.type === 'status') || srcs[0];
+      const what = y => y.type === 'check' ? '“' + y.name + '” is checked' : '“' + y.name + '” is ' + ((y.options || []).filter(o => o.g === 'done').map(o => o.name).join(' or ') || 'Complete (it has no Complete option yet)');
+      return '<label class="f">Completed when<select id="peOfDone">' + srcs.map(y => '<option value="' + esc(y.id) + '"' + (y === cur ? ' selected' : '') + '>' + esc(what(y)) + '</option>').join('') + '</select></label>' +
+        '<p class="hint">Filled in on its own when an entry becomes complete, and cleared if it stops being complete. Entries that are already complete get the last time they were edited.</p>';
+    }
     return '';
   };
   const typeLocked = old && old.type === 'relation';
-  const typeOpts = PT_ORDER.filter(k => !old || old.type === 'relation' || k !== 'relation').map(k => '<option value="' + k + '"' + (p.type === k ? ' selected' : '') + '>' + PT_ICON[k] + '  ' + PT_NAMES[k] + ' — ' + PT_HELP[k] + '</option>').join('');
+  const typeOpts = PT_ORDER.filter(k => (!old || old.type === 'relation' || k !== 'relation') && (k !== 'completed' || !BUILTIN_DB[dbId])).map(k => '<option value="' + k + '"' + (p.type === k ? ' selected' : '') + '>' + PT_ICON[k] + '  ' + PT_NAMES[k] + ' — ' + PT_HELP[k] + '</option>').join('');
   openSheet('<h3 id="sheetTitle">' + (old ? 'Edit the property' : 'New property') + ' <small class="hint">' + esc(dbName(dbId)) + '</small></h3><form id="peForm">' +
     '<label class="f">Name<input type="text" id="peName" value="' + esc(p.name) + '" maxlength="100" required placeholder="e.g. Genre, Pages, Rating"></label>' +
     '<label class="f">Type<select id="peType"' + (typeLocked ? ' disabled' : '') + '>' + typeOpts + '</select></label>' +
@@ -3037,6 +3079,7 @@ function propEditor(dbId, pid, after, preset, opts) {
       if (q('#peRel')) { p.rel = q('#peRel').value; p.of = q('#peOf') ? q('#peOf').value : p.of; p.fn = q('#peFn').value; }
       if (q('#peExpr')) p.expr = q('#peExpr').value;
       if (q('#peLabel')) { p.label = q('#peLabel').value; p.open = q('#peOpen').checked; }
+      if (q('#peOfDone')) p.of = q('#peOfDone').value;
     };
     const preview = () => {
       const el = q('#pePre'); if (!el) return;
@@ -3105,6 +3148,8 @@ function propEditor(dbId, pid, after, preset, opts) {
       if (OPT_TYPES.includes(p.type)) p.options = (p.options || []).filter(o => o.name.trim()).map(o => ({ ...o, name: o.name.trim() }));
       if (p.type === 'status' && !p.options.length) return err('A status needs at least one option.');
       if (p.type === 'rollup' && !p.rel) return err('Add a relation property first.');
+      if (p.type === 'completed' && !doneSources(dbId).length) return err('Add a checkbox or a status property first.');
+      if (p.type === 'completed' && !doneSources(dbId).some(y => y.id === p.of)) p.of = (doneSources(dbId).find(y => y.type === 'status') || doneSources(dbId)[0]).id;
       if (p.type === 'formula') { try { T.parseFormula(p.expr || ''); } catch (x) { return err('The formula has a problem: ' + x.message); } }
       if (p.type === 'relation' && p.ch && p.ch.x.trim()) { try { T.parseFormula(p.ch.x); } catch (x) { return err('The formula of “Which items to offer” has a problem: ' + x.message); } }
       if (p.type === 'button') p.acts = (p.acts || []).filter(a => a.p);
@@ -3132,7 +3177,8 @@ function propEditor(dbId, pid, after, preset, opts) {
       const changed = old && old.type !== def.type;
       const clean = T.propDef(def);
       if (!saveProp(dbId, clean)) return;
-      if (changed) convertValues(dbId, old, clean);
+      if (changed && clean.type !== 'completed') convertValues(dbId, old, clean);
+      if (clean.type === 'completed' && (!old || old.type !== 'completed' || old.of !== clean.of)) restampCompleted(dbId, clean.id);
       closeSheet(); if (after) after(def.id);
     });
     if (!old) q('#peName').focus();
@@ -3191,7 +3237,7 @@ function filterKind(p) {
   if (p.type === 'formula') return 'formula';
   if (['relation', 'nodes', 'tasks', 'items'].includes(p.type)) return 'rel';
   if (p.type === 'select' || p.type === 'status') return 'select';
-  if (['date', 'created', 'edited'].includes(p.type)) return 'date';
+  if (['date', 'created', 'edited', 'completed'].includes(p.type)) return 'date';
   if (p.type === 'files' || p.type === 'button') return 'files';
   return p.type; // multi, check
 }
@@ -3412,7 +3458,7 @@ function sortVal(x, p, dbId) {
   switch (p.type) {
     case 'number': case 'uid': return typeof v === 'number' ? v : parseFloat(v);
     case 'dur': return v || null;
-    case 'date': case 'created': case 'edited': { const t = dateMsOf(v); return Number.isFinite(t) ? t : null; }
+    case 'date': case 'created': case 'edited': case 'completed': { const t = dateMsOf(v); return Number.isFinite(t) ? t : null; }
     case 'check': return v ? 1 : 0;
     case 'select': case 'status': { const l = sortedOpts(p), i = l.findIndex(o => o.id === v); return i < 0 ? null : i; }
     case 'multi': { const l = sortedOpts(p), i = l.findIndex(o => o.id === v[0]); return i < 0 ? null : i; }
@@ -3458,7 +3504,7 @@ function bucket(ms, by) {
 const REL_GROUPS = { r1: 'Older', r2: 'Past 30 days', r3: 'Past 7 days', r4: 'Yesterday', r5: 'Today', r6: 'Tomorrow', r7: 'Next 7 days', r8: 'Next 30 days', r9: 'Later' };
 function dbGroupKeys(x, p, dbId, g) {
   let v = pval(x, p, dbId);
-  const date = ['date', 'created', 'edited'].includes(p.type) || (isTyped(v) && v.rt === 'date') || (isTyped(v) && v.rt === 'f' && v.v instanceof Date);
+  const date = ['date', 'created', 'edited', 'completed'].includes(p.type) || (isTyped(v) && v.rt === 'date') || (isTyped(v) && v.rt === 'f' && v.v instanceof Date);
   if (date) { const ms = isTyped(v) ? (v.v instanceof Date ? v.v.getTime() : v.v) : dateMsOf(v); return [bucket(ms, g.by || 'month')]; }
   if (isTyped(v)) { if (v.rt === 'f' && typeof v.v === 'boolean') return [v.v ? '1' : '0']; if ((v.rt === 'number' || v.rt === 'dur' || (v.rt === 'f' && typeof v.v === 'number')) && Number.isFinite(v.v)) v = v.v; else return [valText(x, p, dbId, v)]; }
   switch (p.type) {
@@ -4596,7 +4642,7 @@ function copyText(x, p, dbId) {
   if (p.type === 'check' || (isTyped(v) && v.rt === 'f' && typeof v.v === 'boolean')) return (isTyped(v) ? v.v : v) ? 'TRUE' : 'FALSE';
   if (p.type === 'number' || p.type === 'dur') return v == null || v === '' ? '' : p.type === 'dur' ? String(Math.round(v / 36000) / 100) : String(v);
   if (p.type === 'date') { const d = dParts(v); return !d ? '' : typeof v === 'number' ? T.dayKey(v) : String(v).replace('/', ' → ').replace(/T/g, ' '); }
-  if (p.type === 'created' || p.type === 'edited') { if (!v) return ''; const d = new Date(v); return T.dayKey(v) + ' ' + z2(d.getHours()) + ':' + z2(d.getMinutes()); }
+  if (p.type === 'created' || p.type === 'edited' || p.type === 'completed') { if (!v) return ''; const d = new Date(v); return T.dayKey(v) + ' ' + z2(d.getHours()) + ':' + z2(d.getMinutes()); }
   if (isTyped(v) && (v.rt === 'number' || v.rt === 'pct') && v.v != null) return String(Math.round(v.v * 1e6) / 1e6);
   if (isTyped(v) && v.rt === 'f' && typeof v.v === 'number') return Number.isFinite(v.v) ? String(Math.round(v.v * 1e6) / 1e6) : '';
   if (isTyped(v) && v.rt === 'f' && v.v instanceof Date) return T.dayKey(v.v.getTime());
@@ -4992,7 +5038,7 @@ function cardHTML(x, dbId, v, props, gk) {
     '<div class="dbcb"><div class="dbct">' + (v.icons ? itemIco(x, true) : '') + '<span class="dbtn">' + esc(itemName(x) || 'Untitled') + '</span></div>' +
     props.filter(p => p.id !== '$title').map(p => {
       const val = pval(x, p, dbId); if (p.type !== 'button' && p.type !== 'check' && isEmptyV(val)) return '';
-      const label = ['number', 'formula', 'rollup', 'dur', 'uid', 'date', 'created', 'edited'].includes(p.type) ? '<small class="dbcpk">' + esc(p.name) + '</small>' : '';
+      const label = ['number', 'formula', 'rollup', 'dur', 'uid', 'date', 'created', 'edited', 'completed'].includes(p.type) ? '<small class="dbcpk">' + esc(p.name) + '</small>' : '';
       return '<div class="dbcp t-' + p.type + '" title="' + esc(p.name) + '">' + label + valHTML(val, p, dbId, x) + (p.type === 'check' ? '<span>' + esc(p.name) + '</span>' : '') + '</div>';
     }).join('') + '</div></div>';
 }
@@ -5011,7 +5057,7 @@ const OPT_HEX = { gray: '#8c8c8c', brown: '#a0705a', orange: '#e07b24', yellow: 
 const CH_REL = ['relation', 'nodes', 'tasks', 'items'];
 const chXProps = dbId => allProps(dbId).filter(p => p.id === '$title' || GROUPABLE(p));
 const chYProps = dbId => allProps(dbId).filter(p => p.type !== 'title' && calcFns(p).includes('sum'));
-const chDateProp = (p, rows, dbId) => ['date', 'created', 'edited'].includes(p.type) || (p.type === 'rollup' && filterKind(p) === 'date') ||
+const chDateProp = (p, rows, dbId) => ['date', 'created', 'edited', 'completed'].includes(p.type) || (p.type === 'rollup' && filterKind(p) === 'date') ||
   (p.type === 'formula' && rows.slice(0, 20).some(x => { const v = pval(x, p, dbId); return isTyped(v) && (v.rt === 'date' || v.v instanceof Date); }));
 // a chart for a new view: along X a choice property if there is one, else a relation, else when entries were made
 function chartDefaults(dbId) {

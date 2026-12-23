@@ -364,7 +364,7 @@
     }
     return out;
   }
-  const PTYPES = ['text', 'number', 'select', 'multi', 'status', 'date', 'check', 'url', 'email', 'phone', 'files', 'relation', 'rollup', 'formula', 'created', 'edited', 'uid', 'button'];
+  const PTYPES = ['text', 'number', 'select', 'multi', 'status', 'date', 'check', 'url', 'email', 'phone', 'files', 'relation', 'rollup', 'formula', 'created', 'edited', 'completed', 'uid', 'button'];
   const OPT_COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
   const ROLL_FNS = ['list', 'ulist', 'count', 'values', 'unique', 'empty', 'notempty', 'pctempty', 'pctnotempty', 'sum', 'avg', 'median', 'min', 'max', 'range',
     'checked', 'unchecked', 'pct', 'pctun', 'earliest', 'latest', 'drange'];
@@ -417,6 +417,7 @@
     }
     if (type === 'rollup') { d.rel = pkey(p.rel); d.of = pkey(p.of) || '$title'; d.fn = ROLL_FNS.includes(p.fn) ? p.fn : 'count'; }
     if (type === 'formula') d.expr = str(p.expr, 4000);
+    if (type === 'completed') d.of = pkey(p.of); // the checkbox or status that means “complete” (2.22)
     if (type === 'uid') d.pre = str(p.pre, 12).replace(/[^A-Za-z0-9_-]/g, '');
     if (type === 'button') {
       d.label = str(p.label, 60).trim();
