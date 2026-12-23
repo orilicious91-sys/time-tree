@@ -1157,9 +1157,16 @@ span.pkck{width:12px}
 /* 2.7: the Activities list is flat: no room kept for open/close arrows */
 #tree .node>.sp{display:none}
 #tree .node[data-p]::before{left:-12px}
+/* a date box and its × (2.26) */
+.dcl{display:flex;align-items:center;gap:2px;flex:1 1 140px;min-width:0}
+.dcl input[type=date]{flex:1 1 0;width:100%;min-width:0}
+.dclx{display:none;flex:none;width:32px;height:32px;border:0;border-radius:50%;background:none;color:var(--mut);font-size:20px;line-height:1;padding:0;place-items:center}
+.dcl.has .dclx,.dclx.on{display:grid}
+.dclx:hover{background:var(--hover,var(--soft));color:var(--ink)}
+@media (pointer:coarse){.dclx{width:40px;height:40px;font-size:23px}}
 /* 2.7: dates with an optional time */
 .dwt{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.dwt input[type=date]{flex:1 1 140px;min-width:0}
+.dwt .dcl{flex:1 1 150px}
 .dwtt{display:inline-flex;align-items:center;gap:2px;flex:none}
 .dwtb{display:inline-flex;align-items:center;gap:6px;min-height:var(--ctl,44px);padding:0 12px;white-space:nowrap;color:var(--mut);font-weight:600}
 .dwtb svg{width:18px;height:18px}
@@ -1207,7 +1214,7 @@ span.pkck{width:12px}
 .pgseg{display:inline-flex}
 .pgtog{margin:0;font-weight:500}
 .pgprop .dwt{flex:1;max-width:420px}
-@media (max-width:600px){.pgprop{grid-template-columns:108px minmax(0,1fr);gap:8px}.pgk{font-size:13px}.pgdates{flex-wrap:wrap}.pgdate{flex:1 1 130px}}
+@media (max-width:600px){.pgprop{grid-template-columns:108px minmax(0,1fr);gap:8px}.pgk{font-size:13px}.pgdates{flex-wrap:wrap}.pgdates .dcl{flex:1 1 170px}}
 .pgbody{border-top:1px solid var(--line);padding-top:14px;margin-bottom:8px}
 .pgbody .ned{min-height:140px}
 .pgsec{margin:28px 0 0}

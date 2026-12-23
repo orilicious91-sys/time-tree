@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.25.0';
+const APP_VERSION = '2.26.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -1136,10 +1136,10 @@ function editNode(id, preset) {
       '<label><input type="radio" name="nat" value="project"' + (cur.nature === 'project' ? ' checked' : '') + '> Project</label></div></div>' : '') +
     '<div class="f"><span>Parent</span><div class="multi" id="fParents"></div></div>' +
     (group ? '<p class="hint" id="fCatHint">A category is permanent, so it has no dates.</p>' : '') +
-    '<div id="fPlan"><div class="two"><label class="f">Planned start<input type="date" id="fPs" value="' + esc(cur.ps) + '"></label>' +
-    '<label class="f">Planned end<input type="date" id="fPe" value="' + esc(cur.pe) + '"></label></div></div>' +
-    (group ? '<div id="fProj"><div class="two"><label class="f">Started on<input type="date" id="fSt" value="' + esc(cur.started) + '"></label>' +
-      '<label class="f">Finished on<input type="date" id="fFin" value="' + (cur.finished ? T.dayKey(cur.finished) : '') + '"></label></div>' +
+    '<div id="fPlan"><div class="two"><label class="f">Planned start' + dateBox('id="fPs"', cur.ps, 'planned start') + '</label>' +
+    '<label class="f">Planned end' + dateBox('id="fPe"', cur.pe, 'planned end') + '</label></div></div>' +
+    (group ? '<div id="fProj"><div class="two"><label class="f">Started on' + dateBox('id="fSt"', cur.started, 'start date') + '</label>' +
+      '<label class="f">Finished on' + dateBox('id="fFin"', cur.finished ? T.dayKey(cur.finished) : '', 'finish date') + '</label></div>' +
       '<p class="hint">A project stays in your history when it’s finished, with when it started and ended.</p></div>' : '') +
     '<div class="f">Icon<span class="iconrow"><button type="button" class="icbtn" id="fIconBtn" aria-label="Choose an icon"><span id="fPrev"></span></button>' +
       '<button type="button" class="btn sm" id="fIconPick">Choose an icon</button>' +
@@ -1175,7 +1175,7 @@ function editNode(id, preset) {
     };
     q('#fIconBtn').addEventListener('click', choose);
     q('#fIconPick').addEventListener('click', choose);
-    sh.querySelectorAll('input[name=nat]').forEach(r => r.addEventListener('change', () => { projVis(); if (r.value === 'project' && r.checked && !q('#fSt').value) q('#fSt').value = todayStr(); }));
+    sh.querySelectorAll('input[name=nat]').forEach(r => r.addEventListener('change', () => { projVis(); if (r.value === 'project' && r.checked && !q('#fSt').value) { q('#fSt').value = todayStr(); dclSync(q('#fSt')); } }));
     q('#fSw').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; q('#fColor').value = b.dataset.c; prev(); });
     q('form').addEventListener('submit', e => {
       e.preventDefault();
@@ -1417,9 +1417,29 @@ function editTask(id, preset, back) {
   }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
 }
 
+// A date box with a × that clears it (2.26): phones show no other way to empty a date.
+function dateBox(attrs, v, what) {
+  return '<span class="dcl' + (v ? ' has' : '') + '"><input type="date" ' + attrs + ' value="' + esc(v || '') + '"><button type="button" class="dclx" data-dclear="' + esc(what) + '" aria-label="Clear the ' + esc(what) + '" title="Clear">×</button></span>';
+}
+const dclSync = inp => { const b = inp && inp.closest('.dcl'); if (b) b.classList.toggle('has', !!inp.value); };
+for (const ev of ['input', 'change']) document.addEventListener(ev, e => { if (e.target.type === 'date') dclSync(e.target); }, true);
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-dclear]'); if (!b) return;
+  e.preventDefault();
+  const inp = b.parentElement.querySelector('input'); if (!inp || !inp.value) return;
+  const x = b.closest('#pg') ? pageItem(pg.id) : null, was = x && { ps: x.ps || '', pe: x.pe || '', pst: x.pst || '', pet: x.pet || '' };
+  inp.value = '';
+  inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+  // on a page it's saved right away, so offer a way back
+  if (x) clearedToast(x, was, b.dataset.dclear);
+});
+function clearedToast(x, was, what) {
+  const patch = isTaskItem(x) ? was : { ps: was.ps, pe: was.pe };
+  toast(what[0].toUpperCase() + what.slice(1) + ' cleared.', 'Undo', () => { const y = anyItem(x.id); if (y) putAny(y, patch); });
+}
 // A planned date with an optional time: the date box, and a button that adds a time with the clock.
 function planField(id, label, d, hm) {
-  return '<div class="f"><span id="' + id + 'l">' + label + '</span><div class="dwt"><input type="date" id="' + id + '" value="' + esc(d || '') + '" aria-labelledby="' + id + 'l">' +
+  return '<div class="f"><span id="' + id + 'l">' + label + '</span><div class="dwt">' + dateBox('id="' + id + '" aria-labelledby="' + id + 'l"', d, label === 'Due' ? 'due date' : label.toLowerCase()) +
     '<span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(hm) ? hm : '') + '"></button>' +
     '<button type="button" class="dwtx" id="' + id + 'X" aria-label="Remove the time" title="Remove the time">×</button></span></div></div>';
 }
@@ -2606,13 +2626,13 @@ function inlineInput(el, value, kind, save, opts) {
 function dateSheet(title, v, withTime, save, noEnd) {
   const d = dParts(v) || {};
   const a = d.a || (typeof v === 'number' ? T.dayKey(v) : ''), at = d.at || '', b = d.b || '', bt = d.bt || '';
-  openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><form>' + (withTime ? planField('dsD', 'Date', a, at) : '<label class="f">Date<input type="date" id="dsD" value="' + esc(a) + '"></label>') +
+  openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><form>' + (withTime ? planField('dsD', 'Date', a, at) : '<label class="f">Date' + dateBox('id="dsD"', a, 'date') + '</label>') +
     (noEnd ? '' : '<label class="chk"><input type="checkbox" id="dsHasE"' + (b ? ' checked' : '') + '> End date</label><div id="dsEw"' + (b ? '' : ' hidden') + '>' +
-      (withTime ? planField('dsE', 'End', b, bt) : '<label class="f">End<input type="date" id="dsE" value="' + esc(b) + '"></label>') + '</div>') +
+      (withTime ? planField('dsE', 'End', b, bt) : '<label class="f">End' + dateBox('id="dsE"', b, 'end') + '</label>') + '</div>') +
     '<p class="err" id="dsErr" hidden></p><div class="btns"><button type="button" class="btn warn left" id="dsClear">Clear</button><button type="button" class="btn" data-x>Cancel</button><button class="btn pri">Save</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     if (withTime) { planWire(sh, 'dsD', 'Date'); if (q('#dsE')) planWire(sh, 'dsE', 'End'); }
-    if (q('#dsHasE')) q('#dsHasE').addEventListener('change', e => { q('#dsEw').hidden = !e.target.checked; if (e.target.checked && !q('#dsE').value) q('#dsE').value = q('#dsD').value; });
+    if (q('#dsHasE')) q('#dsHasE').addEventListener('change', e => { q('#dsEw').hidden = !e.target.checked; if (e.target.checked && !q('#dsE').value) { q('#dsE').value = q('#dsD').value; dclSync(q('#dsE')); } });
     q('#dsClear').addEventListener('click', () => { closeSheet(); save(null); });
     q('form').addEventListener('submit', e => {
       e.preventDefault();
@@ -4399,7 +4419,7 @@ function customPropRows(x) {
   const ro = p => isRO(p) && p.type !== 'formula' && p.type !== 'rollup';
   const row = p => '<div class="pgprop pgcp" data-pk="' + esc(p.id) + '"><span class="pgk"><button type="button" class="pgpk" data-pg="pmenu" data-pid="' + esc(p.id) + '" title="' + esc(p.desc || PT_NAMES[p.type]) + '"><span class="pti" aria-hidden="true">' + PT_ICON[p.type] + '</span>' + esc(p.name) + '</button></span>' +
     '<div class="pgv pgcell t-' + p.type + (ro(p) ? ' ro' : '') + '" data-pg="cell" data-pid="' + esc(p.id) + '"' + (ro(p) ? '' : ' tabindex="0" role="button" aria-label="' + (p.type === 'button' ? esc(p.label || p.name) : p.type === 'formula' ? 'Edit the formula of ' + esc(p.name) : p.type === 'rollup' ? 'Edit the rollup ' + esc(p.name) : 'Change ' + esc(p.name)) + '"') + (p.type === 'formula' || p.type === 'rollup' ? ' title="' + (p.type === 'formula' ? 'Click to edit the formula' : 'Click to edit the rollup') + '"' : '') + '>' +
-    (cellHTML(x, p, dbId) || '<span class="pgempty">Empty</span>') + '</div></div>';
+    (cellHTML(x, p, dbId) || '<span class="pgempty">Empty</span>') + (p.type === 'date' && !ro(p) && !empty(p) ? '<button type="button" class="dclx on" data-pg="clearprop" data-id="' + esc(p.id) + '" aria-label="Clear ' + esc(p.name) + '" title="Clear">×</button>' : '') + '</div></div>';
   return [...shown, ...(open ? more : [])].map(row).join('') +
     '<div class="pgprop pgaddp"><span class="pgk"></span><div class="pgv"><button type="button" class="btn sm pgaddprop" data-pg="addprop">' + plusSVG + ' Add a property</button>' +
     (more.length ? '<button type="button" class="btn sm" data-pg="moreprops" aria-expanded="' + open + '">' + (open ? 'Hide ' + plural(more.length, 'property', 'properties') : plural(more.length, 'more property', 'more properties')) + '</button>' : '') + '</div></div>';
@@ -5821,7 +5841,7 @@ function pageCrumbs(x) {
 const pgRow = (label, html, cls) => '<div class="pgprop' + (cls ? ' ' + cls : '') + '" data-pk="b:' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '"><span class="pgk">' + label + '</span><div class="pgv">' + html + '</div></div>';
 const pgChips = (ids, labelOf, rm, add, empty) => '<div class="pgchips">' + (ids.length ? ids.map(v => '<span class="mchip">' + pkIcon(v) + '<span class="mct">' + esc(labelOf(v)) + '</span><button type="button" data-pg="' + rm + '" data-id="' + esc(v) + '" aria-label="Remove ' + esc(labelOf(v)) + '">×</button></span>').join('') : '<span class="pgnone">' + esc(empty) + '</span>') +
   '<button type="button" class="mpadd sm" data-pg="' + add + '">' + plusSVG + (ids.length ? 'Add' : 'Choose') + '</button></div>';
-const pgDate = (key, v) => '<input type="date" class="pgdate" data-pg="' + key + '" value="' + esc(v || '') + '" aria-label="' + (key === 'ps' ? 'Planned start' : 'Planned end') + '">';
+const pgDate = (key, v) => dateBox('class="pgdate" data-pg="' + key + '" aria-label="' + (key === 'ps' ? 'Planned start' : 'Planned end') + '"', v, key === 'ps' ? 'planned start' : 'planned end');
 
 function pageProps(x) {
   const n = now(), task = isTaskItem(x);
@@ -5852,7 +5872,7 @@ function pageProps(x) {
   let h = '';
   if (done) h += pgRow('Done', '<span>' + esc(shortDay(x.done)) + ' at ' + esc(hm(x.done)) + '</span><button type="button" class="btn sm" data-pg="donetime">Change</button>');
   h += pgRow('Parent', pgChips(parentIds(x).filter(y => !ex.has(y)), itemLabel, 'rmparent', 'parent', 'No parent (a loose task)'));
-  const pf = (id, label, d, t) => '<div class="dwt"><input type="date" id="' + id + '" value="' + esc(d || '') + '" aria-label="' + label + '"><span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(t) ? t : '') + '"></button>' +
+  const pf = (id, label, d, t) => '<div class="dwt">' + dateBox('id="' + id + '" aria-label="' + label + '"', d, label === 'Due' ? 'due date' : label.toLowerCase()) + '<span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(t) ? t : '') + '"></button>' +
     '<button type="button" class="dwtx" id="' + id + 'X" aria-label="Remove the time" title="Remove the time">×</button></span></div>';
   h += pgRow('Planned start', pf('pgPs', 'Planned start', x.ps, x.pst));
   h += pgRow('Due', pf('pgPe', 'Due', x.pe, x.pet) + (x.ps && x.pe && T.atHM(x.pe, x.pet, true) < T.atHM(x.ps, x.pst) ? '<p class="err" style="margin:4px 0 0">The due date is before the planned start.</p>' : ''));
@@ -6118,6 +6138,11 @@ function taskMenu(id) {
     const n = T.descendants(id, taskKids()).size;
     confirmSheet('Delete “' + t.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' go with it. ' : '') + 'It goes to the Trash; time already tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => trashToast(deleteTask(id), '“' + t.title + '” moved to the Trash.') }]);
   }, 'warn']);
+  if (t.ps || t.pe) items.splice(Math.max(1, items.length - 1), 0, [t.ps && t.pe ? 'Clear its dates' : t.pe ? 'Clear the due date' : 'Clear the planned start', () => {
+    const y = anyItem(id); if (!y) return;
+    const was = { ps: y.ps || '', pe: y.pe || '', pst: y.pst || '', pet: y.pet || '' };
+    putAny(y, { ps: '', pe: '', pst: '', pet: '' }); clearedToast(y, was, was.ps && was.pe ? 'dates' : was.pe ? 'due date' : 'planned start');
+  }]);
   menuSheet(t.title, items);
 }
 function pagePick(kind) {
@@ -6203,6 +6228,10 @@ $('pg').addEventListener('click', e => {
   else if (d === 'timer') toggleActivity(x.id);
   else if (d === 'ttimer') toggleTaskTimer(x.id);
   else if (d === 'actgo') toggleActivity(id);
+  else if (d === 'clearprop') {
+    const p = findProp(dbIdOf(x), id), was = (x.props || {})[id]; if (!p) return;
+    setProp(x, id, null); toast('“' + p.name + '” cleared.', 'Undo', () => { const y = anyItem(x.id); if (y) setProp(y, id, was); });
+  }
   else if (d === 'unarch') pageSave({ arch: false });
   else if (d === 'donetime') doneSheet(x.id);
   else if (d === 'addin') chooseNew(x.id);
@@ -6215,7 +6244,7 @@ $('pg').addEventListener('change', e => {
   const el = e.target, x = pageItem(pg.id); if (!x) return;
   if (el.matches('.pgdate')) {
     const ps = el.dataset.pg === 'ps' ? el.value : x.ps, pe = el.dataset.pg === 'pe' ? el.value : x.pe;
-    if (ps && pe && pe < ps) { toast('The planned end is before the start.'); el.value = el.dataset.pg === 'ps' ? x.ps : x.pe; return; }
+    if (ps && pe && pe < ps) { toast('The planned end is before the start.'); el.value = (el.dataset.pg === 'ps' ? x.ps : x.pe) || ''; dclSync(el); return; }
     pageSave({ ps, pe }); el.blur();
   } else if (el.matches('[data-pg=timed]')) pageSave({ timed: el.checked });
   else if (el.matches('#pgPs, #pgPe')) { pageDates(); el.blur(); }
@@ -6499,17 +6528,23 @@ function bulkTasks(w) {
       });
     });
   } else if (w === 'dates') {
-    openSheet('<h3 id="sheetTitle">Dates for ' + esc(what) + '</h3><form novalidate><p class="hint">Leave a date empty to remove it.</p>' +
-      '<div class="two"><label class="f">Planned start<input type="date" id="bdS"></label><label class="f">Planned end (due)<input type="date" id="bdE"></label></div>' +
+    openSheet('<h3 id="sheetTitle">Dates for ' + esc(what) + '</h3><form novalidate><p class="hint">A date you leave empty stays as it is on each task. Tick Clear to remove it from all of them.</p>' +
+      '<div class="two"><div><label class="f">Planned start' + dateBox('id="bdS"', '', 'planned start') + '</label><label class="chk"><input type="checkbox" id="bdSc"> Clear the planned start</label></div>' +
+      '<div><label class="f">Due' + dateBox('id="bdE"', '', 'due date') + '</label><label class="chk"><input type="checkbox" id="bdEc"> Clear the due date</label></div></div>' +
       '<p class="err" id="bdErr" hidden></p><div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Apply</button></div></form>', sh => {
+      for (const k of ['S', 'E']) { const c = sh.querySelector('#bd' + k + 'c'), i = sh.querySelector('#bd' + k); c.addEventListener('change', () => { if (c.checked) i.value = ''; dclSync(i); }); i.addEventListener('input', () => { if (i.value) c.checked = false; }); }
       sh.querySelector('form').addEventListener('submit', ev => {
         ev.preventDefault();
-        const ps = sh.querySelector('#bdS').value, pe = sh.querySelector('#bdE').value;
-        if (ps && pe && pe < ps) { const er = sh.querySelector('#bdErr'); er.textContent = 'The end is before the start.'; er.hidden = false; return; }
+        const ps = sh.querySelector('#bdS').value, pe = sh.querySelector('#bdE').value, cs = sh.querySelector('#bdSc').checked, ce = sh.querySelector('#bdEc').checked;
+        const er = sh.querySelector('#bdErr'), err = m => { er.textContent = m; er.hidden = false; };
+        if (!ps && !pe && !cs && !ce) return err('Choose a date, or tick Clear.');
+        const patch = { ...(cs ? { ps: '', pst: '' } : ps ? { ps } : {}), ...(ce ? { pe: '', pet: '' } : pe ? { pe } : {}) };
+        const bad = list.filter(t => { const y = { ...t, ...patch }; return y.ps && y.pe && y.pe < y.ps; }).length;
+        if (bad) return err(ps && pe ? 'The due date is before the start.' : 'On ' + plural(bad, 'task') + ', the due date would be before the start.');
         const before = list.map(t => ({ ...t }));
         onCloseFn = null; closeSheet();
-        for (const t of list) putTask({ ...t, ps, pe });
-        toast('Dates set for ' + what + '.', 'Undo', () => { for (const t of before) putTask(t); toast('Undone.'); });
+        for (const t of list) putTask({ ...t, ...patch });
+        toast('Dates ' + (ps || pe ? 'changed' : 'cleared') + ' for ' + what + '.', 'Undo', () => { for (const t of before) putTask(t); toast('Undone.'); });
       });
     });
   } else if (w === 'del') {
