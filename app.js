@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.20.0';
+const APP_VERSION = '2.21.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -7885,7 +7885,9 @@ const look = () => {
   if (typeof L.scene !== 'string' || !L.scene) L.scene = LOOK0.scene;
   const n = (v, a, b, d) => Number.isFinite(+v) ? Math.min(b, Math.max(a, +v)) : d;
   // on a phone the panel covers the whole width, so by default it lets more of the background through
-  L.blur = n(L.blur, 0, 30, 0); L.fade = n(L.fade, 0, 85, 0); L.glass = n(ui.look && ui.look.glass != null ? ui.look.glass : innerWidth < 900 ? 30 : 14, 0, 60, 14);
+  // 2.21: the panels can let the picture through much more (up to 95%), with less frosting by default, so you see the picture clearly
+  L.blur = n(L.blur, 0, 30, 0); L.fade = n(L.fade, 0, 85, 0); L.glass = n(ui.look && ui.look.glass != null ? ui.look.glass : innerWidth < 900 ? 45 : 30, 0, 95, 30);
+  L.frost = n(ui.look && ui.look.frost != null ? ui.look.frost : 4, 0, 30, 4);
   return L;
 };
 /* colour helpers for the custom accent and the picture's colours */
@@ -8203,6 +8205,9 @@ function applyLook() {
   d.style.setProperty('--lkblur', (L.bg === 'pic' ? L.blur : 0) + 'px');
   d.style.setProperty('--lkfade', String(bg === 'pic' ? L.fade / 100 : 0));
   d.style.setProperty('--lkglass', (100 - L.glass) + '%');
+  d.style.setProperty('--lkfrost', L.frost + 'px');
+  // very see-through panels: a soft glow behind the text keeps it readable on a busy picture
+  d.setAttribute('data-lk-halo', bg !== 'none' && L.glass >= 40 ? '1' : '0');
   applyScene({ ...L, bg });
   for (const a of document.querySelectorAll('.tabs a')) a.hidden = a.dataset.v !== 'data' && L.hide.includes(a.dataset.v);
   requestAnimationFrame(() => {
@@ -8211,6 +8216,25 @@ function applyLook() {
   });
 }
 function lookNow() { return { ...look(), picLoaded: !!lookPicURL }; } // the look as it is now (for checks)
+const eyeSVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;vertical-align:-4px"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+// hides the app for a moment so you see the whole picture behind it; a tap or any key brings it back
+function peekPicture() {
+  if (document.documentElement.classList.contains('lkpeek')) return;
+  const x = document.createElement('button'); x.type = 'button'; x.id = 'lkPeekX';
+  x.innerHTML = '<span>Tap anywhere to come back</span>'; x.setAttribute('aria-label', 'Come back to the app');
+  document.documentElement.classList.add('lkpeek'); document.documentElement.append(x);
+  const back = () => { document.documentElement.classList.remove('lkpeek'); x.remove(); removeEventListener('keydown', key, true); };
+  const key = e => { e.preventDefault(); e.stopPropagation(); back(); };
+  x.addEventListener('click', back); addEventListener('keydown', key, true);
+  setTimeout(() => x.focus(), 50);
+}
+// on a phone the Appearance sheet covers the screen: while you move a slider it fades, so you see what you change
+document.addEventListener('pointerdown', e => {
+  const r = e.target.closest && e.target.closest('.lookm input[type=range]'); if (!r || !matchMedia('(max-width: 899px)').matches) return;
+  const m = $('modal'); m.classList.add('lksliding');
+  const up = () => { setTimeout(() => m.classList.remove('lksliding'), 350); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); };
+  addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+}, true);
 function setLook(k, v) { ui.look = { ...look(), [k]: v }; applyLook(); saveUI(); }
 function setLooks(o) { ui.look = { ...look(), ...o }; applyLook(); saveUI(); }
 function openLook(start) {
@@ -8235,7 +8259,9 @@ function openLook(start) {
         range('lkBlur', 'Blur', 0, 30) + range('lkFade', 'Fade', 0, 85) +
         '<div id="lkSwBox"><div class="lsub">Accent colours from your picture</div><div class="lsw" id="lkSw"></div></div>' +
         '<p class="hint">The picture fills the back, behind see-through panels. It stays on this device and never goes to GitHub.</p></div></div>' +
-      '<div id="lkGlassBox" style="margin-top:12px">' + range('lkGlass', 'See-through', 0, 60) + '</div>' +
+      '<div id="lkGlassBox" style="margin-top:12px">' + range('lkGlass', 'See-through', 0, 95) + range('lkFrost', 'Frosted glass', 0, 30) +
+        '<p class="hint" style="margin:2px 0 8px">More see-through and less frosted glass show the picture more clearly behind the app. Past 40% see-through, the text gets a soft glow so it stays readable.</p>' +
+        '<button type="button" class="btn" id="lkPeek">' + eyeSVG + ' Look at the whole picture</button></div>' +
     '</div>' +
     '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw">' + ACCENTS.map(([c, name]) =>
       '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + name + '" title="' + name + '"></button>').join('') +
@@ -8282,7 +8308,7 @@ function openLook(start) {
       q('#lkSwBox').hidden = !has || !L.picSw.length;
       q('#lkSw').innerHTML = L.picSw.map(c => '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + c + '" title="' + c + '" aria-pressed="' + (c.toLowerCase() === L.accent.toLowerCase()) + '"></button>').join('');
       const put = (id, v, txt) => { const r = q('#' + id); if (document.activeElement !== r) r.value = v; q('#' + id + 'O').textContent = txt; };
-      put('lkBlur', L.blur, L.blur + ' px'); put('lkFade', L.fade, L.fade + '%'); put('lkGlass', L.glass, L.glass + '%');
+      put('lkBlur', L.blur, L.blur + ' px'); put('lkFade', L.fade, L.fade + '%'); put('lkGlass', L.glass, L.glass + '%'); put('lkFrost', L.frost, L.frost + ' px');
       const [h, s, l] = hexHSL(L.accent);
       put('lkHue', Math.round(h), Math.round(h) + '°'); put('lkShade', Math.round(l * 100), Math.round(l * 100) + '%'); put('lkSat', Math.round(s * 100), Math.round(s * 100) + '%');
       const sh2 = q('#lkShade'); sh2.classList.add('lshade'); q('#lkHue').classList.add('lhue');
@@ -8296,6 +8322,7 @@ function openLook(start) {
     lookSync = () => { if (q('#lkScenes') && q('#lkScenes').isConnected) sync(); else lookSync = null; };
     const pickFile = () => q('#lkFile').click();
     sh.addEventListener('click', e => {
+      if (e.target.closest('#lkPeek')) { peekPicture(); return; }
       const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],#lkScRestore,#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
       if (b.dataset.sedit) { editScene(b.dataset.sedit); return; }
       if (b.dataset.snew != null) { editScene(null); return; }
@@ -8326,6 +8353,7 @@ function openLook(start) {
       if (id === 'lkBlur') setLook('blur', v);
       else if (id === 'lkFade') setLook('fade', v);
       else if (id === 'lkGlass') setLook('glass', v);
+      else if (id === 'lkFrost') setLook('frost', v);
       else if (id === 'lkHue' || id === 'lkShade' || id === 'lkSat') setLook('accent', hslHex(+q('#lkHue').value, +q('#lkSat').value / 100, +q('#lkShade').value / 100));
       else if (id === 'lkHex') { const m = /^#?([0-9a-f]{6})$/i.exec(e.target.value.trim()); if (m) setLook('accent', '#' + m[1].toLowerCase()); }
       else return;

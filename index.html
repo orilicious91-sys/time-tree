@@ -647,11 +647,24 @@ html[data-lk-bg=scene] #lkbg,html[data-lk-bg=pic] #lkbg{display:block;position:f
 html[data-lk-bg=pic] #lkbg{inset:calc(var(--lkblur,0px) * -2);background-image:var(--lkpic,none);filter:blur(var(--lkblur,0px))}
 html[data-lk-bg=scene] #lkbg{inset:calc(var(--lkblur,0px) * -2);filter:blur(var(--lkblur,0px))}
 #lkbg::after{content:"";position:absolute;inset:0;background:var(--bg);opacity:var(--lkfade,0)}
+/* very see-through panels: a soft glow of the background colour behind the text */
+html[data-lk-halo="1"] main,html[data-lk-halo="1"] .top{text-shadow:0 0 1px var(--bg),0 0 4px color-mix(in srgb,var(--bg) 85%,transparent)}
+html[data-lk-halo="1"] main :is(input,textarea,select,.selb,.btn,button.pri,.opt,.ptag,.chip){text-shadow:none}
+/* looking at the whole picture: the app steps aside */
+html.lkpeek body>*:not(#lkbg){opacity:0;pointer-events:none;transition:opacity .25s}
+html.lkpeek body{background:transparent}
+#lkPeekX{position:fixed;inset:0;z-index:100;border:0;background:transparent;display:flex;align-items:flex-end;justify-content:center;padding-bottom:max(24px,env(safe-area-inset-bottom));cursor:pointer}
+#lkPeekX span{background:rgba(20,20,20,.55);color:#fff;font:500 14px ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif;padding:8px 14px;border-radius:999px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);animation:lkpeekh 3s forwards}
+@keyframes lkpeekh{0%,70%{opacity:1}100%{opacity:0}}
+html:not([data-lk-bg=scene]):not([data-lk-bg=pic]) #lkPeek{display:none}
+/* the Appearance sheet fades while a slider moves (phones) */
+.modal.lookm.lksliding{background:transparent}
+.modal.lookm.lksliding .sheet{opacity:.22;transition:opacity .15s}
 html[data-lk-bg=scene] body,html[data-lk-bg=pic] body{background:transparent}
 html[data-lk-bg=scene] main,html[data-lk-bg=pic] main{position:relative}
 @media (max-width:899px){html[data-lk-bg=scene] main,html[data-lk-bg=pic] main{display:flow-root;min-height:calc(100vh - 100px)}}
-html[data-lk-bg=scene] main::before,html[data-lk-bg=pic] main::before{content:"";position:absolute;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) var(--lkglass,86%),transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
-html[data-lk-bg=scene] .top,html[data-lk-bg=pic] .top{background:color-mix(in srgb,var(--bg) var(--lkglass,86%),transparent)!important;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+html[data-lk-bg=scene] main::before,html[data-lk-bg=pic] main::before{content:"";position:absolute;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) var(--lkglass,86%),transparent);-webkit-backdrop-filter:blur(var(--lkfrost,4px));backdrop-filter:blur(var(--lkfrost,4px))}
+html[data-lk-bg=scene] .top,html[data-lk-bg=pic] .top{background:color-mix(in srgb,var(--bg) var(--lkglass,86%),transparent)!important;-webkit-backdrop-filter:blur(var(--lkfrost,4px));backdrop-filter:blur(var(--lkfrost,4px))}
 @media (min-width:900px){
   html[data-lk-bg=scene]:not([data-lk-nav=top]) .top,html[data-lk-bg=pic]:not([data-lk-nav=top]) .top{background:color-mix(in srgb,var(--side) var(--lkglass,86%),transparent)!important}
   html[data-lk-bg=scene] main,html[data-lk-bg=pic] main{min-height:100vh}
