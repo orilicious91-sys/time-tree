@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.22.0';
+const APP_VERSION = '2.23.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -18,10 +18,10 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'))
 const ui = { view: 'track', open: {}, topen: {}, tclosed: {}, arch: false, fin: false, hAct: '', hDays: 14, range: 'today', from: '', to: '',
   tFilter: '', showDone: false, doneN: 40, nq: '', qAct: '', qTimed: false, rscope: [], rchart: 'bars', rmetric: 'time', roff: 0, cq: '', ck: 'all', cN: 150, xq: '' };
 try { Object.assign(ui, JSON.parse(localStorage.getItem('time-tree.ui') || '{}')); } catch (e) { /* defaults */ }
-ui.sel = null; ui.selLast = null; ui.asel = null; ui.ksel = null;
+ui.sel = null; ui.selLast = null; ui.asel = null; ui.ksel = null; ui.nsel = null;
 ui.view = 'track'; ui.hDays = 14; ui.doneN = 40;
 let uiT = 0;
-const saveUINow = () => { clearTimeout(uiT); try { const { sel, selLast, asel, ksel, aLast, kLast, ...keep } = ui; localStorage.setItem('time-tree.ui', JSON.stringify(keep)); } catch (e) { /* ignore */ } };
+const saveUINow = () => { clearTimeout(uiT); try { const { sel, selLast, asel, ksel, nsel, aLast, kLast, nLast, ...keep } = ui; localStorage.setItem('time-tree.ui', JSON.stringify(keep)); } catch (e) { /* ignore */ } };
 const saveUI = () => { clearTimeout(uiT); uiT = setTimeout(saveUINow, 400); };
 addEventListener('pagehide', saveUINow);
 
@@ -379,7 +379,7 @@ document.addEventListener('keydown', e => {
   if (document.querySelector('.dtp')) return;
   if (!$('modal').hidden) closeSheet();
   else if (ui.sel) { ui.sel = null; drawHist(); }
-  else if (ui.asel || ui.ksel) { ui.asel = null; ui.ksel = null; render(); }
+  else if (ui.asel || ui.ksel || ui.nsel) { ui.asel = null; ui.ksel = null; ui.nsel = null; render(); }
 });
 
 /* ---------- drop-downs: the app's own menu, never the phone's plain list ---------- */
@@ -6362,6 +6362,7 @@ function drawTree() {
 // kind 'a': activities (Activities tab), 'k': open tasks (Tasks tab)
 const SELS = {
   a: { key: 'asel', bar: 'aBar', btn: 'aSelBtn', help: 'aSelHelp', view: 'v-track', rows: () => [...document.querySelectorAll('#tree .node[data-id]')].map(x => x.dataset.id), has: id => S.nodes.has(id), word: ['activity', 'activities'] },
+  n: { key: 'nsel', bar: 'nBar', btn: 'nSelBtn', help: 'nSelHelp', view: 'v-notes', rows: () => [...document.querySelectorAll('#nlist .ncard[data-note]')].map(x => x.dataset.note), has: id => S.notes.has(id), word: ['note', 'notes'] },
   k: { key: 'ksel', bar: 'kBar', btn: 'kSelBtn', help: 'kSelHelp', view: 'v-tasks', rows: () => [...document.querySelectorAll('#tlist .task[data-id]')].map(x => x.dataset.id), has: id => S.tasks.has(id), word: ['task', 'tasks'] }
 };
 function drawSelBar(k) {
@@ -6378,6 +6379,8 @@ function drawSelBar(k) {
     const allArch = n && [...sel].every(id => (S.nodes.get(id) || {}).arch);
     h += '<button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>' +
       '<button type="button" class="btn sm" data-sb="arch"' + off + '>' + (allArch ? 'Unarchive' : 'Archive') + '</button>';
+  } else if (k === 'n') {
+    h += '<button type="button" class="btn sm" data-sb="parent"' + off + '>Parent…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>';
   } else {
     h += '<button type="button" class="btn sm" data-sb="tick"' + off + '>Mark as done</button><button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>' +
       '<button type="button" class="btn sm" data-sb="dates"' + off + '>Dates</button>';
@@ -6402,7 +6405,32 @@ function selBarClick(k, e) {
   else if (w === 'none') { sel.clear(); render(); }
   else if (w === 'close') { ui[c.key] = null; render(); }
   else if (k === 'a') bulkActs(w);
+  else if (k === 'n') bulkNotes(w);
   else bulkTasks(w);
+}
+// several notes at once (2.23): a parent for all of them, copies, or the Trash
+function bulkNotes(w) {
+  const list = [...ui.nsel].map(id => S.notes.get(id)).filter(Boolean); if (!list.length || !guard()) return;
+  const n = list.length, what = plural(n, 'note');
+  if (w === 'copy') {
+    const made = [];
+    for (const x of list) { const c = { ...x, id: T.uid('n'), title: copyName(x.title || 'Untitled note'), created: now(), updated: now() }; delete c.no; Store.putNote(c); made.push(c.id); }
+    ui.nsel.clear();
+    toast('Copied ' + what + '.', 'Undo', () => { for (const id of made) Store.delNote(id); toast('The copies are gone.'); });
+  } else if (w === 'parent') {
+    const before = list.map(x => ({ ...x })), values = parentIds(list[0]).filter(id => list.every(x => parentIds(x).includes(id)));
+    let changed = false;
+    openPicker({ title: 'Parent of ' + what, ...parentChoice(list[0]), values,
+      onChange: () => { changed = true; for (const x of list) { const y = S.notes.get(x.id); if (y) Store.putNote({ ...withParentIds(y, values), updated: now() }); } },
+      back: () => { render(); if (changed) toast('Parent set for ' + what + '.', 'Undo', () => { for (const x of before) Store.putNote(x); toast('Undone.'); }); } });
+  } else if (w === 'del') {
+    confirmSheet('Delete ' + what + '?', 'They go to the Trash, where you can restore them.', [{ label: 'Delete', cls: 'warn', fn: () => {
+      const tid = toTrash(n > 1 ? 'notes' : 'note', n > 1 ? list.map(x => x.title || 'Untitled note').slice(0, 4).join(', ') + (n > 4 ? '…' : '') + ' (' + what + ')' : (list[0].title || 'Untitled note'), list.map(x => ['notes', x]));
+      for (const x of list) Store.delNote(x.id);
+      ui.nsel.clear();
+      trashToast(tid, what + ' moved to the Trash.');
+    } }]);
+  }
 }
 function bulkActs(w) {
   const list = [...ui.asel].map(id => S.nodes.get(id)).filter(Boolean); if (!list.length) return;
@@ -6684,10 +6712,11 @@ function drawNotes() {
   $('nlist').innerHTML = list.length ? '<div class="ncards">' + list.map(n => {
     const ls = parentIds(n), l = ls.length ? anyItem(ls[0]) : null;
     const cover = T.noteImages(n.body)[0];
-    return '<button type="button" class="ncard" data-note="' + esc(n.id) + '">' + (cover ? '<img class="ncover" data-img="' + esc(cover) + '" alt="">' : '') + '<b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' +
+    return '<button type="button" class="ncard" data-note="' + esc(n.id) + '"' + (ui.nsel ? ' aria-pressed="' + ui.nsel.has(n.id) + '"' : '') + '><span class="nbox" aria-hidden="true"></span>' + (cover ? '<img class="ncover" data-img="' + esc(cover) + '" alt="">' : '') + '<b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' +
       '<small>' + (l ? '<span class="tag" style="--c:' + T.safeColor(S.nodes.has(l.id) ? l.color : '#78909c') + '">' + esc(itemName(l)) + '</span> ' + (ls.length > 1 ? '+' + (ls.length - 1) + ' ' : '') : '') + esc(shortDay(n.updated)) + '</small></button>';
   }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'No note matches “' + esc(q) + '”.' : 'No notes yet. A note can stand alone, or have a parent: a category, a project, an activity or a task.') + '</p>';
   fillImages($('nlist'));
+  drawSelBar('n');
 }
 
 /* ---------- Completed (2.17): ticked tasks and finished projects ---------- */
@@ -6738,14 +6767,14 @@ function drawCompleted() {
 }
 
 /* ---------- the Trash view ---------- */
-const TRASH_WHAT = { task: 'Task', tasks: 'Tasks', group: 'Group', groups: 'Groups', project: 'Project', activity: 'Activity', activities: 'Activities', note: 'Note', session: 'Session',
+const TRASH_WHAT = { task: 'Task', tasks: 'Tasks', group: 'Group', groups: 'Groups', project: 'Project', activity: 'Activity', activities: 'Activities', note: 'Note', notes: 'Notes', session: 'Session',
   records: 'Records', tag: 'Tag', database: 'Database', entry: 'Entry', entries: 'Entries', template: 'Template' };
 const TRASH_KIND_NAME = { nodes: ['item', 'items'], tasks: ['task', 'tasks'], done: ['finished task', 'finished tasks'], notes: ['note', 'notes'], sessions: ['session', 'sessions'], tags: ['tag', 'tags'], dbs: ['database', 'databases'], entries: ['entry', 'entries'] };
 function trashIcon(what) {
   const p = /^task/.test(what) ? '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.3 12.3l2.6 2.6 4.8-5.6"/>'
     : /^(group|project)/.test(what) ? '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'
     : /^activit/.test(what) ? '<circle cx="12" cy="12" r="8.5"/><path d="M10.2 8.6v6.8l5.4-3.4z"/>'
-    : what === 'note' ? '<path d="M7 3.5h6.8l4.7 4.7V19a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M13.5 3.8v4.7h4.7"/>'
+    : /^note/.test(what) ? '<path d="M7 3.5h6.8l4.7 4.7V19a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M13.5 3.8v4.7h4.7"/>'
     : what === 'session' || what === 'records' ? '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'
     : what === 'tag' ? '<path d="M3.8 12.2V4.8a1 1 0 0 1 1-1h7.4l8 8-8.4 8.4z"/><circle cx="8.3" cy="8.3" r="1.4"/>'
     : '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/>';
@@ -7589,7 +7618,7 @@ document.addEventListener('click', e => {
   if (rc) { const k = rc.dataset.key; if (ui.sel) toggleSel(k, e.shiftKey); else if (k[0] === 's') editSession(k.slice(2)); else doneSheet(k.slice(2)); return; }
   const sd = e.target.closest('[data-selday]');
   if (sd && ui.sel) { const rows = [...document.querySelectorAll('#hist .rec[data-day="' + sd.dataset.selday + '"]')].map(b => b.dataset.key); const all = rows.every(k => ui.sel.has(k)); for (const k of rows) { if (all) ui.sel.delete(k); else ui.sel.add(k); } drawHist(); return; }
-  const n = e.target.closest('[data-note]'); if (n) { openNote(n.dataset.note); return; }
+  const n = e.target.closest('[data-note]'); if (n) { if (ui.nsel) toggleSel2('n', n.dataset.note, e.shiftKey); else openNote(n.dataset.note); return; }
   const tg = e.target.closest('[data-tagid]'); if (tg) { editTag(tg.dataset.tagid); }
 });
 $('find').addEventListener('input', render);
@@ -7670,6 +7699,8 @@ $('aSelBtn').addEventListener('click', () => { ui.asel = new Set(); ui.aLast = n
 $('kSelBtn').addEventListener('click', () => { ui.ksel = new Set(); ui.kLast = null; render(); });
 $('aBar').addEventListener('click', e => selBarClick('a', e));
 $('kBar').addEventListener('click', e => selBarClick('k', e));
+$('nBar').addEventListener('click', e => selBarClick('n', e));
+$('nSelBtn').addEventListener('click', () => { ui.nsel = new Set(); ui.nLast = null; render(); });
 $('hBar').addEventListener('click', e => {
   const b = e.target.closest('[data-bulk]'); if (!b || b.disabled) return;
   const k = b.dataset.bulk;
@@ -7904,6 +7935,7 @@ function route() {
   if (ui.view !== 'history') ui.sel = null;
   if (ui.view !== 'track') ui.asel = null;
   if (ui.view !== 'tasks') ui.ksel = null;
+  if (ui.view !== 'notes') ui.nsel = null;
   for (const v of VIEWS) $('v-' + v).hidden = v !== ui.view;
   for (const a of document.querySelectorAll('.tabs a')) { if (a.dataset.v === ui.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   const curTab = document.querySelector('.tabs a[aria-current=page]');
@@ -7934,9 +7966,13 @@ const look = () => {
   // 2.21: the panels can let the picture through much more (up to 95%), with less frosting by default, so you see the picture clearly
   L.blur = n(L.blur, 0, 30, 0); L.fade = n(L.fade, 0, 85, 0); L.glass = n(ui.look && ui.look.glass != null ? ui.look.glass : innerWidth < 900 ? 45 : 30, 0, 95, 30);
   L.frost = n(ui.look && ui.look.frost != null ? ui.look.frost : 4, 0, 30, 4);
+  // item cards (2.23)
+  L.cards = !!L.cards; if (!/^(bg|white|black|accent|#[0-9a-f]{6})$/i.test(L.cardc || '')) L.cardc = 'bg';
+  L.cardop = n(L.cardop, 0, 100, 78); L.cardblur = n(L.cardblur, 0, 20, 0); L.cardr = n(L.cardr, 0, 24, 14);
   return L;
 };
 /* colour helpers for the custom accent and the picture's colours */
+const lumHex = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 function hexHSL(hex) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(T.safeColor(hex).slice(i, i + 2), 16) / 255);
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
@@ -8254,6 +8290,11 @@ function applyLook() {
   d.style.setProperty('--lkfrost', L.frost + 'px');
   // very see-through panels: a soft glow behind the text keeps it readable on a busy picture
   d.setAttribute('data-lk-halo', bg !== 'none' && L.glass >= 40 ? '1' : '0');
+  d.setAttribute('data-lk-cards', L.cards ? '1' : '0');
+  const cc = L.cardc === 'white' ? '#ffffff' : L.cardc === 'black' ? '#141414' : L.cardc === 'accent' ? 'color-mix(in srgb,var(--accent) 22%,var(--bg))' : L.cardc[0] === '#' ? L.cardc : 'var(--bg)';
+  d.style.setProperty('--lkcardc', cc); d.style.setProperty('--lkcardop', L.cardop + '%'); d.style.setProperty('--lkcardblur', L.cardblur + 'px'); d.style.setProperty('--lkcardr', L.cardr + 'px');
+  // the text on the cards follows how light the card colour is; with the panel colour it follows the mode
+  d.setAttribute('data-lk-cardink', L.cardc === 'white' ? 'dark' : L.cardc === 'black' ? 'light' : L.cardc[0] === '#' ? (lumHex(L.cardc) > 0.5 ? 'dark' : 'light') : 'auto');
   applyScene({ ...L, bg });
   for (const a of document.querySelectorAll('.tabs a')) a.hidden = a.dataset.v !== 'data' && L.hide.includes(a.dataset.v);
   requestAnimationFrame(() => {
@@ -8309,6 +8350,10 @@ function openLook(start) {
         '<p class="hint" style="margin:2px 0 8px">More see-through and less frosted glass show the picture more clearly behind the app. Past 40% see-through, the text gets a soft glow so it stays readable.</p>' +
         '<button type="button" class="btn" id="lkPeek">' + eyeSVG + ' Look at the whole picture</button></div>' +
     '</div>' +
+    '<div class="lk"><span class="lkl">Item cards</span>' + seg('cards', [['false', 'Off'], ['true', 'On']]) +
+      '<div class="lcards" id="lkCards"><div class="lsw" id="lkCardSw"></div><div class="lcol" id="lkCardPick" hidden></div>' +
+        range('lkCardOp', 'Opacity', 0, 100) + range('lkCardBlur', 'Frosted', 0, 20) + range('lkCardR', 'Corners', 0, 24) +
+        '<p class="hint">Each task, record, note and row sits on its own card, like in TickTick. With a scene or a picture, a high See-through lets the cards stand right on it.</p></div></div>' +
     '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw">' + ACCENTS.map(([c, name]) =>
       '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + name + '" title="' + name + '"></button>').join('') +
       '<button type="button" class="lcust" id="lkCust" aria-expanded="false" aria-label="Your own colour" title="Your own colour"></button></div>' +
@@ -8362,6 +8407,11 @@ function openLook(start) {
       const st = q('#lkSat'); st.classList.add('lsat'); st.style.setProperty('--st0', hslHex(h, 0.2, l)); st.style.setProperty('--st1', hslHex(h, 1, l));
       if (document.activeElement !== q('#lkHex')) q('#lkHex').value = L.accent;
       q('#lkCol').hidden = !custOpen; q('#lkCust').setAttribute('aria-expanded', String(custOpen));
+      q('#lkCards').hidden = !L.cards;
+      const cardSw = [['bg', 'The panel colour', 'var(--bg)'], ['white', 'White', '#ffffff'], ['black', 'Black', '#141414'], ['accent', 'A tint of the accent', 'color-mix(in srgb,var(--accent) 22%,var(--bg))']];
+      q('#lkCardSw').innerHTML = cardSw.map(([v, name, c]) => '<button type="button" data-cardc="' + v + '" style="background:' + c + ';--c:var(--ink);box-shadow:inset 0 0 0 1px var(--line)" aria-label="' + name + '" title="' + name + '" aria-pressed="' + (L.cardc === v) + '"></button>').join('') +
+        '<button type="button" class="lcust" id="lkCardC" aria-expanded="' + !q('#lkCardPick').hidden + '" aria-pressed="' + (L.cardc[0] === '#') + '" aria-label="Your own colour" title="Your own colour"' + (L.cardc[0] === '#' ? ' style="background:' + L.cardc + '"' : '') + '></button>';
+      put('lkCardOp', L.cardop, L.cardop + '%'); put('lkCardBlur', L.cardblur, L.cardblur + ' px'); put('lkCardR', L.cardr, L.cardr + ' px');
       for (const c of sh.querySelectorAll('[data-tab]')) if (c.dataset.tab !== 'data') c.checked = !L.hide.includes(c.dataset.tab);
       sh.querySelector('#lkStart').value = L.start;
     };
@@ -8369,6 +8419,22 @@ function openLook(start) {
     const pickFile = () => q('#lkFile').click();
     sh.addEventListener('click', e => {
       if (e.target.closest('#lkPeek')) { peekPicture(); return; }
+      const cb = e.target.closest('[data-cardc]');
+      if (cb) { setLook('cardc', cb.dataset.cardc); q('#lkCardPick').hidden = true; sync(); return; }
+      if (e.target.closest('#lkCardC')) {
+        const box = q('#lkCardPick');
+        if (!box.hidden) { box.hidden = true; sync(); return; }
+        const L0 = look(), start = L0.cardc[0] === '#' ? L0.cardc : '#ffffff';
+        box.hidden = false; colourPicker(box, start, c => { setLook('cardc', c); const b2 = q('#lkCardC'); if (b2) { b2.style.background = c; b2.setAttribute('aria-pressed', 'true'); } for (const x of sh.querySelectorAll('[data-cardc]')) x.setAttribute('aria-pressed', 'false'); });
+        setLook('cardc', start); sync(); return;
+      }
+      const cardsOn = e.target.closest('[data-lk=cards]');
+      if (cardsOn) {
+        const on = cardsOn.dataset.v === 'true', L0 = look();
+        if (on && !L0.cards && L0.bg !== 'none' && L0.glass < 80) { setLooks({ cards: true, glass: 90 }); toast('Cards on. See-through is now 90%, so the cards stand on the picture; change it any time.'); }
+        else setLook('cards', on);
+        sync(); return;
+      }
       const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],#lkScRestore,#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
       if (b.dataset.sedit) { editScene(b.dataset.sedit); return; }
       if (b.dataset.snew != null) { editScene(null); return; }
@@ -8400,6 +8466,9 @@ function openLook(start) {
       else if (id === 'lkFade') setLook('fade', v);
       else if (id === 'lkGlass') setLook('glass', v);
       else if (id === 'lkFrost') setLook('frost', v);
+      else if (id === 'lkCardOp') setLook('cardop', v);
+      else if (id === 'lkCardBlur') setLook('cardblur', v);
+      else if (id === 'lkCardR') setLook('cardr', v);
       else if (id === 'lkHue' || id === 'lkShade' || id === 'lkSat') setLook('accent', hslHex(+q('#lkHue').value, +q('#lkSat').value / 100, +q('#lkShade').value / 100));
       else if (id === 'lkHex') { const m = /^#?([0-9a-f]{6})$/i.exec(e.target.value.trim()); if (m) setLook('accent', '#' + m[1].toLowerCase()); }
       else return;
