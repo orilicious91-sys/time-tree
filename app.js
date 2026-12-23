@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.23.0';
+const APP_VERSION = '2.24.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -5192,7 +5192,7 @@ function drawChart(dbId, v) {
     let a = -Math.PI / 2, paths = '';
     D.cats.forEach((g, i) => {
       const da = tot ? g.total / tot * Math.PI * 2 : 0, col = colorOf(g, 0);
-      paths += '<path class="chm" data-ci="' + i + '" d="' + arcPath(cx, cy, r0, R, a, a + da) + '" style="fill:' + col + '" stroke="' + th.bg + '" stroke-width="2" tabindex="0" role="button" aria-label="' + chEsc(g.name + ': ' + chFmt(D, g.total) + ', ' + Math.round(g.total / tot * 100) + '%') + '"/>';
+      paths += '<path class="chm" data-ci="' + i + '" d="' + arcPath(cx, cy, r0, R, a, a + da) + '" style="fill:' + col + ';stroke:var(--bg)" stroke-width="2" tabindex="0" role="button" aria-label="' + chEsc(g.name + ': ' + chFmt(D, g.total) + ', ' + Math.round(g.total / tot * 100) + '%') + '"/>';
       if (c.labels && da > 0.35) { const m = a + da / 2, lr = (R + r0) / 2, col2 = col.startsWith('var') ? '#ffffff' : inkOn(col); paths += '<text x="' + (cx + lr * Math.cos(m)).toFixed(1) + '" y="' + (cy + lr * Math.sin(m) + 4).toFixed(1) + '" text-anchor="middle" font-size="11.5" font-weight="600" fill="' + col2 + '" pointer-events="none">' + Math.round(g.total / tot * 100) + '%</text>'; }
       a += da;
     });
@@ -5286,7 +5286,7 @@ function drawChart(dbId, v) {
         const p = pts(si), col = colorOf(D.cats[0], si), d = pathOf(p);
         if (!multi) g += '<path d="' + d + 'L' + p[p.length - 1][0].toFixed(1) + ' ' + Y(0).toFixed(1) + 'L' + p[0][0].toFixed(1) + ' ' + Y(0).toFixed(1) + 'Z" style="fill:' + col + '" opacity=".12" pointer-events="none"/>';
         g += '<path d="' + d + '" fill="none" style="stroke:' + col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" pointer-events="none"/>';
-        if (D.cats.length <= 60) g += p.map((q, i) => '<circle class="chm" data-ci="' + i + '" data-si="' + si + '" cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="4" style="fill:' + col + '" stroke="' + th.bg + '" stroke-width="2"/>').join('');
+        if (D.cats.length <= 60) g += p.map((q, i) => '<circle class="chm" data-ci="' + i + '" data-si="' + si + '" cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="4" style="fill:' + col + ';stroke:var(--bg)" stroke-width="2"/>').join('');
         const le = Math.max(1, Math.ceil(30 / band));
         if (c.labels) g += p.map((q, i) => i % le ? '' : '<text x="' + q[0].toFixed(1) + '" y="' + (q[1] - 9).toFixed(1) + '" text-anchor="middle" font-size="10.5" fill="currentColor" font-weight="600" pointer-events="none">' + chEsc(chFmt(D, D.cats[i].vals[si])) + '</text>').join('');
       });
@@ -7027,6 +7027,9 @@ const lum = h => { const [r, g, b] = hexRGB(h).map(v => { v /= 255; return v <= 
 const mixHex = (a, b, p) => { const x = hexRGB(a), y = hexRGB(b); return rgbHex(x.map((v, i) => v * p + y[i] * (1 - p))); };
 const inkOn = h => lum(h) > 0.4 ? '#1a1a1a' : '#ffffff'; // text set inside a coloured fill
 function repTheme() {
+  // on light or dark item cards, a chart takes the colours that suit the card, not the page behind it (2.24)
+  const ink = document.documentElement.dataset.lkCards === '1' ? document.documentElement.dataset.lkCardink : '';
+  if (ink === 'dark' || ink === 'light') { const dk = ink === 'light'; return { bg: dk ? '#141414' : '#ffffff', dark: dk, pal: dk ? REP_PAL.dark : REP_PAL.light, other: dk ? '#6f6f6f' : '#b9b9b9', self: dk ? '#7d8a97' : '#8794a1' }; }
   const bg = cssHex(getComputedStyle($('v-totals')).backgroundColor) || cssHex(getComputedStyle(document.body).backgroundColor) || cssHex(getComputedStyle(document.documentElement).backgroundColor) || '#ffffff', dark = lum(bg) < 0.25;
   return { bg, dark, pal: dark ? REP_PAL.dark : REP_PAL.light, other: dark ? '#6f6f6f' : '#b9b9b9', self: dark ? '#7d8a97' : '#8794a1' };
 }
@@ -8260,7 +8263,7 @@ function editScene(id) {
 }
 function deleteScene(id, fromEditor) {
   const sc = sceneById(id); if (!sc) return;
-  confirmSheet('Delete “' + sc.name + '”?', sc.builtin ? 'You can bring the scenes that came with the app back later, from the list of scenes.' : 'It’s deleted on all your devices.', [{ label: 'Delete', cls: 'warn', fn: () => {
+  confirmSheet('Delete “' + sc.name + '”?', 'It’s deleted on all your devices. You can undo it right after.', [{ label: 'Delete', cls: 'warn', fn: () => {
     const was = S.scenes.get(id) || null;
     if (sc.builtin) Store.putScene({ id, name: sc.name, order: sc.order, hidden: true }); else Store.delScene(id);
     if (look().scene === id) { const next = sceneList()[0]; if (look().bg === 'scene' && next) setLooks({ scene: next.id, mode: next.mode, accent: next.accent, theme: next.theme }); else if (look().bg === 'scene') setLooks({ bg: 'none' }); }
@@ -8268,12 +8271,6 @@ function deleteScene(id, fromEditor) {
     setTimeout(() => openLook('scene'), 0);
     toast('“' + sc.name + '” deleted.', 'Undo', () => { if (was) Store.putScene(was); else if (sc.builtin) Store.delScene(id); else Store.putScene(sc); });
   } }], () => fromEditor ? editScene(id) : openLook('scene'));
-}
-function restoreScenes() {
-  confirmSheet('Bring back the scenes that came with the app?', 'Any you deleted come back, and any you edited go back to how they were. Your own scenes stay.', [{ label: 'Bring them back', cls: 'pri', fn: () => {
-    for (const b of SCENE_BUILTIN) if (S.scenes.has(b.id)) Store.delScene(b.id);
-    setTimeout(() => openLook('scene'), 0); toast('The original scenes are back.');
-  } }], () => openLook('scene'));
 }
 
 function applyLook() {
@@ -8339,7 +8336,7 @@ function openLook(start) {
         '<p class="hint" style="margin-top:8px">A plain background in these colours. A scene or your own picture uses them for the panels on top.</p></div>' +
       '<div class="lpane" data-p="scene"><div class="lscenes" id="lkScenes"></div>' +
         '<p class="hint" style="margin-top:8px">Picking a scene also picks the mode, accent and panel colours that suit it. Tap ✎ to change a scene’s name, colours or picture, or to delete it. Your scenes sync between your devices.</p>' +
-        '<button type="button" class="btn sm" id="lkScRestore" hidden>Bring back the scenes that came with the app</button></div>' +
+        '</div>' +
       '<div class="lpane" data-p="pic"><div class="lpic"><div class="lpv" id="lkPv"></div>' +
         '<div class="lpacts"><button type="button" class="btn" id="lkPick">Choose a picture</button><button type="button" class="btn" id="lkUse" hidden>Use it</button><button type="button" class="btn warn" id="lkDrop" hidden>Remove it</button></div>' +
         '<input type="file" id="lkFile" accept="image/*" hidden>' +
@@ -8386,7 +8383,6 @@ function openLook(start) {
       q('#lkScenes').innerHTML = scs.map(x => '<div class="lscn"><button type="button" data-scene="' + esc(x.id) + '" aria-pressed="' + (cur === x) + '"><span class="sv" style="background:' + sceneCSS(x) + '"></span><span>' + esc(x.name) + '</span></button>' +
         '<button type="button" class="lscedit" data-sedit="' + esc(x.id) + '" aria-label="Edit “' + esc(x.name) + '”" title="Edit">' + pen + '</button></div>').join('') +
         '<button type="button" class="lscnew" data-snew><span class="sv">+</span><span>New scene</span></button>';
-      q('#lkScRestore').hidden = !SCENE_BUILTIN.some(b => S.scenes.has(b.id));
       if (pane === 'colour') for (const b of sh.querySelectorAll('[data-lk=theme]')) if (L.bg !== 'none') b.setAttribute('aria-pressed', String(b.dataset.v === L.theme));
       q('#lkGlassBox').hidden = pane === 'colour';
       const has = !!lookPicURL;
@@ -8435,10 +8431,9 @@ function openLook(start) {
         else setLook('cards', on);
         sync(); return;
       }
-      const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],#lkScRestore,#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
+      const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
       if (b.dataset.sedit) { editScene(b.dataset.sedit); return; }
       if (b.dataset.snew != null) { editScene(null); return; }
-      if (b.id === 'lkScRestore') { restoreScenes(); return; }
       if (b.dataset.lk) { if (b.dataset.lk === 'theme') setLooks({ theme: b.dataset.v, bg: pane === 'colour' ? 'none' : look().bg }); else setLook(b.dataset.lk, b.dataset.v); }
       else if (b.dataset.pane) { pane = b.dataset.pane; if (pane === 'scene' && look().bg !== 'scene') { const sc = sceneById(look().scene) || sceneList()[0]; if (sc) setLooks({ bg: 'scene', scene: sc.id, mode: sc.mode, accent: sc.accent, theme: sc.theme }); } else if (pane === 'pic' && lookPicURL) setLook('bg', 'pic'); }
       else if (b.dataset.scene) { const sc = sceneById(b.dataset.scene); if (sc) setLooks({ bg: 'scene', scene: sc.id, mode: sc.mode, accent: sc.accent, theme: sc.theme }); }
