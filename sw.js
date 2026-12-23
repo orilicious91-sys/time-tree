@@ -1,18 +1,22 @@
 /* Time tree service worker: keeps the app on the device so it opens without internet.
    Change VERSION whenever you upload new app files, so devices pick up the update.
    Requests to GitHub (your data) are never stored here: they always go to GitHub. */
-const VERSION = 'time-tree-2.26.0';
+const VERSION = 'time-tree-2.27.0';
 const CDN = 'time-tree-cdn-3'; // Google's fonts (renamed in 1.9.0 to drop copies that may be broken)
 const SHELL = ['./', 'index.html', 'app.js', 'store.js', 'logic.js', 'icons.js', 'qr.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+// The icon and flag fonts never change, so they have a place of their own: an update doesn't download them again,
+// and an update still installs if one of them is missing.
+const FONTS = 'time-tree-fonts-1', FONT_FILES = ['font-icons.woff2', 'font-symbols.woff2', 'font-flags.woff2'];
 const CDN_HOSTS = /^(fonts\.googleapis\.com|fonts\.gstatic\.com)$/;
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() =>
+    Promise.race([Promise.allSettled(FONT_FILES.map(u => cacheFirst(new Request(u), FONTS))), new Promise(r => setTimeout(r, 20000))])));
 });
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== VERSION && k !== CDN) await caches.delete(k);
+    for (const k of await caches.keys()) if (k !== VERSION && k !== CDN && k !== FONTS) await caches.delete(k);
     await self.clients.claim();
   })());
 });
@@ -49,6 +53,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin === location.origin) {
+    if (url.pathname.endsWith('.woff2')) { e.respondWith(cacheFirst(req, FONTS)); return; }
     if (req.mode === 'navigate') { e.respondWith(caches.open(VERSION).then(c => c.match('index.html')).then(r => r || fetch(req))); return; }
     e.respondWith(cacheFirst(req, VERSION));
     return;

@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.26.0';
+const APP_VERSION = '2.27.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -47,11 +47,36 @@ const runList = () => [...S.running.values()].sort((a, b) => a.s - b.s);
 const isGroup = n => n && n.kind === 'group';
 const isProject = n => n && n.kind === 'group' && n.nature === 'project';
 
+// Which of the two icon fonts draws this name: the one it was chosen from, or else the other ('' if neither has it).
+// A drawn icon is exactly 1em wide; a name the font doesn't have would show as cut-off text.
+const ICO_FAM = { mi: 'Material Icons', ms: 'Material Symbols Rounded' }, icoReady = { mi: false, ms: false }, icoHas = new Map();
+let icoCtx = null;
+function icoFits(k, name) {
+  const key = k + ':' + name; if (icoHas.has(key)) return icoHas.get(key);
+  let ok = true;
+  try { icoCtx = icoCtx || document.createElement('canvas').getContext('2d'); icoCtx.font = '24px "' + ICO_FAM[k] + '"'; const w = icoCtx.measureText(name).width; ok = w > 16 && w < 32; } catch (e) { /* trust it */ }
+  icoHas.set(key, ok); return ok;
+}
+function icoFont(k, name) {
+  const o = k === 'mi' ? 'ms' : 'mi';
+  if (!icoReady[k]) return icoReady[o] && icoFits(o, name) ? o : k; // its own font isn't here yet
+  if (icoFits(k, name)) return k;
+  return !icoReady[o] || icoFits(o, name) ? o : '';
+}
+// the first character as people see it: a flag or a combined emoji is one, not its first piece
+let segm = null;
+function firstChar(t) {
+  try { segm = segm || new Intl.Segmenter(undefined, { granularity: 'grapheme' }); for (const x of segm.segment(t)) return x.segment; } catch (e) { /* older browsers */ }
+  return Array.from(t)[0] || '';
+}
 function icoInner(a) {
   const i = (a && a.icon) || '';
-  const n = Array.from(((a && a.name) || '?').trim())[0] || '?';
-  if (i.startsWith('mi:')) return '<span class="mi" aria-hidden="true">' + esc(i.slice(3)) + '</span><span class="mif" aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
-  if (i.startsWith('ms:')) return '<span class="ms" aria-hidden="true">' + esc(i.slice(3)) + '</span><span class="mif" aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
+  const n = firstChar(((a && a.name) || '?').trim()) || '?';
+  if (/^m[is]:/.test(i)) {
+    const nm = i.slice(3), k = icoFont(i.slice(0, 2), nm);
+    if (k) return '<span class="' + k + '" aria-hidden="true">' + esc(nm) + '</span><span class="mif" aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
+    return '<span aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
+  }
   if (i) return '<span class="em" aria-hidden="true">' + esc(i) + '</span>';
   return '<span aria-hidden="true">' + esc(n.toUpperCase()) + '</span>';
 }
@@ -578,9 +603,32 @@ function stopTimer(id, at) {
   const t = runView(raw); delete runPatch[id];
   const task = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null;
   const sid = T.uid('r');
-  Store.putSession({ id: sid, a: t.a, k: t.k, kt: task ? task.title : '', s: t.s, e: Math.max(at ?? now(), t.s), c: t.c, t: t.t });
+  const no = t.was && t.was.no && ![...S.sessions.values()].some(r => r.no === t.was.no) ? { no: t.was.no } : {}; // a continued record keeps its number
+  Store.putSession({ id: sid, ...no, a: t.a, k: t.k, kt: task ? task.title : (t.was && t.was.kt) || '', s: t.s, e: Math.max(at ?? now(), t.s), c: t.c, t: t.t });
   Store.delTimer(id);
   return { sid, t };
+}
+/* ---------- Continue and Repeat (2.27), as in Simple Time Tracker ----------
+   Continue: the record goes, and its timer runs again from the record's own start.
+   Repeat: the record stays, and a new timer starts now with the same activity or task, comment and tags. */
+function resumeRecord(rid, v, how) {
+  if (!guard()) return false;
+  const r = S.sessions.get(rid); if (!r) return false;
+  const t0 = now(), cont = how === 'continue', name = runName({ a: v.a, k: r.k });
+  if (cont && v.s > t0) { toast('This record starts later than now, so it can’t be continued.'); return false; }
+  if (runList().some(t => (t.k || null) === (r.k || null) && (t.a || null) === (v.a || null))) { toast('“' + name + '” is already running. Stop it first.'); return false; }
+  const stopped = [];
+  if (S.settings.stop !== false) for (const t of runList()) { const x = stopTimer(t.id, t0); if (x) stopped.push(x); }
+  const id = T.uid('t');
+  Store.putTimer({ id, a: v.a || null, k: r.k || null, s: cont ? v.s : t0, c: v.c || '', t: v.t || [], ...(cont ? { was: r } : {}) });
+  if (cont) Store.delSession(rid);
+  toast('“' + name + '” ' + (cont ? 'continues from ' + (T.dayStart(v.s) === T.dayStart(t0) ? '' : shortDate(v.s) + ', ') + hm(v.s) : 'started') + (stopped.length ? '; “' + runName(stopped[0].t) + '” stopped.' : '.'), 'Undo', () => {
+    if (S.running.get(id)) { clearTimeout(runSaveT[id]); delete runPatch[id]; Store.delTimer(id); }
+    if (cont && !S.sessions.has(rid)) Store.putSession(r);
+    for (const x of stopped) { Store.delSession(x.sid); if (!S.running.has(x.t.id)) Store.putTimer(x.t); }
+    toast('Undone. ' + (cont ? 'The record is back as it was.' : 'No time was saved.'));
+  });
+  return true;
 }
 // A running timer stops without saving any time (Undo brings it back, still counting from when it started).
 function cancelTimer(id) {
@@ -588,6 +636,11 @@ function cancelTimer(id) {
   clearTimeout(runSaveT[id]);
   const t = runView(raw); delete runPatch[id];
   Store.delTimer(id);
+  if (t.was && !S.sessions.has(t.was.id)) { // it continued a record: only the added time goes
+    Store.putSession(t.was);
+    toast('“' + runName(t) + '” cancelled. The record you continued is back as it was.', 'Undo', () => { if (!S.running.has(t.id)) { Store.delSession(t.was.id); Store.putTimer(t); } toast('The timer is running again.'); });
+    return;
+  }
   toast('“' + runName(t) + '” cancelled. No time was saved.', 'Undo', () => { if (!S.running.has(t.id)) Store.putTimer(t); toast('The timer is running again.'); });
 }
 function toggleActivity(aid) { if (!guard()) return; const r = runList().find(t => t.a === aid && !t.k); if (r) stopTimer(r.id); else startTimer(aid, null); }
@@ -1677,6 +1730,8 @@ function editSession(id, preset) {
   let s = cur.s, e = cur.e;
   openSheet('<h3 id="sheetTitle">' + (r ? 'Edit session' + (r.no ? ' ' + idNo(r) : '') : 'Add a session') + '</h3><form novalidate>' +
     '<div class="prevcard" id="sPrev" aria-live="polite"></div>' +
+    (r ? '<div class="resume"><button type="button" class="btn" id="sCont"><b>▶ Continue</b><small id="sContH"></small></button>' +
+      '<button type="button" class="btn" id="sRep"><b>↻ Repeat</b><small>New timer from now, same details</small></button></div>' : '') +
     '<label class="f">Activity<select id="sAct">' + nodeOptions(cur.a || '', { top: 'No activity' }) + '</select></label>' +
     (cur.k ? '<p class="hint">Task: ' + esc(cur.kt || 'a task') + '</p>' : '') +
     dtField('sS', 'Start') + dtField('sE', 'End') +
@@ -1698,7 +1753,11 @@ function editSession(id, preset) {
       q('#sPrev').innerHTML = ico(a || { name }) + '<span class="pn"><b>' + esc(name) + '</b><small>' + fmtHMS(s) + ' – ' + fmtHMS(e) +
         (ok && T.dayStart(s) !== T.dayStart(e) ? ' (' + esc(shortDate(e)) + ')' : '') + '</small></span><span class="pd' + (ok ? '' : ' bad') + '">' + (ok ? durText(e - s) : 'End before start') + '</span>';
       if (ok) q('#sErr').hidden = true;
+      if (r) { const gap = now() - e; q('#sContH').textContent = 'Timer runs again from ' + (T.dayStart(s) === T.dayStart(now()) ? '' : shortDate(s) + ', ') + hm(s) + (gap >= 60000 ? '; adds the ' + durText(Math.floor(gap / 60000) * 60000) + ' since it ended' : ''); }
     };
+    if (r) for (const [bid, how] of [['#sCont', 'continue'], ['#sRep', 'repeat']]) q(bid).addEventListener('click', () => {
+      if (resumeRecord(r.id, { a: q('#sAct').value || null, s, c: q('#sC').value, t: tags }, how)) { onCloseFn = null; closeSheet(); }
+    });
     q('#sAct').addEventListener('change', show);
     const open = async which => {
       const v = await pickDateTime(which === 's' ? s : e, which === 's' ? 'Start' : 'End');
@@ -7909,21 +7968,40 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController || reloading) return; reloading = true; location.reload(); });
 }
-// The icon pictures come from two fonts downloaded from Google. Until a font has arrived (slow or no connection),
-// icons show their first letter; as soon as it arrives, even minutes later, the pictures come back.
-const watchFont = (font, text, cls) => {
-  const fs = document.fonts, fam = font.replace(/^\S+\s+/, '').replace(/["']/g, '');
+// The icon pictures come from two font files that are part of the app. If one can't be read (a slow connection the first
+// time, or a file left out of an upload), icons show their first letter meanwhile, and the app keeps trying: its own
+// file again, then Google's copy.
+function iconFont(k, file, cls, google) {
+  const fs = document.fonts, fam = ICO_FAM[k];
+  let n = 0, timer = 0;
   const has = () => { try { return [...fs].some(f => f.status === 'loaded' && f.family.replace(/["']/g, '') === fam); } catch (e) { return false; } };
-  const set = () => { document.body.classList.toggle(cls, !has()); };
-  fs.load(font, text).then(set, set);
-  setTimeout(set, 6000);
-  fs.addEventListener('loadingdone', () => { if (has()) document.body.classList.remove(cls); });
-  addEventListener('online', () => { if (!has()) fs.load(font, text).then(set, set); });
-};
+  const check = () => {
+    const ok = has(); document.body.classList.toggle(cls, !ok);
+    if (ok && !icoReady[k]) { icoReady[k] = true; clearTimeout(timer); if (S.ready) render(); }
+    return ok;
+  };
+  const again = () => { clearTimeout(timer); if (!check()) timer = setTimeout(attempt, Math.min(60000, 3000 * 2 ** n)); };
+  const attempt = () => {
+    if (check()) return;
+    n++;
+    if (n === 2) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = google; l.onload = () => fs.load('24px "' + fam + '"', 'home').then(check, () => {}); document.head.append(l); }
+    const f = new FontFace(fam, 'url(' + file + ') format("woff2")', { display: 'block' });
+    f.load().then(() => { fs.add(f); check(); }, again);
+  };
+  fs.load('24px "' + fam + '"', 'home').then(again, again);
+  setTimeout(check, 6000);
+  fs.addEventListener('loadingdone', check);
+  const now2 = () => { if (!icoReady[k]) { n = Math.min(n, 2); clearTimeout(timer); attempt(); } };
+  addEventListener('online', now2);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) now2(); });
+}
 try {
-  if (document.fonts && document.fonts.load) {
-    watchFont('20px "Material Icons"', 'brush', 'nomi');
-    watchFont('24px "Material Symbols Rounded"', 'home', 'noms');
+  if (document.fonts && document.fonts.load && window.FontFace) {
+    iconFont('mi', 'font-icons.woff2', 'nomi', 'https://fonts.googleapis.com/icon?family=Material+Icons');
+    iconFont('ms', 'font-symbols.woff2', 'noms', 'https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0&display=block');
+    // Windows has no flag emoji: it writes a flag as two letters (CI for Côte d’Ivoire). The app's own font draws them there.
+    if (/Win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || ''))
+      document.fonts.add(new FontFace('Time tree flags', 'url(font-flags.woff2) format("woff2")', { unicodeRange: 'U+1F1E6-1F1FF,U+1F3F4,U+E0062-E0063,U+E0065,U+E0067,U+E006C,U+E006E,U+E0073-E0074,U+E0077,U+E007F' }));
   }
 } catch (e) { /* keep icons as they are */ }
 

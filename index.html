@@ -13,8 +13,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0&display=block">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#08131c);--ink:light-dark(#0b1a24,#e6f0f6);--mut:light-dark(#53687a,#91a9b9);--line:light-dark(#dde6ec,#1a2c3a);--soft:light-dark(#f0f5f8,#0e1e2b);--sea:light-dark(#0a4c74,#0b2c44);--sea2:light-dark(#11689b,#1d5a82);--coral:#ff6a4d;--coralink:light-dark(#b8341a,#ff8f77);--focus:light-dark(#0a4c74,#7cc4ef);--ok:light-dark(#1d7a46,#5fd08f)}
 *{box-sizing:border-box;min-width:0}
@@ -24,6 +22,9 @@ button{cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 [hidden]{display:none!important}
+/* the icon pictures come with the app (2.27); before, they were downloaded from Google and could go missing */
+@font-face{font-family:"Material Icons";font-style:normal;font-weight:400;font-display:block;src:url(font-icons.woff2) format("woff2")}
+@font-face{font-family:"Material Symbols Rounded";font-style:normal;font-weight:400;font-display:block;src:url(font-symbols.woff2) format("woff2")}
 .mi{font-family:"Material Icons";font-weight:normal;font-style:normal;font-size:20px;line-height:1;letter-spacing:normal;text-transform:none;white-space:nowrap;direction:ltr;font-feature-settings:"liga";overflow:hidden;max-width:1.2em;display:inline-block}
 .ms{font-family:"Material Symbols Rounded";font-weight:normal;font-style:normal;font-size:20px;line-height:1;letter-spacing:normal;text-transform:none;white-space:nowrap;direction:ltr;font-feature-settings:"liga";overflow:hidden;max-width:1.2em;display:inline-block}
 .msm{font-family:"Material Symbols Rounded";font-size:24px;line-height:1;letter-spacing:normal;font-feature-settings:"liga";display:inline-block;white-space:nowrap}
@@ -628,7 +629,7 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 /* ===== The look: a quiet, Notion-like base. Themes and options: Data → Appearance (kept on each device). ===== */
 :root{
   --accent:#2383e2;
-  --font:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji";
+  --font:"Time tree flags",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji";
   --bg:light-dark(#ffffff,#191919);--side:light-dark(#f7f7f5,#202020);--ink:light-dark(#37352f,#e6e5e3);--mut:light-dark(#787774,#9b9a97);
   --line:light-dark(rgba(55,53,47,.13),rgba(255,255,255,.1));--soft:light-dark(#f7f7f5,#252525);--hover:light-dark(rgba(55,53,47,.06),rgba(255,255,255,.055));
   --field:light-dark(#ffffff,rgba(255,255,255,.035));
@@ -744,9 +745,9 @@ html[data-lk-bg=scene] .top,html[data-lk-bg=pic] .top{background:color-mix(in sr
 
 [data-lk-mode=light]{color-scheme:light}[data-lk-mode=dark]{color-scheme:dark}
 [data-lk-mode=black]{color-scheme:dark;--bg:#000;--side:#0b0b0b;--soft:#141414;--ink:#e8e8e6;--mut:#8d8c89;--line:rgba(255,255,255,.12);--hover:rgba(255,255,255,.07);--field:#0a0a0a}
-[data-lk-font=rounded]{--font:Figtree,ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif,"Apple Color Emoji","Segoe UI Emoji"}
-[data-lk-font=serif]{--font:Georgia,"Iowan Old Style","Noto Serif",ui-serif,"Times New Roman",serif,"Apple Color Emoji","Segoe UI Emoji"}
-[data-lk-font=mono]{--font:ui-monospace,"Cascadia Mono","SF Mono",Consolas,"Roboto Mono",Menlo,monospace,"Apple Color Emoji","Segoe UI Emoji"}
+[data-lk-font=rounded]{--font:"Time tree flags",Figtree,ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif,"Apple Color Emoji","Segoe UI Emoji"}
+[data-lk-font=serif]{--font:"Time tree flags",Georgia,"Iowan Old Style","Noto Serif",ui-serif,"Times New Roman",serif,"Apple Color Emoji","Segoe UI Emoji"}
+[data-lk-font=mono]{--font:"Time tree flags",ui-monospace,"Cascadia Mono","SF Mono",Consolas,"Roboto Mono",Menlo,monospace,"Apple Color Emoji","Segoe UI Emoji"}
 [data-lk-size=s]{--zoom:.9}[data-lk-size=l]{--zoom:1.1}[data-lk-size=xl]{--zoom:1.22}
 [data-lk-density=compact]{--ctl:32px;--row:31px}
 [data-lk-width=full]{--mainw:none}
@@ -1157,6 +1158,10 @@ span.pkck{width:12px}
 /* 2.7: the Activities list is flat: no room kept for open/close arrows */
 #tree .node>.sp{display:none}
 #tree .node[data-p]::before{left:-12px}
+/* Continue and Repeat on a record (2.27) */
+.resume{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 14px}
+.resume .btn{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;padding:9px 12px;height:auto;text-align:start;white-space:normal}
+.resume small{font-weight:400;font-size:12.5px;line-height:1.35;color:var(--mut)}
 /* a date box and its × (2.26) */
 .dcl{display:flex;align-items:center;gap:2px;flex:1 1 140px;min-width:0}
 .dcl input[type=date]{flex:1 1 0;width:100%;min-width:0}

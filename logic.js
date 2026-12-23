@@ -336,7 +336,10 @@
     return { no: posInt(r.no), id: safeId(r.id), a: optId(r.a), k: optId(r.k), kt: str(r.kt, 500), s: r.s, e: r.e, c: str(r.c, 20000), t: strIds(r.t) };
   }
   function timer(t) {
-    return { id: safeId(t.id), a: optId(t.a), k: optId(t.k), s: t.s, c: str(t.c, 20000), t: strIds(t.t) };
+    const o = { id: safeId(t.id), a: optId(t.a), k: optId(t.k), s: t.s, c: str(t.c, 20000), t: strIds(t.t) };
+    // a continued record (2.27): what it was, so its number is kept and cancelling the timer brings it back
+    const w = t.was; if (w && typeof w === 'object' && Number.isFinite(w.s) && Number.isFinite(w.e) && w.e >= w.s) o.was = session(w);
+    return o;
   }
   const tag = t => ({ no: posInt(t.no), id: safeId(t.id), name: str(t.name, 80) || 'Tag', color: safeColor(t.color) });
   function note(n) {
