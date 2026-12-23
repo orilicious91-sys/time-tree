@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.24.0';
+const APP_VERSION = '2.25.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -3603,7 +3603,7 @@ function calcMenu(dbId, v, p) {
 /* ---------- drawing the table ---------- */
 function buildDb(dbId) {
   const d = dbDef(dbId), mine = !BUILTIN_DB[dbId];
-  $('dbv').innerHTML = '<div class="dbhead"><button type="button" class="pgicon" data-db="icon"' + (mine ? ' aria-label="Change the icon"' : ' disabled') + '>' + dbIco(dbId, true) + '</button>' +
+  $('dbv').innerHTML = '<div class="dbtopc"><div class="dbhead"><button type="button" class="pgicon" data-db="icon"' + (mine ? ' aria-label="Change the icon"' : ' disabled') + '>' + dbIco(dbId, true) + '</button>' +
     (mine ? '<input class="dbname" id="dbName" maxlength="200" aria-label="Name of the database" value="' + esc(d.name) + '">' : '<h2 class="dbname">' + esc(d.name) + '</h2>') + '<span class="dblock" id="dbLock" hidden>🔒 Locked</span></div>' +
     (mine ? '<textarea class="dbdesc" id="dbDesc" rows="1" maxlength="2000" placeholder="Add a description" aria-label="Description of the database"></textarea>' : '<p class="hint dbnote">These are your ' + esc(d.name.toLowerCase()) + '. Add your own properties here; they show on every ' + esc(dbOne(dbId).toLowerCase()) + '’s page too.</p>') +
     '<div class="dbtabs" id="dbTabs" role="tablist" aria-label="Views"></div>' +
@@ -3613,7 +3613,7 @@ function buildDb(dbId) {
     '<span class="dbnewb"><button type="button" class="btn sm pri" data-db="new">' + plusSVG + ' New</button>' + (mine ? '<button type="button" class="btn sm pri" data-db="newmenu" aria-label="New from a template">▾</button>' : '') + '</span></div>' +
     '<div class="dbrules" id="dbRules"></div><div class="dbbulk" id="dbBulk" hidden></div>' +
     '<div class="dbfx" id="dbFx" hidden><span class="fxl" aria-hidden="true">ƒx</span><b class="fxn" id="dbFxName"></b><input type="text" class="fxi" id="dbFxIn" spellcheck="false" autocomplete="off" aria-label="Formula of this column (Enter saves it for every row)">' +
-    '<span class="fxt" id="dbFxText" hidden></span><span class="fxr" id="dbFxRes" aria-live="polite"></span><button type="button" class="btn sm" id="dbFxOpen">Bigger…</button></div>' +
+    '<span class="fxt" id="dbFxText" hidden></span><span class="fxr" id="dbFxRes" aria-live="polite"></span><button type="button" class="btn sm" id="dbFxOpen">Bigger…</button></div></div>' +
     '<div class="dbwrap" id="dbWrap"></div><p class="dbcount" id="dbCount"></p>';
   $('dbFind').value = dbState.q;
   dbState.built = dbId;
@@ -3747,7 +3747,7 @@ function drawTable(dbId, v) {
       '<button type="button" class="dbh dbplus" data-db="addprop" aria-label="Add a property" title="Add a property">' + plusSVG + '</button></div>' +
     '<div class="dbrows" id="dbRows" role="rowgroup"' + (gr ? ' data-grouped' : '') + '>' + body + '</div></div>';
   fillImages(wrap);
-  wrap.scrollLeft = sx; if (Math.abs(window.scrollY - sy) > 2 && ui.view === 'db') window.scrollTo(0, sy);
+  wrap.scrollLeft = sx; wrap.classList.toggle('hscr', wrap.scrollLeft > 1); if (Math.abs(window.scrollY - sy) > 2 && ui.view === 'db') window.scrollTo(0, sy);
   paintCells(!!dbState.wantFocus || hadFocus); dbState.wantFocus = false;
   if (!dbState.cell) { const first = wrap.querySelector('#dbRows .dbc[data-c]'); if (first) first.tabIndex = 0; }
   const all = dbItems(dbId).length;
@@ -4952,7 +4952,7 @@ $('dbv').addEventListener('contextmenu', e => {
   if (!inside) setCell(k, c.dataset.c, false, true);
   cellMenu();
 });
-document.addEventListener('scroll', e => { if (e.target && e.target.id === 'dbWrap') placeFill(); }, { capture: true, passive: true });
+document.addEventListener('scroll', e => { if (e.target && e.target.id === 'dbWrap') { placeFill(); e.target.classList.toggle('hscr', e.target.scrollLeft > 1); } }, { capture: true, passive: true });
 addEventListener('resize', placeFill);
 // the fill handle
 function startFill(e) {
@@ -8289,7 +8289,7 @@ function applyLook() {
   d.setAttribute('data-lk-halo', bg !== 'none' && L.glass >= 40 ? '1' : '0');
   d.setAttribute('data-lk-cards', L.cards ? '1' : '0');
   const cc = L.cardc === 'white' ? '#ffffff' : L.cardc === 'black' ? '#141414' : L.cardc === 'accent' ? 'color-mix(in srgb,var(--accent) 22%,var(--bg))' : L.cardc[0] === '#' ? L.cardc : 'var(--bg)';
-  d.style.setProperty('--lkcardc', cc); d.style.setProperty('--lkcardop', L.cardop + '%'); d.style.setProperty('--lkcardblur', L.cardblur + 'px'); d.style.setProperty('--lkcardr', L.cardr + 'px');
+  d.style.setProperty('--lkcardc', cc); d.style.setProperty('--lkcardop', L.cardop + '%'); d.style.setProperty('--lkbarop', Math.max(L.cardop, 75) + '%'); d.style.setProperty('--lkbarblur', Math.max(L.cardblur, 10) + 'px'); d.style.setProperty('--lkcardblur', L.cardblur + 'px'); d.style.setProperty('--lkcardr', L.cardr + 'px');
   // the text on the cards follows how light the card colour is; with the panel colour it follows the mode
   d.setAttribute('data-lk-cardink', L.cardc === 'white' ? 'dark' : L.cardc === 'black' ? 'light' : L.cardc[0] === '#' ? (lumHex(L.cardc) > 0.5 ? 'dark' : 'light') : 'auto');
   applyScene({ ...L, bg });
@@ -8350,7 +8350,7 @@ function openLook(start) {
     '<div class="lk"><span class="lkl">Item cards</span>' + seg('cards', [['false', 'Off'], ['true', 'On']]) +
       '<div class="lcards" id="lkCards"><div class="lsw" id="lkCardSw"></div><div class="lcol" id="lkCardPick" hidden></div>' +
         range('lkCardOp', 'Opacity', 0, 100) + range('lkCardBlur', 'Frosted', 0, 20) + range('lkCardR', 'Corners', 0, 24) +
-        '<p class="hint">Each task, record, note and row sits on its own card, like in TickTick. With a scene or a picture, a high See-through lets the cards stand right on it.</p></div></div>' +
+        '<p class="hint">Tasks, records, notes, charts and the parts of a page sit on their own cards, like in TickTick. With a scene or a picture, a high See-through lets the cards stand right on it.</p></div></div>' +
     '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw">' + ACCENTS.map(([c, name]) =>
       '<button type="button" data-lk="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + name + '" title="' + name + '"></button>').join('') +
       '<button type="button" class="lcust" id="lkCust" aria-expanded="false" aria-label="Your own colour" title="Your own colour"></button></div>' +

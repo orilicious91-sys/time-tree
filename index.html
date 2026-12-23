@@ -675,9 +675,47 @@ html[data-lk-cards="1"] :is(.rec[aria-pressed=true],.task[aria-selected=true],.d
 html[data-lk-cards="1"] .node:has(.hit[aria-pressed=true]){box-shadow:inset 0 0 0 2px var(--accent,var(--sea))}
 html[data-lk-cards="1"] .task.done .tt,html[data-lk-cards="1"] .task .tm{color:var(--mut)}
 /* the text on the cards: dark on light cards, light on dark ones */
-html[data-lk-cards="1"][data-lk-cardink=dark] :is(.node,.task,.rec:not(.rhead),.xrow,.dbsrow,.dbli,.ncard,.dbcard,.dbchart,.rcard,.rkpis,#tTable:not(:empty)){--ink:#1f1f1f;--mut:#5b5b5b;--bg:#ffffff;--soft:rgba(0,0,0,.04);--hover:rgba(0,0,0,.06);--line:rgba(0,0,0,.1);color:var(--ink);color-scheme:light}
-html[data-lk-cards="1"][data-lk-cardink=light] :is(.node,.task,.rec:not(.rhead),.xrow,.dbsrow,.dbli,.ncard,.dbcard,.dbchart,.rcard,.rkpis,#tTable:not(:empty)){--ink:#f3f3f3;--mut:#c8c8c8;--bg:#141414;--soft:rgba(255,255,255,.06);--hover:rgba(255,255,255,.09);--line:rgba(255,255,255,.14);color:var(--ink);color-scheme:dark}
-html[data-lk-cards="1"][data-lk-halo="1"] :is(.node,.task,.rec,.xrow,.dbsrow,.dbli,.ncard,.dbcard,.dbchart,.rcard,.rkpis,#tTable:not(:empty)){text-shadow:none}
+html[data-lk-cards="1"][data-lk-cardink=dark] :is(.node,.task,.rec:not(.rhead),.xrow,.dbsrow,.dbli,.ncard,.dbcard,.dbchart,.rcard,.rkpis,#tTable:not(:empty),#pgTop,.pghead,.pgmain>.pgprops,.pgmain>.pgpart,.pgmain>.pgbody,#dbTop,.dbtopc,.card,.qadd,.rfilters,#projects:not(:empty),.pgside,.dbwrap:has(.dbtable)){--ink:#1f1f1f;--mut:#5b5b5b;--bg:#ffffff;--soft:rgba(0,0,0,.04);--hover:rgba(0,0,0,.06);--line:rgba(0,0,0,.1);color:var(--ink);color-scheme:light}
+html[data-lk-cards="1"][data-lk-cardink=light] :is(.node,.task,.rec:not(.rhead),.xrow,.dbsrow,.dbli,.ncard,.dbcard,.dbchart,.rcard,.rkpis,#tTable:not(:empty),#pgTop,.pghead,.pgmain>.pgprops,.pgmain>.pgpart,.pgmain>.pgbody,#dbTop,.dbtopc,.card,.qadd,.rfilters,#projects:not(:empty),.pgside,.dbwrap:has(.dbtable)){--ink:#f3f3f3;--mut:#c8c8c8;--bg:#141414;--soft:rgba(255,255,255,.06);--hover:rgba(255,255,255,.09);--line:rgba(255,255,255,.14);color:var(--ink);color-scheme:dark}
+html[data-lk-cards="1"][data-lk-halo="1"] :is(.node,.task,.rec,.xrow,.dbsrow,.dbli,.ncard,.dbcard,.dbchart,.rcard,.rkpis,#tTable:not(:empty),#pgTop,.pghead,.pgmain>.pgprops,.pgmain>.pgpart,.pgmain>.pgbody,#dbTop,.dbtopc,.card,.qadd,.rfilters,#projects:not(:empty),.pgside,.dbwrap:has(.dbtable)){text-shadow:none}
+/* pages too (2.25): the header, the properties, each part, the text and the panel of a page, the top of a database, its table and the Data tab.
+   The card is drawn behind (::before) so menus and handles inside it are never cut or covered */
+html[data-lk-cards="1"] main :is(#pgTop,.pghead,.pgmain>.pgprops,.pgmain>.pgpart,.pgmain>.pgbody,#dbTop,.dbtopc,.card,.qadd,.rfilters,#projects:not(:empty)){position:relative;border:0;border-radius:var(--lkcardr,14px)}
+html[data-lk-cards="1"] main :is(#pgTop,.pghead,.pgmain>.pgprops,.pgmain>.pgpart,.pgmain>.pgbody,#dbTop,.dbtopc,.card,.qadd,.rfilters,#projects:not(:empty))::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--lkcardbg);box-shadow:0 1px 2px rgba(0,0,0,.07);-webkit-backdrop-filter:blur(var(--lkcardblur,0px));backdrop-filter:blur(var(--lkcardblur,0px));pointer-events:none}
+html[data-lk-cards="1"] main :is(.pgside,.dbwrap:has(.dbtable)){background:var(--lkcardbg);border:0;border-radius:var(--lkcardr,14px);box-shadow:0 1px 2px rgba(0,0,0,.07);-webkit-backdrop-filter:blur(var(--lkcardblur,0px));backdrop-filter:blur(var(--lkcardblur,0px))}
+html[data-lk-cards="1"] main :is(#pgTop,#dbTop){padding:2px 6px;margin:0 0 8px}
+html[data-lk-cards="1"] main .pghead{margin:0 0 8px;padding:16px}
+html[data-lk-cards="1"] main .pgmain>.pgprops{margin:0 0 8px;padding:8px 16px}
+html[data-lk-cards="1"] main .pgmain>.pgpart{margin:0 0 8px;padding:12px 16px}
+html[data-lk-cards="1"] main .pgmain>:is(.pgpart,.pgprops):not(:has(*)){display:none}
+html[data-lk-cards="1"] main :is(.qadd,.rfilters){padding:10px 12px;margin-bottom:8px}
+html[data-lk-cards="1"] main #projects:not(:empty){padding:8px 16px}
+html[data-lk-cards="1"] main .pgmain>.pgpart .pgsec{margin:0}
+html[data-lk-cards="1"] main .pgmain>.pgbody{margin:0 0 8px;padding:12px 16px 16px}
+html[data-lk-cards="1"] main .pglay.two .pgside{padding:8px 14px 12px}
+html[data-lk-cards="1"] main .pglay.two.wide{gap:12px}
+html[data-lk-cards="1"] main .dbtopc{padding:12px 16px;margin:0 0 8px}
+html[data-lk-cards="1"] main .dbtopc>.dbhead{margin-top:0}
+html[data-lk-cards="1"] main .dbtopc>:last-child{margin-bottom:0}
+html[data-lk-cards="1"] main .dbwrap:has(.dbtable){--cellbg:transparent;padding:4px 0 6px}
+html[data-lk-cards="1"] main .dbwrap.hscr .frz{--cellbg:var(--lkcardc,var(--bg))}
+html[data-lk-cards="1"] main .dbwrap:not(:has(.dbtable)){border-top:0}
+html[data-lk-cards="1"] main .ntools{background:none}
+/* what sits inside a page's card is a light tint, not a second card */
+html[data-lk-cards="1"] main :is(.pgpart,.pgside) :is(.node,.task,.rec:not(.rhead),.ncard,.xrow){background:color-mix(in srgb,var(--ink) 5%,transparent);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:min(var(--lkcardr,14px),10px)}
+/* with a picture: the menu bar and the loose text get the card's colour as well */
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) body .top{background:color-mix(in srgb,var(--lkcardc,var(--bg)) var(--lkbarop,78%),transparent)!important;-webkit-backdrop-filter:blur(var(--lkbarblur,10px));backdrop-filter:blur(var(--lkbarblur,10px))}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main :is(.sec,.gsec,.day,.rec.rhead,.idle,.opts,.view>.hint,.gtip,.dbcount,.tools>.chk,[id=v-totals]>h2,.rcrumbs,.empty:not(.ned)){background:var(--lkcardbg);border-radius:min(var(--lkcardr,14px),12px);width:fit-content;max-width:100%;padding:5px 12px;-webkit-backdrop-filter:blur(var(--lkcardblur,0px));backdrop-filter:blur(var(--lkcardblur,0px))}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main .sec{margin:14px 0 6px}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main .day{width:auto;border-bottom:0;margin:16px 0 6px}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main :is(.idle,.rec.rhead){width:auto;border:0}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main .idle{padding:16px}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main .rec.rhead{margin-bottom:6px;padding-inline:12px}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main :is(.tools,.row,.gtop)>:is(input,.selb,label,.findbox),html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main :is(.tools,.row,.gtop) :is(input[type=search],.selb){--field:var(--bg)}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic]) main :is(.pgpart,.pgside,.dbchart,.rcard,.card) :is(.sec,.gsec,.day,.rec.rhead,.idle,.opts,.view>.hint,.gtip,.dbcount,.tools>.chk,[id=v-totals]>h2,.rcrumbs,.empty:not(.ned)){background:none;padding-inline:0;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic])[data-lk-cardink=dark] :is(.top,main :is(.sec,.gsec,.day,.rec.rhead,.idle,.opts,.view>.hint,.gtip,.dbcount,.tools>.chk,[id=v-totals]>h2,.rcrumbs,.empty:not(.ned))){--ink:#1f1f1f;--mut:#5b5b5b;--bg:#ffffff;--soft:rgba(0,0,0,.04);--hover:rgba(0,0,0,.06);--line:rgba(0,0,0,.1);color:var(--ink);color-scheme:light}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic])[data-lk-cardink=light] :is(.top,main :is(.sec,.gsec,.day,.rec.rhead,.idle,.opts,.view>.hint,.gtip,.dbcount,.tools>.chk,[id=v-totals]>h2,.rcrumbs,.empty:not(.ned))){--ink:#f3f3f3;--mut:#c8c8c8;--bg:#141414;--soft:rgba(255,255,255,.06);--hover:rgba(255,255,255,.09);--line:rgba(255,255,255,.14);color:var(--ink);color-scheme:dark}
+html[data-lk-cards="1"]:is([data-lk-bg=scene],[data-lk-bg=pic])[data-lk-halo="1"] :is(.top,main :is(.sec,.gsec,.day,.rec.rhead,.idle,.opts,.view>.hint,.gtip,.dbcount,.tools>.chk,[id=v-totals]>h2,.rcrumbs,.empty:not(.ned))){text-shadow:none}
 .lcards[hidden]{display:none}
 .lcards{display:grid;gap:8px;margin-top:10px}
 /* very see-through panels: a soft glow of the background colour behind the text */
@@ -1266,7 +1304,7 @@ button.opt.on{box-shadow:0 0 0 2px var(--ink)}
 .dbwrap{overflow-x:auto;margin:0;padding:0 0 6px;border-top:1px solid var(--line)}
 .dbtable{min-width:max-content}
 .dbhr,.dbr,.dbcalc{display:grid;grid-template-columns:var(--g)}
-.dbh{display:flex;align-items:stretch;border:0;border-bottom:1px solid var(--line);background:var(--bg);padding:0;font:inherit;font-size:13.5px;color:var(--mut);text-align:left;white-space:nowrap;overflow:visible;position:sticky;top:0;z-index:2}
+.dbh{display:flex;align-items:stretch;border:0;border-bottom:1px solid var(--line);background:var(--cellbg,var(--bg));padding:0;font:inherit;font-size:13.5px;color:var(--mut);text-align:left;white-space:nowrap;overflow:visible;position:sticky;top:0;z-index:2}
 .dbhb{flex:1;min-width:0;display:flex;align-items:center;gap:6px;border:0;background:none;padding:8px 10px;font:inherit;font-size:13.5px;color:inherit;text-align:left;white-space:nowrap;overflow:hidden;cursor:pointer}
 .dbhb:hover{background:var(--hover,var(--soft));color:var(--ink)}
 .dbhn{overflow:hidden;text-overflow:ellipsis}
@@ -1279,14 +1317,14 @@ html.resizing,html.resizing *{cursor:col-resize!important;user-select:none!impor
 .dbplus:hover{background:var(--hover,var(--soft));color:var(--ink)}
 .dbplus svg{width:16px;height:16px}
 .dbrows{display:block}
-.dbc{padding:7px 10px;border-bottom:1px solid var(--line);min-height:40px;display:flex;flex-wrap:nowrap;align-items:center;align-content:center;gap:2px 0;font-size:14.5px;overflow:hidden;cursor:pointer;background:var(--bg);white-space:nowrap}
+.dbc{padding:7px 10px;border-bottom:1px solid var(--line);min-height:40px;display:flex;flex-wrap:nowrap;align-items:center;align-content:center;gap:2px 0;font-size:14.5px;overflow:hidden;cursor:pointer;background:var(--cellbg,var(--bg));white-space:nowrap}
 .dbc.wrap{flex-wrap:wrap;white-space:normal}
 .dbc+.dbc{border-left:1px solid var(--line)}
 .dbtable.nolines .dbc+.dbc,.dbtable.nolines .dbh+.dbh,.dbtable.nolines .dbcc+.dbcc{border-left-color:transparent}
 .dbc.dbg+.dbc,.dbh.dbg+.dbh{border-left-color:transparent}
 .dbc:hover{background:linear-gradient(var(--hover,var(--soft)),var(--hover,var(--soft))),var(--bg)}
 .dbc.ro{cursor:default;color:var(--mut)}
-.dbc.ro:hover{background:var(--bg)}
+.dbc.ro:hover{background:var(--cellbg,var(--bg))}
 .dbc.t-number,.dbc.t-dur,.dbc.t-rollup,.dbc.t-uid{justify-content:flex-end;font-variant-numeric:tabular-nums}
 .dbc.t-check{justify-content:center}
 .dbc .dbtxt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -1294,7 +1332,7 @@ html.resizing,html.resizing *{cursor:col-resize!important;user-select:none!impor
 .dbc .opt,.dbc .dbrel{flex:none;margin-right:4px}
 .dbc.wrap .opt,.dbc.wrap .dbrel{flex:0 1 auto}
 .dbc.editing{overflow:visible;padding:4px;position:relative;z-index:6}
-.dbc.dbend{cursor:default}.dbc.dbend:hover{background:var(--bg)}
+.dbc.dbend{cursor:default}.dbc.dbend:hover{background:var(--cellbg,var(--bg))}
 .dbt{display:flex;align-items:center;gap:8px;min-width:0;font-weight:600}
 .dbt .ico{flex:none}
 .dbtn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--mut) 40%,transparent);text-underline-offset:3px}
@@ -1305,7 +1343,7 @@ html.resizing,html.resizing *{cursor:col-resize!important;user-select:none!impor
 .frzl{box-shadow:4px 0 6px -5px rgba(0,0,0,.25)}
 .dbr.done .dbtn{text-decoration:line-through;color:var(--mut)}
 .dbc.dbg,.dbh.dbg{padding:0;justify-content:center;align-items:center;cursor:default}
-.dbc.dbg:hover{background:var(--bg)}
+.dbc.dbg:hover{background:var(--cellbg,var(--bg))}
 .dbsel{opacity:0;width:19px;height:19px;border-radius:5px;border:0;box-shadow:inset 0 0 0 1.6px color-mix(in srgb,var(--mut) 80%,transparent);background:none;display:grid;place-items:center;color:#fff;padding:0;cursor:pointer}
 .dbsel svg{width:13px;height:13px}
 .dbsel[aria-pressed=true]{opacity:1;background:var(--accent,var(--sea));box-shadow:none}
@@ -1323,7 +1361,7 @@ html.resizing,html.resizing *{cursor:col-resize!important;user-select:none!impor
 .dbcount{color:var(--mut);font-size:13px;margin:6px 2px}
 .dbr.dragsrc>.dbc{opacity:.25}
 .dragghost .dbr{display:grid;grid-template-columns:var(--g)}
-.dbgh{display:flex;align-items:center;border-bottom:1px solid var(--line);background:var(--bg);min-height:44px;padding:8px 0 4px}
+.dbgh{display:flex;align-items:center;border-bottom:1px solid var(--line);background:var(--cellbg,var(--bg));min-height:44px;padding:8px 0 4px}
 .dbghi{position:sticky;left:0;display:flex;align-items:center;gap:4px;padding:0 4px}
 .dbghb{display:flex;align-items:center;gap:8px;border:0;background:none;font:inherit;font-weight:600;color:var(--ink);padding:4px 8px 4px 4px;border-radius:7px;cursor:pointer}
 .dbghb:hover,.dbgadd:hover{background:var(--hover,var(--soft))}
@@ -1335,7 +1373,7 @@ html.resizing,html.resizing *{cursor:col-resize!important;user-select:none!impor
 .dbgadd{border:0;background:none;color:var(--mut);width:30px;height:30px;border-radius:7px;display:grid;place-items:center;cursor:pointer}
 .dbgadd svg{width:16px;height:16px}
 .dbcalc>.dbc{min-height:36px;border-bottom:1px solid var(--line)}
-.dbcc{display:flex;justify-content:flex-end;align-items:center;gap:5px;border:0;border-bottom:1px solid var(--line);background:var(--bg);font:inherit;font-size:13px;color:var(--mut);padding:6px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;min-height:36px}
+.dbcc{display:flex;justify-content:flex-end;align-items:center;gap:5px;border:0;border-bottom:1px solid var(--line);background:var(--cellbg,var(--bg));font:inherit;font-size:13px;color:var(--mut);padding:6px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;min-height:36px}
 .dbcc+.dbcc,.dbc.dbg+.dbcc{border-left:1px solid transparent}
 .dbcc b{color:var(--ink);font-weight:600}
 .dbcc:hover{background:linear-gradient(var(--hover,var(--soft)),var(--hover,var(--soft))),var(--bg)}
@@ -1601,8 +1639,8 @@ input.dbin.dbsubin{display:block;width:min(440px,calc(100% - var(--sd,1) * 20px 
 .rkv small{font-size:13px;font-weight:500}
 .rhero .big{font-size:44px;font-weight:650;line-height:1.05;letter-spacing:-.01em}
 .rcard{border:1px solid var(--line);border-radius:16px;padding:14px 16px 16px;margin:0 0 8px}
-.rhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:12px}
-.rhead h2{margin:0;font-size:17px}
+.rcard .rhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:12px}
+.rcard .rhead h2{margin:0;font-size:17px}
 .rtypes{display:flex;gap:4px;flex-wrap:wrap}
 .rtypes button{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 9px;border-radius:8px;border:1px solid transparent;background:none;color:var(--mut);font-size:13px;font-weight:500}
 .rtypes button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
