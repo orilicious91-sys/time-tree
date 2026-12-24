@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.28.0';
+const APP_VERSION = '2.29.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -1703,6 +1703,80 @@ function pickDateTime(ms, title, startTab, noSec) {
     draw();
     if (kbd && tab === 'time') ov.querySelector('.kh').focus(); else ov.querySelector('.dtpbox').focus();
   });
+}
+
+/* ---------- picking a day by touch: the app's own calendar, because Android's has no Clear (2.29) ---------- */
+let lastPtr = '';
+const ownCal = () => lastPtr === 'touch' || matchMedia('(pointer: coarse)').matches;
+document.addEventListener('pointerdown', e => {
+  lastPtr = e.pointerType;
+  if (ownCal()) { const l = e.target.closest && e.target.closest('label'), i = e.target.type === 'date' ? e.target : l && l.control; if (i && i.type === 'date') i.readOnly = true; } // so the phone's own window never opens
+}, true);
+document.addEventListener('click', e => {
+  const i = e.target; if (i.type !== 'date' || i.tagName !== 'INPUT' || i.disabled) return;
+  if (!ownCal()) { i.readOnly = false; return; }
+  e.preventDefault(); e.stopPropagation(); i.readOnly = true; pickDay(i);
+}, true);
+function pickDay(inp) {
+  if (document.querySelector('.dtp.dayp')) return;
+  const box = inp.closest('.dcl'), x = box && box.querySelector('.dclx'), clearable = inp.id !== 'tFrom' && inp.id !== 'tTo';
+  const lab = inp.getAttribute('aria-labelledby'), what = inp.getAttribute('aria-label') || (lab && $(lab) ? $(lab).textContent : '') || (x ? x.dataset.dclear.replace(/^./, c => c.toUpperCase()) : '') || 'Date';
+  const again = ['pg', 'fdd', 'part'].filter(k => inp.dataset[k] != null).map(k => '[data-' + k + '="' + CSS.escape(inp.dataset[k]) + '"]').join('');
+  // the field may have been drawn again while the calendar was open
+  const field = () => inp.isConnected ? inp : inp.id ? document.getElementById(inp.id) : again ? document.querySelector('input[type=date]' + again) : null;
+  let v = T.dayKey(T.dateMs(inp.value)) === inp.value && inp.value ? inp.value : '', months = false, done = false;
+  const d0 = new Date(v ? T.dateMs(v) : now()); let vy = d0.getFullYear(), vm = d0.getMonth();
+  const ov = document.createElement('div'); ov.className = 'dtp dayp';
+  ov.innerHTML = '<div class="dtpbox" role="dialog" aria-modal="true" tabindex="-1" aria-label="' + esc(what) + '"><div class="dtphead"></div><div class="dtpbody"></div>' +
+    '<div class="btns">' + (clearable ? '<button type="button" class="btn dayclr" data-dclr' + (v ? '' : ' disabled') + '>Clear</button>' : '') + '<button type="button" class="btn" data-dx>Cancel</button><button type="button" class="btn pri" data-dok>OK</button></div></div>';
+  document.body.append(ov);
+  const draw = () => {
+    ov.querySelector('.dtphead').innerHTML = '<div><small>' + esc(what) + '</small><div class="dtpdate">' + (v ? esc(new Date(T.dateMs(v)).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })) : 'No date') + '</div></div>';
+    ov.querySelector('[data-dok]').disabled = !v;
+    const nav = (l, t) => '<div class="calnav"><button type="button" data-mon="-1" aria-label="' + (months ? 'Previous year' : 'Previous month') + '">‹</button><button type="button" class="calttl" data-months aria-expanded="' + months + '" aria-label="' + esc(t) + '">' + esc(l) + ' <span aria-hidden="true">' + (months ? '▴' : '▾') + '</span></button><button type="button" data-mon="1" aria-label="' + (months ? 'Next year' : 'Next month') + '">›</button></div>';
+    let g = '';
+    if (months) {
+      for (let m = 0; m < 12; m++) g += '<button type="button" data-m="' + m + '" aria-pressed="' + (m === vm) + '">' + esc(new Date(2024, m, 1).toLocaleDateString(undefined, { month: 'short' })) + '</button>';
+      ov.querySelector('.dtpbody').innerHTML = nav(String(vy), 'Back to the days') + '<div class="calmon">' + g + '</div>'; return;
+    }
+    const lead = (new Date(vy, vm, 1).getDay() + 6) % 7, n = new Date(vy, vm + 1, 0).getDate(), td = todayStr();
+    for (let i = 0; i < 7; i++) g += '<span class="wk">' + esc(new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' })) + '</span>';
+    for (let i = 0; i < lead; i++) g += '<span></span>';
+    for (let d = 1; d <= n; d++) { const k = T.dayKey(new Date(vy, vm, d).getTime()); g += '<button type="button" data-d="' + k + '" aria-pressed="' + (k === v) + '"' + (k === td ? ' class="today"' : '') + '>' + d + '</button>'; }
+    ov.querySelector('.dtpbody').innerHTML = nav(new Date(vy, vm, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), 'Choose a month and a year') + '<div class="calgrid">' + g + '</div>' +
+      '<div class="calq"><button type="button" class="btn sm" data-rel="0">Today</button><button type="button" class="btn sm" data-rel="1">Tomorrow</button><button type="button" class="btn sm" data-rel="7">In a week</button></div>';
+  };
+  let cw = null; try { if (window.CloseWatcher) { cw = new CloseWatcher(); cw.onclose = () => close(); } } catch (e) { cw = null; } // the phone's Back button closes the calendar
+  const close = () => { if (done) return; done = true; document.removeEventListener('keydown', onEsc, true); ov.remove(); if (cw) { try { cw.destroy(); } catch (e) { /* already closed */ } } const f = field(); if (f) f.focus({ preventScroll: true }); };
+  const onEsc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onEsc, true);
+  const set = val => {
+    const f = field(); close(); if (!f || f.value === val) return;
+    const cx = !val && f.closest('.dcl') && f.closest('.dcl').querySelector('.dclx');
+    if (cx) { cx.click(); return; } // the same as the × beside the date, with its Undo
+    f.value = val; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  ov.addEventListener('click', e => {
+    e.stopPropagation(); if (e.target === ov) return close();
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    const step = +b.dataset.mon;
+    if (step) { if (months) vy += step; else { const d = new Date(vy, vm + step, 1); vy = d.getFullYear(); vm = d.getMonth(); } draw(); }
+    else if (b.hasAttribute('data-months')) { months = !months; draw(); }
+    else if (b.dataset.m) { vm = +b.dataset.m; months = false; draw(); }
+    else if (b.dataset.d) { v = b.dataset.d; draw(); }
+    else if (b.dataset.rel) { const d = new Date(T.addDays(T.dayStart(now()), +b.dataset.rel)); v = T.dayKey(d.getTime()); vy = d.getFullYear(); vm = d.getMonth(); draw(); }
+    else if (b.hasAttribute('data-dclr')) set('');
+    else if (b.hasAttribute('data-dok')) set(v);
+    else if (b.hasAttribute('data-dx')) close();
+    if (!done && !ov.contains(document.activeElement)) ov.querySelector('.dtpbox').focus();
+  });
+  ov.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    const f = [...ov.querySelectorAll('button:not(:disabled)')];
+    if (e.shiftKey && (document.activeElement === f[0] || document.activeElement === ov.querySelector('.dtpbox'))) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  });
+  draw(); ov.querySelector('.dtpbox').focus();
 }
 
 // A start or end: the date and time on a big button that opens the picker, and quick changes underneath.
@@ -7413,9 +7487,9 @@ function repSunburst(M, W) {
     }
     a = a1;
   }
-  const up = M.scope ? ' data-up="' + (ui.rscope.length - 2) + '" tabindex="0" role="button" aria-label="Back up to ' + esc(ui.rscope.length > 1 ? repName(M.C, ui.rscope[ui.rscope.length - 2]) : 'everything') + '"' : '';
-  h += '<circle class="rhub' + (M.scope ? ' up' : '') + '" cx="' + c + '" cy="' + c + '" r="' + (r0 - 3).toFixed(1) + '"' + up + '/>' +
-    '<text class="rctr" x="' + c + '" y="' + (c - 1) + '" text-anchor="middle" pointer-events="none">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 16) + '" text-anchor="middle" pointer-events="none">' + (M.scope ? '↑ back' : M.unit || (M.time ? 'in total' : 'tasks')) + '</text>';
+  const isIn = M.scope || (M.free && M.inKey != null), up = isIn ? ' data-upone="1" tabindex="0" role="button" aria-label="Up to ' + esc(repUpName(M)) + '"' : '';
+  h += '<circle class="rhub' + (isIn ? ' up' : '') + '" cx="' + c + '" cy="' + c + '" r="' + (r0 - 3).toFixed(1) + '"' + up + '/>' +
+    '<text class="rctr" x="' + c + '" y="' + (c - 1) + '" text-anchor="middle" pointer-events="none">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 16) + '" text-anchor="middle" pointer-events="none">' + (isIn ? '↑ up' : M.unit || (M.time ? 'in total' : 'tasks')) + '</text>';
   return { html: '<div class="rround"><svg class="rsvg" viewBox="0 0 ' + D + ' ' + D + '" width="' + D + '" height="' + D + '" role="group" aria-label="Sunburst: the parts, and what’s inside them in the outer ring">' + h + '</svg>' + repLegend(M, items, sum) + '</div>', sum };
 }
 // rectangles as close to squares as possible, biggest first
@@ -7784,6 +7858,7 @@ function tvPlot(M, W, line) {
     c.total = own.length ? M.value(other && c.k === 'other' ? uniq(own) : own) : none;
     c.vals = ser.map(s => { if (!s.zs) return c.total; const l = c.from.flatMap(k => s.zs.flatMap(z => zcell.get(k + '\u0001' + z) || [])); return l.length ? M.value(c.k === 'other' || s.k === 'other' ? uniq(l) : l) : none; });
   }
+  if (Z && M.add && cats.some(c => c.vals.reduce((s, v) => s + (v || 0), 0) > c.total * 1.001 && c.total > 0)) note = [note, 'Some of it has more than one colour (an activity with two groups, for example), so ' + (line ? 'the lines add up to' : 'a column can be taller than its total. The table shows') + (line ? ' more than the total.' : ' the real totals.')].filter(Boolean).join(' ');
   const multi = ser.length > 1, stack = multi && !line && M.add && !cats.some(c => c.vals.some(v => v < 0));
   const flat = cats.flatMap(c => stack ? [c.vals.reduce((a, b) => a + (b || 0), 0)] : c.vals).filter(v => v != null), whole = M.D.rt === 'number' && (st.rec || M.add && st.fn !== 'sum' || M.D.fmt === 'int' || flat.every(Number.isInteger));
   const tk = tvTicks(Math.min(0, ...flat), Math.max(0, ...flat), M.time, whole), n = cats.length || 1, H = 300, mr = 10, mt = 12;
@@ -7841,7 +7916,7 @@ function tvKpis(M) {
   if (ks.length > 1 && M.A.m.get(ks[0]).v > M.A.m.get(ks[ks.length - 1]).v) h += s(esc(chCut(M.nameOf(M.X, ks[0]), 28)), 'the most: ' + esc(M.fmt(M.A.m.get(ks[0]).v)));
   return h;
 }
-const tvInName = M => tvLabel(M.X0, M.inKey, M.X0.eg && M.X0.eg.get('v:' + M.inKey) || dbItems(M.X0.db).find(x => tvKeysOf(M.G, M.X0, x).includes(M.inKey)));
+const tvInName = M => (['num', 'id'].includes(M.X0.kind) || M.X0.p.type === 'check' ? M.X0.p.name + ': ' : '') + tvLabel(M.X0, M.inKey, M.X0.eg && M.X0.eg.get('v:' + M.inKey) || dbItems(M.X0.db).find(x => tvKeysOf(M.G, M.X0, x).includes(M.inKey)));
 function tvTable(M) {
   if (!M.keys.length) return '';
   const { st } = M, big = 300, ks = M.ord.slice(0, big), what = st.y === 'ses' ? '' : st.y === 'time' ? 'Sessions' : st.y === 'tasks' || !st.Y.p ? '' : 'Entries', cap = s => s.charAt(0).toUpperCase() + s.slice(1), share = M.add && !M.neg;
@@ -7917,6 +7992,7 @@ function drawTotals() {
     sc.map((k, i) => '<li><span aria-hidden="true">›</span><button type="button" data-up="' + i + '"' + (i === sc.length - 1 && !inn ? ' aria-current="page"' : '') + '>' + esc(repName(M.C, k)) + '</button></li>').join('') +
     (inn ? '<li><span aria-hidden="true">›</span><button type="button" aria-current="page">' + esc(tvInName(M)) + '</button></li>' : '') + '</ol>' +
     (sc.length ? '<button type="button" class="btn sm" data-open="' + esc(sc[sc.length - 1].replace(/^k:/, '')) + '">Open its page</button>' : '');
+  $('tUp').hidden = !repDepth(); if (repDepth()) { const nm = 'Up to ' + repUpName(M); if ($('tUp').lastChild.textContent !== nm) $('tUp').lastChild.textContent = nm; }
   $('tSum').innerHTML = M.free ? tvKpis(M) : repKpis(M);
   $('tTypes').innerHTML = REP_CHARTS.map(([k, l]) => '<button type="button" data-ct="' + k + '" aria-pressed="' + (ui.rchart === k) + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + REP_ICONS[k] + '</svg><span>' + l + '</span></button>').join('');
   $('tChartTitle').textContent = M.free ? M.yName + (st.chart === 'calendar' ? ' by day' : ' by ' + M.xName) + (inn ? ' in ' + tvInName(M) : '') : (M.time ? 'Time' : 'Tasks done') + (M.scope ? ' in ' + repName(M.C, M.scope) : ' by group');
@@ -8001,8 +8077,37 @@ function repTipBucket(svg, b, x, y) {
   const r = svg.getBoundingClientRect();
   tipShow(x != null ? x : r.left + (ml + sw * (b + 0.5)) * scale, y != null ? y : r.top + 20, S0.B.list[b].long, rows);
 }
+/* ---------- going back up (2.29) ----------
+   Each step inside (a group, a value, a day of the calendar) is one level. The Up button, the path at the top, the middle
+   of the sunburst and the phone's Back button all go up the same way. ui.rday remembers the period before a day was opened. */
+const repDay = () => { const d = ui.rday; if (d && !(ui.range === 'custom' && ui.from === d.day && ui.to === d.day)) ui.rday = null; return ui.rday; };
+const repDepth = () => (ui.rscope || []).length + (ui.rin ? 1 : 0) + (repDay() ? 1 : 0);
+function repPop() { // one level up, the last one entered first
+  const d = repDay(), n = (ui.rscope || []).length + (ui.rin ? 1 : 0);
+  if (d && d.at >= n) { Object.assign(ui, { range: d.range, roff: d.roff, from: d.from, to: d.to, rday: null }); }
+  else if (ui.rin) ui.rin = null; else if (n) ui.rscope = ui.rscope.slice(0, -1); else return false;
+  return true;
+}
+function repUpTo(depth) { while (repDepth() > depth && repPop()); saveUI(); tipHide(); render(); }
+function repPush() { // called just before going inside, so that Back comes back here
+  const at = repDepth(), st = history.state || {}, base = st.rd === at && st.rb != null ? st.rb : at;
+  history.replaceState({ ...st, rd: at, rb: base }, ''); history.pushState({ rd: at + 1, rb: base }, '');
+}
+function repGo(depth) { // through the history when we came that way, so Back doesn't have to undo it again
+  const at = repDepth(), st = history.state; if (depth >= at) return;
+  if (st && st.rd === at && st.rb != null && depth >= st.rb) history.go(depth - at);
+  else { history.replaceState({ ...(st || {}), rd: depth, rb: depth }, ''); repUpTo(depth); }
+}
+addEventListener('popstate', () => { const st = history.state; if (location.hash === '#totals' && st && st.rd != null && repDepth() > st.rd) repUpTo(st.rd); });
+// where one level up leads
+function repUpName(M) {
+  const d = repDay(), sc = ui.rscope, n = sc.length + (ui.rin ? 1 : 0);
+  if (d && d.at >= n) return d.name;
+  const l = ui.rin ? sc : sc.slice(0, -1); return l.length ? repName(M.C, l[l.length - 1]) : 'Everything';
+}
 function repDrill(k) {
   const M = repLast; if (!M || !k || !M.meta(k).drill) return false;
+  repPush();
   if (M.free && M.X.kind !== 'groups') ui.rin = { x: M.st.x, k: k.slice(2) }; else ui.rscope = [...ui.rscope, k];
   saveUI(); tipHide(); render();
   requestAnimationFrame(() => { const c = $('tCrumbs').querySelector('[aria-current]'); if (c) c.focus({ preventScroll: true }); });
@@ -8031,15 +8136,16 @@ function drawProjects() {
     if (e.target.closest('#tNext')) { ui.roff = Math.min(0, (ui.roff || 0) + 1); saveUI(); render(); return; }
     if (e.target.closest('#tXYr')) { Object.assign(ui, { rx: '', rxb: '', rsp: '', rdate: '', rfn: '', rin: null }); if (!tvIsRec(ui.rmetric) || ui.rmetric === 'ses') ui.rmetric = 'time'; saveUI(); render(); return; }
     const ct = e.target.closest('[data-ct]'); if (ct) { ui.rchart = ct.dataset.ct; saveUI(); render(); return; }
-    const up = e.target.closest('[data-up]'); if (up) { ui.rin = null; ui.rscope = ui.rscope.slice(0, +up.dataset.up + 1); saveUI(); tipHide(); render(); return; }
+    const up = e.target.closest('[data-up]'); if (up) { const n = +up.dataset.up + 1, d = repDay(); repGo(n + (d && d.at <= n ? 1 : 0)); return; }
+    if (e.target.closest('[data-upone]')) { repGo(repDepth() - 1); return; }
     const op = e.target.closest('[data-open]'); if (op) { openPage(op.dataset.open); return; }
-    const day = e.target.closest('[data-day]'); if (day) { ui.range = 'custom'; ui.from = ui.to = day.dataset.day; ui.roff = 0; saveUI(); render(); return; }
+    const day = e.target.closest('[data-day]'); if (day) { const was = { day: day.dataset.day, range: ui.range, roff: ui.roff || 0, from: ui.from, to: ui.to, name: repPeriod().label, at: ui.rscope.length + (ui.rin ? 1 : 0) }; if (ui.range === 'custom' && ui.from === was.day && ui.to === was.day) return; repDay(); ui.rday = null; repPush(); ui.rday = was; ui.range = 'custom'; ui.from = ui.to = day.dataset.day; ui.roff = 0; saveUI(); render(); return; }
     const k = e.target.closest('[data-k]'); if (k && !k.dataset.nodrill) repDrill(k.dataset.k);
   });
   V.addEventListener('change', e => { const s = e.target; if (s.tagName === 'SELECT' && s.closest('#tXY')) tvPick(s.id, s.value); });
   V.addEventListener('keydown', e => {
-    const k = e.target.closest && e.target.closest('#tChart [data-k], #tChart [data-up]');
-    if (k && (e.key === 'Enter' || e.key === ' ') && k.tagName !== 'BUTTON') { e.preventDefault(); if (k.dataset.up != null) { ui.rscope = ui.rscope.slice(0, +k.dataset.up + 1); saveUI(); render(); } else repDrill(k.dataset.k); return; }
+    const k = e.target.closest && e.target.closest('#tChart [data-k], #tChart [data-upone]');
+    if (k && (e.key === 'Enter' || e.key === ' ') && k.tagName !== 'BUTTON') { e.preventDefault(); if (k.dataset.upone) repGo(repDepth() - 1); else repDrill(k.dataset.k); return; }
     const plot = e.target.closest && e.target.closest('.rplot');
     if (plot && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
       e.preventDefault(); const n = repLast && repLast.series ? repLast.series.B.list.length : 0; if (!n) return;
@@ -8050,6 +8156,7 @@ function drawProjects() {
     if (e.key === 'Escape') tipHide();
   });
   const chart = $('tChart');
+  addEventListener('pointerdown', () => chart.classList.add('ptr'), true); addEventListener('keydown', () => chart.classList.remove('ptr'), true);
   chart.addEventListener('pointermove', e => {
     const plot = e.target.closest('.rplot');
     if (plot) {
