@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.30.0';
+const APP_VERSION = '2.31.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -7022,12 +7022,55 @@ function recHTML(x, sel) {
     '<span class="nm">' + esc(name) + listNo(x.kind === 's' ? x.r : x.t) + '<small><span class="ty2 ' + tcls + '">' + typ + '</span>' + (sub ? ' ' + esc(sub) : '') + '</small></span>' +
     '<span class="tm">' + time + '</span><span class="du">' + dur + '</span><span class="ex">' + extra + '</span></button>';
 }
+/* ---------- running timers at the top of the records (2.31) ---------- */
+function liveHTML(raw, off) {
+  const t = runView(raw), k = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null, a = S.nodes.get(t.a), p = path(t.a), typ = t.k ? 'Task' : 'Activity', tcls = t.k ? 't-task' : 't-act';
+  const name = t.k ? (k ? k.title : 'A task') : p[p.length - 1], sub = t.k ? (t.a ? p.join(' › ') : 'No activity') : p.slice(0, -1).join(' › ');
+  return '<div class="livew"><button type="button" class="rec live" data-live="' + esc(t.id) + '"' + (off ? ' disabled' : '') + '><span class="box"></span><span class="ty ' + tcls + '">' + typ + '</span>' + ico(a || { name }, true) +
+    '<span class="nm">' + esc(name) + '<small><span class="ty2 ' + tcls + '">' + typ + '</span>' + (sub ? ' ' + esc(sub) : '') + '</small></span>' +
+    '<span class="tm">' + (T.dayStart(t.s) === T.dayStart(now()) ? '' : esc(shortDate(t.s)) + ', ') + hm(t.s) + ' – now</span><span class="du">' + T.fmtClock(now() - t.s) + '</span>' +
+    '<span class="ex">' + ((t.t || []).length ? tagChips(t.t) + ' ' : '') + (t.c ? esc(t.c) : '') + '</span></button>' +
+    (off ? '' : '<button type="button" class="btn hot sm" data-livestop="' + esc(t.id) + '" aria-label="Stop “' + esc(name) + '”">Stop</button>') + '</div>';
+}
+// a running timer opened from the records: its start, comment and tags, and Stop
+function liveSheet(tid) {
+  if (!guard()) return;
+  const raw = S.running.get(tid); if (!raw) return;
+  const t = runView(raw), a = S.nodes.get(t.a), name = runName(t); let s = t.s, tags = [...(t.t || [])];
+  openSheet('<h3 id="sheetTitle">Running now</h3><form novalidate><div class="prevcard" id="lvPrev"></div>' + dtField('lvS', 'Started at') +
+    '<label class="f">Comment<textarea id="lvC"></textarea></label><div class="f">Tags<div id="lvTags">' + tagPicks(tags) + '</div></div><p class="err" id="lvErr" hidden></p>' +
+    '<div class="btns"><button type="button" class="btn warn left" id="lvDrop">Cancel the timer</button><button type="button" class="btn" data-x>Close</button><button type="button" class="btn hot" id="lvStop">Stop</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
+    const q = x => sh.querySelector(x); q('#lvC').value = t.c || '';
+    bindPicks(q('#lvTags'), () => tags, v => { tags = v; });
+    const show = () => {
+      const ok = s <= now(); setDT(q('#lvS'), s);
+      q('#lvPrev').innerHTML = ico(a || { name }) + '<span class="pn"><b>' + esc(name) + '</b><small>since ' + (T.dayStart(s) === T.dayStart(now()) ? '' : esc(shortDate(s)) + ', ') + hm(s) + '</small></span><span class="pd' + (ok ? '' : ' bad') + '">' + (ok ? T.fmtClock(now() - s) : 'Later than now') + '</span>';
+      if (ok) q('#lvErr').hidden = true;
+    };
+    show();
+    const iv = setInterval(() => { if (!sh.isConnected || !q('#lvPrev')) return clearInterval(iv); const d = q('#lvPrev .pd'); if (d && s <= now()) d.textContent = T.fmtClock(now() - s); }, 1000);
+    q('#lvS').addEventListener('click', async () => { const v = await pickDateTime(s, 'Started at'); if (v != null && sh.isConnected) { s = v; show(); } });
+    q('form').addEventListener('click', ev => { const b = ev.target.closest('.qrow button'); if (!b) return; if (b.dataset.qm) s += (+b.dataset.qm) * 60000; else if (b.hasAttribute('data-qnow')) s = now(); show(); });
+    const save = () => { // false: the start isn't possible; null: it was stopped meanwhile, on another device for example
+      if (!Number.isFinite(s) || s > now()) { q('#lvErr').textContent = 'Pick a start time that has already passed.'; q('#lvErr').hidden = false; return false; }
+      const c = S.running.get(tid), text = q('#lvC').value; onCloseFn = null; closeSheet();
+      if (!c) { toast('This timer was already stopped. Its record is in the list.'); return null; }
+      clearTimeout(runSaveT[tid]); const v = { ...runView(c), s, c: text, t: tags }; delete runPatch[tid]; Store.putTimer(v); return true;
+    };
+    q('form').addEventListener('submit', ev => { ev.preventDefault(); save(); });
+    q('#lvStop').addEventListener('click', () => { if (save()) stopTimer(tid); });
+    q('#lvDrop').addEventListener('click', () => { onCloseFn = null; closeSheet(); cancelTimer(tid); });
+  }, { noFocus: true });
+}
 function drawHist() {
   setOptions($('hAct'), nodeOptions(ui.hAct, { top: 'All activities and groups' }), S.nodes.has(ui.hAct) ? ui.hAct : '');
   $('hType').value = ui.hType || '';
   let list = records();
   if (ui.hAct && S.nodes.has(ui.hAct)) { const ids = new Set([ui.hAct, ...T.descendants(ui.hAct, kidsMap())]); list = list.filter(x => (x.kind === 's' ? sesActs(x.r) : actsOf(x.t)).some(y => ids.has(y))); }
   if (ui.hType) list = list.filter(x => x.type === ui.hType);
+  let live = runList().sort((x, y) => y.s - x.s);
+  if (ui.hAct && S.nodes.has(ui.hAct)) { const ids = new Set([ui.hAct, ...T.descendants(ui.hAct, kidsMap())]); live = live.filter(t => sesActs(t).some(y => ids.has(y))); }
+  if (ui.hType) live = live.filter(t => (t.k ? 'task' : 'activity') === ui.hType);
   const days = new Map(); let more = false;
   for (const x of list) {
     const k = T.dayKey(x.at);
@@ -7038,7 +7081,8 @@ function drawHist() {
   if (sel) { const keys = new Set(records().map(x => x.key)); for (const k of [...sel]) if (!keys.has(k)) sel.delete(k); }
   $('v-history').classList.toggle('selmode', !!sel);
   const head = '<div class="rec rhead" aria-hidden="true"><span class="box"></span><span class="ty">Type</span><span class="ico sm" style="visibility:hidden"></span><span class="nm">Name</span><span class="tm">Time</span><span class="du">Duration</span><span class="ex">Tags and comment</span></div>';
-  $('hist').innerHTML = days.size ? head + [...days.values()].map(xs => {
+  const run = live.length ? '<div class="day livehd"><b>Running now</b><span class="dr"><span>' + plural(live.length, 'timer') + '</span></span></div>' + live.map(t => liveHTML(t, !!sel)).join('') : '';
+  $('hist').innerHTML = days.size || run ? head + run + [...days.values()].map(xs => {
     const k = T.dayKey(xs[0].at), all = sel && xs.every(x => sel.has(x.key));
     const t = xs.reduce((n, x) => n + (x.kind === 's' ? x.r.e - x.r.s : 0), 0), nd = xs.filter(x => x.type === 'task').length;
     return '<div class="day"><b>' + esc(dayTitle(xs[0].at)) + '</b><span class="dr"><span>' + [t ? T.fmtDur(t) : '', nd ? plural(nd, 'task') : ''].filter(Boolean).join(' · ') + '</span>' +
@@ -8384,6 +8428,10 @@ $('aBar').addEventListener('click', e => selBarClick('a', e));
 $('kBar').addEventListener('click', e => selBarClick('k', e));
 $('nBar').addEventListener('click', e => selBarClick('n', e));
 $('nSelBtn').addEventListener('click', () => { ui.nsel = new Set(); ui.nLast = null; render(); });
+$('hist').addEventListener('click', e => {
+  const s = e.target.closest('[data-livestop]'); if (s) { if (guard()) stopTimer(s.dataset.livestop); return; }
+  const l = e.target.closest('[data-live]'); if (l) liveSheet(l.dataset.live);
+});
 $('hBar').addEventListener('click', e => {
   const b = e.target.closest('[data-bulk]'); if (!b || b.disabled) return;
   const k = b.dataset.bulk;
@@ -9183,6 +9231,7 @@ applyLook();
 if (look().pic || look().bg === 'pic') loadLookPic(); else lookPicLoaded = true;
 setInterval(() => {
   for (const el of document.querySelectorAll('#now .run')) { const t = S.running.get(el.dataset.id); if (t) el.querySelector('.rt').textContent = T.fmtClock(now() - t.s); }
+  for (const el of document.querySelectorAll('#hist .live')) { const t = S.running.get(el.dataset.live); if (t) el.querySelector('.du').textContent = T.fmtClock(now() - runView(t).s); }
   for (const el of document.querySelectorAll('.play.on')) { const t = S.running.get(el.dataset.run); if (t) el.textContent = '■ ' + T.fmtClock(now() - t.s); }
 }, 1000);
 setInterval(() => { if (S.running.size) render(); }, 30000);
