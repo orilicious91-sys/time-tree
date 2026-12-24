@@ -340,7 +340,6 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
   <div class="rfilters">
     <div class="seg" id="tRange" role="group" aria-label="Period"></div>
     <div class="rstep" id="tStep"><button type="button" class="rarrow" id="tPrev" aria-label="The period before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b id="tLabel" aria-live="polite"></b><button type="button" class="rarrow" id="tNext" aria-label="The period after"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
-    <div class="seg" id="tMetric" role="group" aria-label="What to count"><button type="button" data-m="time">Time</button><button type="button" data-m="tasks">Tasks done</button></div>
   </div>
   <div id="tCustom" class="row" hidden>
     <label>From <input type="date" id="tFrom"></label>
@@ -350,6 +349,13 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
   <div id="tSum" class="rkpis"></div>
   <section class="rcard" aria-labelledby="tChartTitle">
     <div class="rhead"><h2 id="tChartTitle"></h2><div class="rtypes" id="tTypes" role="group" aria-label="Chart"></div></div>
+    <div class="rxy" id="tXY">
+      <div class="rxf"><b>X</b><select id="tX" aria-label="X: what the parts are"></select><span id="tXbF"><select id="tXb" aria-label="How X is cut up"></select></span></div>
+      <div class="rxf"><b>Y</b><select id="tY" aria-label="Y: what is measured"></select><span id="tFnF"><select id="tFn" aria-label="How Y is worked out"></select></span></div>
+      <div class="rxf" id="tSpF"><b>Colours</b><select id="tSp" aria-label="Colours: what each colour is"></select></div>
+      <div class="rxf" id="tDtF"><b>Dates</b><select id="tDt" aria-label="Which entries count"></select></div>
+      <button type="button" class="btn sm" id="tXYr">Reset</button>
+    </div>
     <div id="tChart" class="rchart"></div>
     <p class="hint" id="tNote" hidden></p>
   </section>
@@ -1658,6 +1664,15 @@ input.dbin.dbsubin{display:block;width:min(440px,calc(100% - var(--sd,1) * 20px 
 .rtypes button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .rtypes button:hover{background:var(--hover,var(--soft));color:var(--ink)}
 .rtypes button[aria-pressed=true]{border-color:var(--line);background:var(--soft);color:var(--ink)}
+.rxy{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:0 0 16px}
+.rxf{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%}
+.rxf[hidden],.rxf>span[hidden]{display:none}
+.rxf>b{font-size:13.5px;font-weight:600;color:var(--mut);flex:none}
+.rxf>span{display:flex;min-width:0}
+.rxf .selb{width:auto;max-width:270px;min-height:36px;font-size:14px}
+.rfilters[hidden]{display:none}
+#tRange[hidden]{display:none}
+#tTable .scroll{position:relative}
 .rchart{min-height:120px;position:relative}
 .rsvg{display:block;max-width:100%;height:auto;overflow:visible}
 .rsvg text{font-family:inherit}
@@ -1733,7 +1748,7 @@ input.dbin.dbsubin{display:block;width:min(440px,calc(100% - var(--sd,1) * 20px 
 .rdn{font-size:11.5px;font-weight:600;pointer-events:none;fill-opacity:.85}
 .rcalw{color:var(--mut)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-@media (max-width:600px){.rfilters #tRange{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none;padding-bottom:2px}.rfilters #tRange::-webkit-scrollbar{display:none}.rfilters #tRange button{flex:none}.rhero .big{font-size:38px}.rkpis{gap:8px 22px}.rtypes{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}.rtypes::-webkit-scrollbar{display:none}.rtypes button{flex:none}.rcard{padding:12px 10px}.rbb{grid-template-columns:minmax(90px,38%) 1fr 18px;gap:8px}.rstep b{min-width:96px}}
+@media (max-width:600px){.rxy{gap:8px}.rxf{width:100%}.rxf>b{width:56px}.rxf .selb{flex:1 1 0;width:100%;max-width:none;min-height:42px}.rxf{flex-wrap:wrap}.rxf>span:not([hidden]){flex:1 1 100%;padding-left:64px}.rfilters #tRange{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none;padding-bottom:2px}.rfilters #tRange::-webkit-scrollbar{display:none}.rfilters #tRange button{flex:none}.rhero .big{font-size:38px}.rkpis{gap:8px 22px}.rtypes{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}.rtypes::-webkit-scrollbar{display:none}.rtypes button{flex:none}.rcard{padding:12px 10px}.rbb{grid-template-columns:minmax(90px,38%) 1fr 18px;gap:8px}.rstep b{min-width:96px}}
 /* the page's panel: a button to show or hide it */
 .pgpanelb[aria-pressed=true]{color:var(--sea2,var(--sea));background:var(--soft)}
 .pgpanelb .pf{opacity:0}

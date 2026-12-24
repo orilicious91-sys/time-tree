@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.27.0';
+const APP_VERSION = '2.28.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -420,7 +420,7 @@ function selSync(s) {
   const b = SELB.get(s); if (!b) return;
   if (!s.isConnected) { if (b.isConnected) b.remove(); return; }
   if (s.nextSibling !== b) s.after(b);
-  const t = selText(s.options[s.selectedIndex]), l = selLabel(s);
+  const so = s.options[s.selectedIndex], t = so && so.dataset.full || selText(so), l = selLabel(s);
   const v = b.firstChild; if (v.textContent !== (t || '\u00a0')) v.textContent = t || '\u00a0';
   if (b.disabled !== s.disabled) b.disabled = s.disabled;
   if (b.hidden !== s.hidden) b.hidden = s.hidden;
@@ -487,8 +487,8 @@ function selOpen(s, b) {
     let h = '', g = null, n = 0;
     opts.forEach(({ o, g: gr }, i) => {
       const t = selText(o);
-      if (nq && !pkNorm(t).includes(nq)) return;
-      if (!nq && gr !== g) { g = gr; if (gr) h += '<div class="selg" role="presentation">' + esc(gr) + '</div>'; }
+      if (nq && !nq.split(/\s+/).every(w => pkNorm(gr + ' ' + t).includes(w))) return; // “comics status” finds Status of Comics
+      if (gr !== g) { g = gr; if (gr) h += '<div class="selg" role="presentation">' + esc(gr) + '</div>'; }
       n++;
       h += '<button type="button" role="option" class="selo' + (o.disabled ? ' dis' : '') + '" data-i="' + i + '" aria-selected="' + o.selected + '"' + (o.disabled ? ' aria-disabled="true"' : '') +
         (nq ? '' : ' style="--d:' + selDepth(o) + '"') + '>' + '<span class="selk" aria-hidden="true">' + (o.selected ? checkSVG : '') + '</span><span class="selt">' + esc(t || '—') + '</span></button>';
@@ -7258,20 +7258,20 @@ function repModel() {
   const keys = [...A.m.keys()].sort((a, b) => A.m.get(b).v - A.m.get(a).v);
   return { P, C, scope, time, TH, tRecs, dRecs, recs, A, At, Ad, prev, keys, meta, drill };
 }
-const repVal = (M, v) => M.time ? T.fmtDur(v) : String(Math.round(v));
+const repVal = (M, v) => M.fmt ? M.fmt(v) : M.time ? T.fmtDur(v) : String(Math.round(v));
 const repPct = (v, tot) => tot ? (v / tot * 100 >= 10 ? Math.round(v / tot * 100) : Math.round(v / tot * 1000) / 10) + '%' : '—';
 // the biggest parts, and the rest folded into “Other”
 function repTop(M, n) {
   const top = M.keys.slice(0, n), rest = M.keys.slice(n);
   const items = top.map(k => ({ k, v: M.A.m.get(k).v, ...M.meta(k) }));
-  if (rest.length) items.push({ k: 'other', v: rest.reduce((a, k) => a + M.A.m.get(k).v, 0), ...M.meta('other'), more: rest.length });
+  if (rest.length) items.push({ k: 'other', v: M.merge ? M.merge(rest) || 0 : rest.reduce((a, k) => a + M.A.m.get(k).v, 0), ...M.meta('other'), more: rest.length });
   return items;
 }
 
 /* time buckets for the charts over time */
-function repBuckets(f, t) {
-  const len = t - f, D = T.DAY, list = [];
-  const unit = len <= D + 3600e3 ? 'hour' : len <= 35 * D ? 'day' : len <= 200 * D ? 'week' : len <= 4 * 366 * D ? 'month' : 'year';
+function repBuckets(f, t, want) {
+  const len = t - f, D = T.DAY, list = [], size = { hour: 3600e3, day: D, week: 7 * D, month: 28 * D, year: 365 * D }[want];
+  const unit = size && len / size <= 398 ? want : len <= D + 3600e3 ? 'hour' : len <= 35 * D ? 'day' : len <= 200 * D ? 'week' : len <= 4 * 366 * D ? 'month' : 'year';
   const next = s => { const d = new Date(s); return unit === 'hour' ? s + 3600e3 : unit === 'day' ? T.addDays(s, 1) : unit === 'week' ? T.addDays(s, 7) : unit === 'month' ? new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() : new Date(d.getFullYear() + 1, 0, 1).getTime(); };
   let s = unit === 'week' ? T.weekStart(f) : unit === 'month' ? T.monthStart(f) : unit === 'year' ? T.yearStart(f) : f;
   const years = new Date(f).getFullYear() !== new Date(t - 1).getFullYear();
@@ -7317,12 +7317,12 @@ const repTick = (v, time) => !time ? String(v) : v === 0 ? '0' : v >= 3600e3 ? M
 
 /* ---------- the charts ---------- */
 const markAttrs = (M, it, label) => ' data-k="' + esc(it.k) + '" tabindex="0" role="' + (it.drill ? 'button' : 'img') + '" aria-label="' + esc(label) + '"' + (it.drill ? '' : ' data-nodrill="1"');
-const itemLabel2 = (M, it) => it.name + ': ' + repVal(M, it.v) + ', ' + repPct(it.v, M.A.total) + (it.drill ? '. Opens what’s inside.' : '');
+const itemLabel2 = (M, it) => it.name + ': ' + repVal(M, it.v) + (M.free && !(M.add && !M.neg) ? '' : ', ' + repPct(it.v, M.A.total)) + (it.drill ? '. Opens what’s inside.' : '');
 function repBars(M) {
-  const items = M.keys.map(k => ({ k, v: M.A.m.get(k).v, ...M.meta(k) })), max = items.reduce((a, x) => Math.max(a, x.v), 0) || 1;
+  const items = (M.ord || M.keys).slice(0, M.free ? 200 : undefined).map(k => ({ k, v: M.A.m.get(k).v, ...M.meta(k) })), min = items.reduce((a, x) => Math.min(a, x.v), 0), max = (items.reduce((a, x) => Math.max(a, x.v), 0) - min) || 1;
   return '<div class="rbars" role="list">' + items.map(it => '<div class="rbar" role="listitem"><button type="button" class="rbb' + (it.drill ? '' : ' leaf') + '" data-k="' + esc(it.k) + '"' + (it.drill ? '' : ' data-nodrill="1"') + ' aria-label="' + esc(itemLabel2(M, it)) + '">' +
     '<span class="rbn"><i class="sw" style="background:' + it.color + '"></i><span class="rbnt">' + esc(it.name) + '</span>' + (it.done ? ' <small class="rdone">done</small>' : '') + '</span>' +
-    '<span class="rbt"><i style="width:calc((100% - 92px) * ' + (it.v / max).toFixed(4) + ');background:' + it.color + '"></i><b>' + repVal(M, it.v) + '</b></span>' +
+    '<span class="rbt"><i style="' + (min < 0 ? 'margin-left:calc((100% - 92px) * ' + ((Math.min(0, it.v) - min) / max).toFixed(4) + ');' : '') + 'width:calc((100% - 92px) * ' + (Math.abs(it.v) / max).toFixed(4) + ');background:' + it.color + '"></i><b>' + repVal(M, it.v) + '</b></span>' +
     '<span class="rgo" aria-hidden="true">' + (it.drill ? chevSVG : '') + '</span></button></div>').join('') + '</div>';
 }
 function repAxis(M, W, H, ml, mt, pw, ph, top, ticks, B) {
@@ -7388,7 +7388,7 @@ function repPie(M, W, donut) {
       h += '<text class="rin" x="' + (c + rr * Math.cos(am)).toFixed(1) + '" y="' + (c + rr * Math.sin(am) + 4).toFixed(1) + '" text-anchor="middle" fill="' + inkOn(hex) + '">' + Math.round(it.v / sum * 100) + '%</text>'; }
     a = a1;
   }
-  if (donut) h += '<text class="rctr" x="' + c + '" y="' + (c - 2) + '" text-anchor="middle">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 18) + '" text-anchor="middle">' + (M.time ? 'in total' : 'tasks done') + '</text>';
+  if (donut) h += '<text class="rctr" x="' + c + '" y="' + (c - 2) + '" text-anchor="middle">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 18) + '" text-anchor="middle">' + (M.unit || (M.time ? 'in total' : 'tasks done')) + '</text>';
   return { html: '<div class="rround"><svg class="rsvg" viewBox="0 0 ' + D + ' ' + D + '" width="' + D + '" height="' + D + '" role="group" aria-label="' + (donut ? 'Donut' : 'Pie') + ' chart">' + h + '</svg>' + repLegend(M, items, sum) + '</div>', sum };
 }
 function repSunburst(M, W) {
@@ -7397,7 +7397,10 @@ function repSunburst(M, W) {
   for (const it of items) {
     const a1 = a + it.v / sum * Math.PI * 2, hex = it.color.startsWith('#') ? it.color : M.TH.other;
     h += '<path class="rslice" d="' + arcPath(c, c, r0, r1, a, a1) + '" fill="' + it.color + '"' + markAttrs(M, it, itemLabel2(M, it)) + '/>';
-    if (it.drill && a1 - a > 0.02) { // the next level, in the outer ring
+    if (M.sub && it.k !== 'other' && it.k !== 'none' && a1 - a > 0.02 && (it.drill || M.X.kind === 'groups')) {
+      const sub = M.sub(it.k).filter(s => s.v > 0), ss = sub.reduce((s, x) => s + x.v, 0) || 1; let b = a;
+      sub.forEach((s, j) => { const b1 = b + s.v / ss * (a1 - a); h += '<path class="rslice rout" d="' + arcPath(c, c, r1, R, b, b1) + '" fill="' + mixHex(hex, M.TH.bg, j % 2 ? 0.55 : 0.75) + '" data-k="' + esc(it.k) + '" data-sub="' + esc(s.name) + '" data-sv="' + s.v + '" role="img" aria-label="' + esc(s.name + ' (in ' + it.name + '): ' + repVal(M, s.v)) + '"/>'; b = b1; });
+    } else if (!M.sub && it.drill && a1 - a > 0.02) { // the next level, in the outer ring
       const sub = repItems(M.C, it.k, M.recs), ks = [...sub.m.keys()].sort((x, y) => sub.m.get(y).v - sub.m.get(x).v), ss = ks.reduce((s, k) => s + sub.m.get(k).v, 0) || 1;
       let b = a;
       ks.forEach((k, j) => {
@@ -7412,7 +7415,7 @@ function repSunburst(M, W) {
   }
   const up = M.scope ? ' data-up="' + (ui.rscope.length - 2) + '" tabindex="0" role="button" aria-label="Back up to ' + esc(ui.rscope.length > 1 ? repName(M.C, ui.rscope[ui.rscope.length - 2]) : 'everything') + '"' : '';
   h += '<circle class="rhub' + (M.scope ? ' up' : '') + '" cx="' + c + '" cy="' + c + '" r="' + (r0 - 3).toFixed(1) + '"' + up + '/>' +
-    '<text class="rctr" x="' + c + '" y="' + (c - 1) + '" text-anchor="middle" pointer-events="none">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 16) + '" text-anchor="middle" pointer-events="none">' + (M.scope ? '↑ back' : M.time ? 'in total' : 'tasks') + '</text>';
+    '<text class="rctr" x="' + c + '" y="' + (c - 1) + '" text-anchor="middle" pointer-events="none">' + esc(repVal(M, M.A.total)) + '</text><text class="rctr2" x="' + c + '" y="' + (c + 16) + '" text-anchor="middle" pointer-events="none">' + (M.scope ? '↑ back' : M.unit || (M.time ? 'in total' : 'tasks')) + '</text>';
   return { html: '<div class="rround"><svg class="rsvg" viewBox="0 0 ' + D + ' ' + D + '" width="' + D + '" height="' + D + '" role="group" aria-label="Sunburst: the parts, and what’s inside them in the outer ring">' + h + '</svg>' + repLegend(M, items, sum) + '</div>', sum };
 }
 // rectangles as close to squares as possible, biggest first
@@ -7442,14 +7445,14 @@ function repTreemap(M, W) {
     }
     h += '</g>';
   });
-  return { html: '<svg class="rsvg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="group" aria-label="Treemap: each part as a rectangle, sized by ' + (M.time ? 'time' : 'tasks done') + '">' + h + '</svg>' + repLegend(M, items, items.reduce((a, x) => a + x.v, 0)) };
+  return { html: '<svg class="rsvg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="group" aria-label="Treemap: each part as a rectangle, sized by ' + (M.free ? esc(M.yName) : M.time ? 'time' : 'tasks done') + '">' + h + '</svg>' + repLegend(M, items, items.reduce((a, x) => a + x.v, 0)) };
 }
 function repCalendar(M, W) {
   const P = M.P, inScope = M.recs.filter(r => repKeys(M.C, M.scope, r).length), hue = M.scope && S.nodes.has(M.scope) ? T.safeColor(S.nodes.get(M.scope).color) : M.TH.pal[0];
   const steps = [0.22, 0.45, 0.7, 1].map(p => mixHex(hue, M.TH.bg, p)), empty = M.TH.dark ? mixHex('#ffffff', M.TH.bg, 0.08) : mixHex('#000000', M.TH.bg, 0.06);
   const level = (v, max) => v <= 0 ? empty : steps[Math.min(3, Math.floor(v / max * 4 - 1e-9))];
   const legend = '<div class="rscale" aria-hidden="true"><span>Less</span>' + [empty, ...steps].map(c => '<i style="background:' + c + '"></i>').join('') + '<span>More</span></div>';
-  if (P.t - P.f <= T.DAY + 3600e3) { // one day: its hours
+  if (!M.dayOf && P.t - P.f <= T.DAY + 3600e3) { // one day: its hours
     const B = repBuckets(P.f, P.t), v = new Float64Array(B.list.length);
     for (const r of inScope) repSpread(B, r, P.f, P.t, (b, x) => { v[b] += x; });
     const max = Math.max(...v) || 1, cw = Math.max(12, Math.min(34, (W - 8) / 24 - 3));
@@ -7459,7 +7462,8 @@ function repCalendar(M, W) {
   if (t - f > 371 * T.DAY) { f = T.addDays(T.dayStart(t - 1), -370); note = '<p class="hint">The calendar shows the last 53 weeks of the period.</p>'; }
   const days = new Map();
   const B = { list: [] }; for (let d = T.dayStart(f); d < t; d = T.addDays(d, 1)) B.list.push({ s: d, e: T.addDays(d, 1) });
-  for (const r of inScope) repSpread(B, r, f, t, (b, x) => days.set(b, (days.get(b) || 0) + x));
+  if (M.dayOf) B.list.forEach((d, i) => days.set(i, M.dayOf(d.s)));
+  else for (const r of inScope) repSpread(B, r, f, t, (b, x) => days.set(b, (days.get(b) || 0) + x));
   const dn = ms => Math.round((ms - w0) / T.DAY), max = Math.max(0, ...days.values()) || 1, w0 = T.weekStart(f);
   const weeks = Math.floor(dn(B.list[B.list.length - 1].s) / 7) + 1, ml = 30, mt = 18, g = 3, c = Math.max(14, Math.min(40, Math.floor((W - ml - 4) / weeks) - g));
   const Wd = ml + weeks * (c + g), Hd = mt + 7 * (c + g);
@@ -7468,11 +7472,11 @@ function repCalendar(M, W) {
     const dd = new Date(d.s), wk = Math.floor(dn(d.s) / 7), wd = (dd.getDay() + 6) % 7, x = ml + wk * (c + g), y = mt + wd * (c + g), v = days.get(i) || 0;
     if (dd.getMonth() !== lastM && (dd.getDate() <= 7 || i === 0)) { lastM = dd.getMonth(); h += '<text class="rtick" x="' + x + '" y="11">' + esc(dd.toLocaleDateString([], { month: 'short' })) + '</text>'; }
     const fill = level(v, max);
-    h += '<rect class="rday" x="' + x + '" y="' + y + '" width="' + c + '" height="' + c + '" rx="' + (c > 24 ? 6 : 3) + '" fill="' + fill + '" data-day="' + T.dayKey(d.s) + '" data-tipt="' + esc(dd.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) + '" data-tipv="' + esc(repVal(M, v)) + '"/>';
+    h += '<rect class="rday" x="' + x + '" y="' + y + '" width="' + c + '" height="' + c + '" rx="' + (c > 24 ? 6 : 3) + '" fill="' + fill + '"' + (M.dayOf && !M.st.usesP ? '' : ' data-day="' + T.dayKey(d.s) + '"') + ' data-tipt="' + esc(dd.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) + '" data-tipv="' + esc(repVal(M, v)) + '"/>';
     if (c >= 26) h += '<text class="rdn" x="' + (x + c / 2) + '" y="' + (y + c / 2 + 4) + '" text-anchor="middle" fill="' + (v > 0 ? inkOn(fill) : 'currentColor') + '">' + dd.getDate() + '</text>';
   });
   ['Mon', '', 'Wed', '', 'Fri', '', ''].forEach((l, i) => { if (l) h += '<text class="rtick" x="0" y="' + (mt + i * (c + g) + c / 2 + 4) + '">' + l + '</text>'; });
-  return '<div class="rcalw"><svg class="rsvg" viewBox="0 0 ' + Wd + ' ' + Hd + '" width="' + Wd + '" height="' + Hd + '" role="img" aria-label="Calendar: ' + esc((M.time ? 'time' : 'tasks done') + ' each day; the table below has the numbers. Click a day to see only that day.') + '">' + h + '</svg></div>' + legend + note;
+  return '<div class="rcalw"><svg class="rsvg" viewBox="0 0 ' + Wd + ' ' + Hd + '" width="' + Wd + '" height="' + Hd + '" role="img" aria-label="Calendar: ' + esc((M.free ? M.yName : M.time ? 'time' : 'tasks done') + ' each day; the table below has the numbers. Click a day to see only that day.') + '">' + h + '</svg></div>' + legend + note;
 }
 function repTable(M) {
   const ks = [...new Set([...M.At.m.keys(), ...M.Ad.m.keys()])], v = k => (M.A.m.get(k) || { v: 0 }).v;
@@ -7502,6 +7506,391 @@ function repKpis(M) {
     (P.t - P.f > T.DAY + 3600e3 ? '<div class="rk"><span class="rkv">' + T.fmtDur(M.At.total / P.elapsed) + '</span><small>a day on average</small></div>' : '') +
     (bi >= 0 && P.t - P.f > T.DAY + 3600e3 ? '<div class="rk"><span class="rkv">' + T.fmtDur(days[bi]) + '</span><small>busiest day, ' + esc(new Date(B.list[bi].s).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + '</small></div>' : '');
 }
+/* ---------- Totals: any property along X, any property up Y (2.28) ----------
+   X can be the groups, the date, or a property of any database. Y can be the tracked time, the sessions, the tasks
+   done, the number of entries of a database, or any of its properties (summed, averaged, counted…).
+   What Y measures is a list of facts: time records, tasks done, or the entries of a database. Each fact is placed along X
+   through the item it's about: itself, then its parents, then what is linked to it by a relation.
+   ui.rx: '' (automatic), 'groups', 'date' or 'database|property'; ui.rmetric: 'time', 'tasks', 'ses' or 'database|property'. */
+const TV_ADD = ['count', 'values', 'notempty', 'empty', 'checked', 'unchecked', 'sum']; // these add up; an average doesn't
+const TV_FN = { sum: 'Sum', avg: 'Average', median: 'Median', min: 'Smallest', max: 'Largest', range: 'Range', values: 'How many have a value', unique: 'How many different values', empty: 'How many are empty',
+  pctnotempty: '% with a value', pctempty: '% empty', checked: 'How many are ticked', unchecked: 'How many aren’t ticked', pct: '% ticked', pctun: '% not ticked' };
+const TV_PLOT = ['columns', 'lines'], TV_SLICES = ['pie', 'donut', 'sunburst', 'treemap'];
+const tvDbIds = () => [...Object.keys(BUILTIN_DB), ...customDbs().map(d => d.id)];
+const tvDbName = id => BUILTIN_DB[id] ? BUILTIN_DB[id].name : (S.dbs.get(id) || {}).name || 'Untitled database';
+const tvIsRec = y => !y || y === 'time' || y === 'tasks' || y === 'ses';
+// 'database|property' → what it is, or null when it was deleted
+function tvSel(s, y) {
+  if (typeof s !== 'string') return null;
+  const i = s.indexOf('|'); if (i < 0) return null;
+  const db = s.slice(0, i), pid = s.slice(i + 1);
+  if (!BUILTIN_DB[db] && !S.dbs.has(db)) return null;
+  if (y && pid === '#') return { db, p: null, id: s };
+  const p = findProp(db, pid); return p && p.type !== 'button' ? { db, p, id: s } : null;
+}
+// what is linked to what, kept until something changes
+let tvMemo = null;
+function tvGraph() {
+  if (tvMemo && tvMemo.gen === dbGen) return tvMemo;
+  const rel = new Map(), notes = new Map(), direct = new Set(), add = (m, a, b) => { const l = m.get(a); if (l) l.add(b); else m.set(a, new Set([b])); };
+  for (const db of tvDbIds()) for (const p of customProps(db)) if (p.type === 'relation') {
+    direct.add(db + '>' + p.target); direct.add(p.target + '>' + db);
+    if (p.own !== false) for (const x of dbItems(db)) for (const id of relIds(x, p)) { add(rel, x.id, id); add(rel, id, x.id); }
+  }
+  for (const o of S.notes.values()) for (const id of parentIds(o)) add(notes, id, o.id);
+  return (tvMemo = { gen: dbGen, rel, notes, direct, kids: childMap(), links: new Map(), vals: new Map() });
+}
+// the items of database A that some items are about: themselves, or the nearest ones up through parents and relations;
+// for an entry of a database, failing that, the ones inside it
+function tvLink(G, ids, A, down) {
+  const mk = A + (down ? '<' : '|') + ids.join(','); let out = G.links.get(mk); if (out) return out;
+  const isA = id => A === '@nodes' ? S.nodes.has(id) : dbIdOf(anyItem(id)) === A;
+  out = [];
+  const direct = down && ids.length === 1 && G.direct.has(dbIdOf(anyItem(ids[0])) + '>' + A);
+  let level = ids.filter(anyItem).map(id => [id, 0]); const seen = new Set(level.map(l => l[0]));
+  for (let depth = 0; level.length && depth < (direct ? 2 : 9); depth++) {
+    out = level.filter(l => isA(l[0])).map(l => l[0]); if (out.length) break;
+    const next = [], push = (id, h) => { if (!seen.has(id) && anyItem(id)) { seen.add(id); next.push([id, h]); } };
+    for (const [id, h] of level) {
+      for (const p of parentIds(anyItem(id))) push(p, h);
+      if (h < 2) for (const r of G.rel.get(id) || []) push(r, h + 1);
+      if (A === 'db-note') for (const n of G.notes.get(id) || []) push(n, h);
+    }
+    level = next;
+  }
+  if (!out.length && down && !direct) {
+    const seen2 = new Set(ids), q = ids.map(id => [id, 0]); let n = 0;
+    while (q.length && n++ < 5000) {
+      const [id, h] = q.pop();
+      if (isA(id)) { out.push(id); continue; }
+      for (const c of G.kids.get(id) || []) if (!seen2.has(c)) { seen2.add(c); q.push([c, h]); }
+      if (h < 1) for (const r of G.rel.get(id) || []) if (!seen2.has(r)) { seen2.add(r); q.push([r, h + 1]); }
+    }
+  }
+  G.links.set(mk, out); return out;
+}
+const tvRaw = (G, x, p, db) => { const k = db + '|' + p.id; let m = G.vals.get(k); if (!m) G.vals.set(k, m = new Map()); if (!m.has(x.id)) m.set(x.id, pval(x, p, db)); return m.get(x.id); };
+const tvNum = v => { if (isTyped(v)) v = v.rt === 'err' ? null : v.v; if (typeof v === 'number') return v; if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v)) return +v; return NaN; };
+const tvMs = v => isTyped(v) ? (v.v instanceof Date ? v.v.getTime() : v.rt === 'date' ? v.v : NaN) : dateMsOf(v);
+// how a property is laid out along X: dates in periods, numbers in ranges, anything else value by value
+function tvAxis(G, sel, by) {
+  const { db, p } = sel, items = dbItems(db), X = { ...sel, kind: 'cat', by: '', dur: p.type === 'dur' };
+  if (p.id === '$title') { X.kind = 'title'; return X; }
+  if (p.type === 'uid' || p.id === '$no') { X.kind = 'id'; return X; }
+  if (chDateProp(p, items, db)) { X.kind = 'date'; X.by = ['day', 'week', 'month', 'year', 'rel'].includes(by) ? by : 'month'; return X; }
+  const raw = items.slice(0, 400).map(x => tvRaw(G, x, p, db)), full = raw.filter(v => !isEmptyV(v));
+  if (p.type === 'number' || p.type === 'dur' || (['rollup', 'formula'].includes(p.type) && full.length && full.every(v => isTyped(v) && ['number', 'dur', 'pct', 'f'].includes(v.rt) && typeof v.v === 'number'))) {
+    X.kind = 'num'; if (full.some(v => isTyped(v) && v.rt === 'dur')) X.dur = true;
+    const ns = items.map(x => tvNum(tvRaw(G, x, p, db))).filter(Number.isFinite), unit = X.dur ? 3600e3 : 1;
+    if (by === 'each') X.size = 0;
+    else if (+by > 0) X.size = +by * unit;
+    else { // automatic: every value when there are few, else about eight ranges
+      const lo = Math.min(...ns) / unit, hi = Math.max(...ns) / unit;
+      if (!ns.length || (!X.dur && new Set(ns).size <= 12) || hi === lo) X.size = X.dur ? unit : 0;
+      else { const r = (hi - lo) / 8, mag = Math.pow(10, Math.floor(Math.log10(r))), f = r / mag; X.size = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag * unit; }
+    }
+  }
+  return X;
+}
+function tvKeysOf(G, X, x) {
+  const v = tvRaw(G, x, X.p, X.db);
+  if (X.kind === 'title') return [x.id];
+  if (X.kind === 'id') return [isEmptyV(v) ? '' : '=' + v];
+  if (X.p.type === 'files') return [Array.isArray(v) && v.length ? '1' : '0'];
+  if (X.kind === 'num') { const n = tvNum(v); return [!Number.isFinite(n) ? '' : '#' + (X.size ? Math.round(Math.floor(n / X.size + 1e-9) * X.size * 1e6) / 1e6 : n)]; }
+  return dbGroupKeys(x, X.p, X.db, { p: X.p.id, by: X.by || 'month', size: 10 });
+}
+function tvLabel(X, key, x) {
+  const p = X.p;
+  if (X.kind === 'title') return itemName(anyItem(key)) || 'Untitled';
+  if (key === '') return 'No ' + p.name;
+  if (X.kind === 'id') return p.type === 'uid' ? uidText(p, key.slice(1)) : '#' + key.slice(1);
+  if (p.type === 'files') return key === '1' ? 'With pictures' : 'Without pictures';
+  if (X.kind === 'num') { const n = +key.slice(1), f = a => X.dur ? (a ? T.fmtDur(a) : '0') : fmtNum(a, p.fmt, p.cur); return X.size ? f(n) + ' – ' + f(Math.round((n + X.size) * 1e6) / 1e6) : f(n); }
+  return chLabel(key, p, X.by, x ? [x] : [], X.db);
+}
+const tvHex = (X, key) => chOptHex(X.p, key) || (S.nodes.has(key) && (X.kind === 'title' || CH_REL.includes(X.p.type)) ? T.safeColor(S.nodes.get(key).color) : null);
+
+// what a choice of calculation starts with: numbers are added up, percentages averaged, the rest counted
+function tvFns(p) { return calcFns(p).filter(f => TV_FN[f] && f !== 'notempty'); }
+function tvFnFor(G, Y, fn) {
+  if (!Y.p) return 'count';
+  const l = tvFns(Y.p); if (l.includes(fn)) return fn;
+  if (Y.p.type === 'check') return 'checked';
+  if (Y.p.type === 'formula' || Y.p.type === 'rollup') {
+    const v = dbItems(Y.db).slice(0, 60).map(x => tvRaw(G, x, Y.p, Y.db)).find(v2 => !isEmptyV(v2)), u = isTyped(v) ? v.v : v;
+    if (typeof u === 'boolean' && l.includes('checked')) return 'checked';
+    return typeof u === 'number' ? (Y.p.type === 'rollup' && l.includes('sum') ? 'sum' : l.includes('avg') ? 'avg' : 'values') : 'values';
+  }
+  return Y.p.fmt === 'pct' && l.includes('avg') ? 'avg' : l.includes('sum') ? 'sum' : 'values';
+}
+const tvDateProps = db => { const it = dbItems(db); return allProps(db).filter(p => chDateProp(p, it, db)); };
+
+// the choices as they stand (what was deleted falls back to the automatic choice)
+function tvState() {
+  const G = tvGraph(), st = { G, rec: tvIsRec(ui.rmetric), chart: ui.rchart };
+  st.Y = st.rec ? null : tvSel(ui.rmetric, true);
+  if (!st.rec && !st.Y) st.rec = true;
+  st.y = st.Y ? st.Y.id : tvIsRec(ui.rmetric) ? ui.rmetric || 'time' : 'time';
+  st.plot = TV_PLOT.includes(st.chart);
+  let x = ui.rx || ''; if (x && x !== 'groups' && x !== 'date' && !tvSel(x)) x = ''; if (x === 'date' && !st.rec) x = '';
+  st.auto = !x;
+  if (!x) x = st.rec ? (st.plot ? 'date' : 'groups') : st.Y.db + '|' + (chartDefaults(st.Y.db).x || '$title');
+  st.x = x;
+  let s = ui.rsp || ''; if (s && s !== 'groups' && s !== '-' && !tvSel(s)) s = '';
+  if (!s) s = st.rec && x === 'date' ? 'groups' : '-';
+  st.s = s === x ? '-' : s;
+  st.fn = st.Y ? tvFnFor(G, st.Y, ui.rfn) : 'sum';
+  st.dt = st.Y && ui.rdate ? tvDateProps(st.Y.db).find(p => p.id === ui.rdate) || null : null;
+  st.usesP = st.rec || !!st.dt; // does the period at the top count?
+  // the report as it always was: time or tasks done, by group
+  st.classic = st.rec && st.y !== 'ses' && (st.plot ? !ui.rx && (!ui.rsp || ui.rsp === 'groups') && (!ui.rxb || ui.rxb === 'auto') : x === 'groups');
+  if (ui.rin && ui.rin.x !== x) ui.rin = null;
+  return st;
+}
+const tvYName = st => st.y === 'time' ? 'Time' : st.y === 'ses' ? 'Sessions' : st.y === 'tasks' ? 'Tasks done' : !st.Y.p ? tvDbName(st.Y.db)
+  : { sum: 'Sum of ', avg: 'Average ', median: 'Median ', min: 'Smallest ', max: 'Largest ', range: 'Range of ', values: 'With ', unique: 'Different values of ', empty: 'Without ', pctnotempty: '% with ', pctempty: '% without ' }[st.fn] != null
+    ? { sum: 'Sum of ', avg: 'Average ', median: 'Median ', min: 'Smallest ', max: 'Largest ', range: 'Range of ', values: 'With ', unique: 'Different values of ', empty: 'Without ', pctnotempty: '% with ', pctempty: '% without ' }[st.fn] + st.Y.p.name
+    : st.Y.p.name + { checked: ': ticked', unchecked: ': not ticked', pct: ': % ticked', pctun: ': % not ticked' }[st.fn];
+const tvXName = (x, ydb) => { // “Status”, or “Status (Comics)” when it comes from another database than Y
+  if (x === 'groups') return 'group'; if (x === 'date') return 'date';
+  const a = tvSel(x); if (!a) return '?';
+  return a.p.id === '$title' ? (BUILTIN_DB[a.db] ? BUILTIN_DB[a.db].one.toLowerCase() : a.db === ydb ? 'entry' : tvDbName(a.db)) : a.p.name + (a.db === ydb ? '' : ' (' + tvDbName(a.db) + ')');
+};
+
+// the facts between two moments: { ids: what it's about, rec: how it counts in the groups, x: the entry }
+function tvFacts(st, f, t) {
+  if (st.rec) return repRecs(f, t, st.y === 'tasks').map(r => ({ rec: st.y === 'ses' ? { ...r, v: 1, n: 0, s: Math.max(r.s, f) } : r, ids: r.k && (S.tasks.has(r.k) || S.done.has(r.k)) ? [r.k, ...r.acts] : r.acts, x: null }));
+  const { db } = st.Y, G = st.G; let l = dbItems(db);
+  if (st.dt && f != null) l = l.filter(x => { const ms = tvMs(tvRaw(G, x, st.dt, db)); return ms >= f && ms < t; });
+  return l.map(x => ({ x, ids: [x.id], rec: null }));
+}
+const tvRec = (st, a) => a.rec || (a.rec = { acts: isTaskId(a.x.id) ? actsOf(a.x).filter(i => S.nodes.has(i)) : tvLink(st.G, [a.x.id], '@nodes', false), k: isTaskId(a.x.id) ? a.x.id : null });
+function tvModel(st) {
+  const P = repPeriod(), C = repCtx(), scope = repScope(C), TH = repTheme(), G = st.G, rec = st.rec;
+  const P0 = st.usesP ? [P.f, P.t] : [null, null];
+  const mkAxis = (s, by) => s === '-' ? null : s === 'groups' ? { kind: 'groups' } : s === 'date' ? { kind: 'time', B: repBuckets(P.f, P.t, by) } : tvAxis(G, tvSel(s), by);
+  const X0 = mkAxis(st.x, ui.rxb), Z = st.plot ? mkAxis(st.s, 'month') : null;
+  const inKey = ui.rin && X0.db && X0.kind !== 'title' ? ui.rin.k : null;
+  // inside one value: the items that have it, one by one
+  const X = inKey == null ? X0 : { db: X0.db, p: findProp(X0.db, '$title'), kind: 'title', by: '', id: X0.db + '|$title' };
+  const linked = (a, A) => tvLink(G, a.ids, A, !rec);
+  // the keys of a fact along an axis, with how much of it belongs to each
+  const keysOf = (a, ax) => {
+    if (ax.kind === 'groups') return repKeys(C, scope, tvRec(st, a)).map(k => [k, null]);
+    if (ax.kind === 'time') { const out = []; repSpread(ax.B, a.rec, P.f, P.t, (b, v) => out.push(['t:' + b, v])); return out; }
+    const its = linked(a, ax.db); if (!its.length) return [['none', null]];
+    if (!ax.memo) ax.memo = new Map(); if (ax.memo.has(its)) return ax.memo.get(its); // the same items always give the same values
+    const ks = new Set();
+    for (const id of its) { const it = anyItem(id); if (ax === X && inKey != null && !tvKeysOf(G, X0, it).includes(inKey)) continue; for (const k of tvKeysOf(G, ax, it)) { const vk = 'v:' + k; ks.add(vk); if (!ax.eg) ax.eg = new Map(); if (!ax.eg.has(vk)) ax.eg.set(vk, it); } }
+    const res = [...ks].map(k => [k, null]); ax.memo.set(its, res); return res;
+  };
+  const inMemo = new Map(), isIn = its => { if (!inMemo.has(its)) inMemo.set(its, its.some(id => tvKeysOf(G, X0, anyItem(id)).includes(inKey))); return inMemo.get(its); };
+  const take = (f, t) => tvFacts(st, f, t).filter(a => (!scope || repKeys(C, scope, tvRec(st, a)).length) && (inKey == null || isIn(linked(a, X0.db))));
+  const all = take(...P0);
+  // many facts into one number
+  let rt = st.y === 'time' ? 'dur' : 'number', fmt = '', cur = '';
+  const value = l => { // l: [fact, part] pairs
+    if (rec) return l.reduce((s, [a, v]) => s + (v == null ? a.rec.v : v), 0);
+    if (!st.Y.p || st.fn === 'count') return l.length;
+    const r = aggregate(l.map(([a]) => tvRaw(G, a.x, st.Y.p, st.Y.db)), st.Y.p, st.fn);
+    if (r.rt === 'dur' || r.rt === 'pct') rt = r.rt; if (r.fmt) fmt = r.fmt; if (r.cur) cur = r.cur;
+    return Number.isFinite(r.v) ? r.v : null;
+  };
+  const cells = new Map(), pairs = all.map(a => [a, null]);
+  for (const a of all) for (const [k, v] of keysOf(a, X)) { let l = cells.get(k); if (!l) cells.set(k, l = []); l.push([a, v]); }
+  const m = new Map(); let blank = 0;
+  for (const [k, l] of cells) { const v = value(l); if (v == null) { blank += l.length; continue; } m.set(k, { v, n: l.length }); }
+  const total = value(pairs), add = rec || TV_ADD.includes(st.fn);
+  const seqOf = ax => ax.kind === 'date' || ax.kind === 'num' || ax.kind === 'id' || ax.kind === 'time';
+  const rank = ax => { // the natural order of the values
+    const oi = ax.p && OPT_TYPES.includes(ax.p.type) ? new Map(sortedOpts(ax.p).map((o, i) => ['v:' + o.id, i])) : null;
+    const val = k => ax.kind === 'time' ? +k.slice(2) : k === 'none' || k === 'v:' || k === 'self' ? null : oi ? (oi.has(k) ? oi.get(k) : 1e9) : /^v:[#=]/.test(k) && Number.isFinite(+k.slice(3)) ? +k.slice(3) : ax.kind === 'date' ? k : nameOf(ax, k).toLowerCase();
+    return (a, b) => { const x = val(a), y = val(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true }); };
+  };
+  const names = new Map();
+  function nameOf(ax, k) {
+    const mk = (ax === Z ? 'z' : 'x') + k; if (names.has(mk)) return names.get(mk);
+    const nm = k === 'none' ? (ax.kind === 'groups' ? 'No group' : BUILTIN_DB[ax.db] ? 'No ' + BUILTIN_DB[ax.db].one.toLowerCase() : 'Not linked to ' + tvDbName(ax.db))
+      : k === 'self' ? (scope.startsWith('k:') ? 'On the task itself' : 'Directly on ' + repName(C, scope)) : ax.kind === 'groups' ? repName(C, k)
+      : ax.kind === 'time' ? ax.B.list[+k.slice(2)].long : tvLabel(ax, k.slice(2), ax.eg && ax.eg.get(k));
+    names.set(mk, nm); return nm;
+  }
+  const keys = [...m.keys()].sort((a, b) => m.get(b).v - m.get(a).v || (nameOf(X, a) < nameOf(X, b) ? -1 : 1));
+  // the colour of a value is its own (a choice, a group) or the next free one, in the natural order, never by rank
+  const paint = (ax, ks, flat) => {
+    const own = new Map(), free = [];
+    for (const k of ks) {
+      if (k === 'none' || k === 'self' || k === 'v:') { own.set(k, TH.self); continue; }
+      const n = ax.kind === 'groups' && S.nodes.get(k), h = n ? T.safeColor(n.color) : ax.p ? tvHex(ax, k.slice(2)) : null;
+      if (h) own.set(k, h); else free.push(k);
+    }
+    const first = new Set(free.slice(0, 8)), ord = rank(ax), seq = [...free.filter(k => first.has(k)).sort(ord), ...free.filter(k => !first.has(k)).sort(ord)];
+    seq.forEach((k, i) => own.set(k, flat ? TH.pal[0] : TH.pal[i % TH.pal.length]));
+    return own;
+  };
+  const colors = paint(X, keys, !TV_SLICES.includes(st.show));
+  const drillMemo = new Map(), canIn = X.db && X.kind !== 'title';
+  const drill = k => {
+    if (k === 'none' || k === 'self' || k === 'other') return false;
+    if (X.kind === 'groups') { if (!drillMemo.has(k)) drillMemo.set(k, all.some(a => repKeys(C, k, tvRec(st, a)).some(q => q !== 'self'))); return drillMemo.get(k); }
+    return !!canIn;
+  };
+  const meta = k => k === 'other' ? { name: 'Other', color: TH.other, drill: false } : { name: nameOf(X, k), color: colors.get(k) || TH.pal[0], drill: drill(k) };
+  const D = { rt, fmt, cur }, num = v => v == null ? '–' : st.y === 'time' || rt === 'dur' ? T.fmtDur(v) : chFmt(D, v);
+  let prev = null;
+  if (st.usesP && P.pf != null) prev = value(take(P.pf, P.pt).map(a => [a, null]));
+  return { free: true, st, P, C, scope, time: rt === 'dur', TH, D, G, X, X0, Z, inKey, all, cells, keys, ord: seqOf(X) || (X.p && OPT_TYPES.includes(X.p.type) && st.plot) ? [...keys].sort(rank(X)) : [...keys.filter(k => k !== 'none'), ...keys.filter(k => k === 'none')], seq: seqOf(X), rank, nameOf, paint, keysOf, value,
+    A: { m, total: total == null ? 0 : total, count: all.length }, total, meta, drill, fmt: num, add, blank, prev, recs: rec ? all.map(a => a.rec) : [], neg: [...m.values()].some(x => x.v < 0),
+    yName: tvYName(st), xName: inKey != null ? BUILTIN_DB[X0.db] ? BUILTIN_DB[X0.db].one.toLowerCase() : 'entry' : tvXName(st.x, st.Y && st.Y.db), unit: st.y === 'time' ? 'in total' : st.y === 'ses' ? 'sessions' : st.y === 'tasks' ? 'tasks done' : 'in total',
+    merge: ks => value([...new Map(ks.flatMap(k => cells.get(k) || []).map(p => [p[0].x || p[0].rec, p])).values()]),
+    // the outer ring of the sunburst: what a value is made of
+    sub: k => { const o = new Map(); if (X.kind === 'groups') { for (const a of cells.get(k) || []) for (const q of repKeys(C, k, tvRec(st, a[0]))) { const l = o.get(q) || []; l.push(a); o.set(q, l); } return [...o].map(([q, l]) => ({ name: q === 'self' ? 'Directly on ' + nameOf(X, k) : repName(C, q), v: value(l) || 0 })).sort((a, b) => b.v - a.v); }
+      for (const a of cells.get(k) || []) for (const id of linked(a[0], X.db)) if (tvKeysOf(G, X, anyItem(id)).includes(k.slice(2))) { const l = o.get(id) || []; l.push(a); o.set(id, l); }
+      return [...o].map(([id, l]) => ({ name: itemName(anyItem(id)), v: value(l) || 0 })).sort((a, b) => b.v - a.v).slice(0, 60); } };
+}
+// ticks from below zero when there are negative values
+function tvTicks(lo, hi, dur, whole) {
+  if (!(lo < 0)) { const k = chTicks(hi, dur, whole); return { lo: 0, top: k.top, ticks: k.ticks }; }
+  const k = chTicks(Math.max(hi, -lo), dur, whole), step = k.ticks[1] - k.ticks[0], out = [];
+  for (let i = Math.floor(lo / step + 1e-9); i <= Math.ceil(hi / step - 1e-9); i++) out.push(Math.round(i * step * 1e6) / 1e6);
+  if (out.length < 2) out.push(out[0] + step);
+  return { lo: out[0], top: out[out.length - 1], ticks: out };
+}
+// columns or a line, with X along the bottom
+function tvPlot(M, W, line) {
+  const { X, Z, st } = M; let ks = M.ord.slice(), other = null, note = '';
+  if (M.seq && X.by !== 'rel') { // no holes in the dates
+    if (X.kind === 'time') ks = X.B.list.map((b, i) => 't:' + i);
+    else if (X.kind === 'date') { const none = ks.filter(k => k === 'none' || k === 'v:'); ks = chFillDates(ks.filter(k => k !== 'none' && k !== 'v:').map(k => k.slice(2)), X.by).map(k => 'v:' + k); if (!line) ks.push(...none); else if (none.length) note = 'Entries without a date aren’t on the line.'; }
+    if (ks.length > 400) { ks = ks.slice(-400); note = 'Only the last 400 are drawn; the table has them all.'; }
+  } else {
+    const max = Math.max(6, Math.floor((W - 60) / (line ? 30 : 26)));
+    if (ks.length > max) { const keep = new Set(M.keys.slice(0, max - 1)), rest = ks.filter(k => !keep.has(k)); ks = ks.filter(k => keep.has(k)); other = rest; }
+  }
+  // the colours: one series for each value of the third property
+  let ser = [{ k: '*', name: M.yName, color: line || M.seq ? M.TH.pal[0] : null }]; const zcell = new Map();
+  if (Z) {
+    const tot = new Map();
+    for (const k of new Set([...ks, ...(other || [])])) for (const p of M.cells.get(k) || []) for (const [z, zv] of M.keysOf(p[0], Z)) { const id = k + '\u0001' + z, l = zcell.get(id) || []; l.push([p[0], p[1] == null ? zv : p[1]]); zcell.set(id, l); const q = tot.get(z) || []; q.push(p); tot.set(z, q); }
+    const zs = [...tot.keys()].sort((a, b) => (M.add ? (M.value(tot.get(b)) || 0) - (M.value(tot.get(a)) || 0) : tot.get(b).length - tot.get(a).length)), n = line ? 5 : 7, top = zs.slice(0, zs.length > n + 1 ? n : n + 1), rest = zs.slice(top.length), col = M.paint(Z, top, false);
+    ser = top.map(z => ({ k: z, name: M.nameOf(Z, z), color: col.get(z), zs: [z] })); if (rest.length) ser.push({ k: 'other', name: 'Other', more: rest.length, color: M.TH.other, zs: rest });
+  }
+  const cats = ks.map(k => ({ k, from: [k], name: X.kind === 'time' ? X.B.list[+k.slice(2)].long : M.nameOf(X, k), short: X.kind === 'time' ? X.B.list[+k.slice(2)].short : M.nameOf(X, k) }));
+  if (other) cats.push({ k: 'other', from: other, name: 'Other (' + other.length + ' more)', short: 'Other' });
+  const uniq = l => [...new Map(l.map(p => [p[0], p])).values()], none = M.add ? 0 : null;
+  for (const c of cats) {
+    const own = c.from.flatMap(k => M.cells.get(k) || []); c.n = own.length;
+    c.total = own.length ? M.value(other && c.k === 'other' ? uniq(own) : own) : none;
+    c.vals = ser.map(s => { if (!s.zs) return c.total; const l = c.from.flatMap(k => s.zs.flatMap(z => zcell.get(k + '\u0001' + z) || [])); return l.length ? M.value(c.k === 'other' || s.k === 'other' ? uniq(l) : l) : none; });
+  }
+  const multi = ser.length > 1, stack = multi && !line && M.add && !cats.some(c => c.vals.some(v => v < 0));
+  const flat = cats.flatMap(c => stack ? [c.vals.reduce((a, b) => a + (b || 0), 0)] : c.vals).filter(v => v != null), whole = M.D.rt === 'number' && (st.rec || M.add && st.fn !== 'sum' || M.D.fmt === 'int' || flat.every(Number.isInteger));
+  const tk = tvTicks(Math.min(0, ...flat), Math.max(0, ...flat), M.time, whole), n = cats.length || 1, H = 300, mr = 10, mt = 12;
+  let ml = Math.max(34, Math.max(...tk.ticks.map(t => chTick(M.D, t).length)) * 6.6 + 12), pw = W - ml - mr, sw = pw / n;
+  const longest = Math.max(1, ...cats.map(c => Math.min(c.short.length, 18))), few = X.kind === 'time', rot = !few && longest * 6.4 + 8 > sw, mb = rot ? Math.min(96, longest * 4.6 + 20) : 28;
+  if (rot) { const need = Math.min(90, Math.min((cats[0] || { short: '' }).short.length, 18) * 4.9 + 8) - sw / 2; if (need > ml) { ml = need; pw = W - ml - mr; sw = pw / n; } }
+  const every = Math.max(1, Math.ceil((few ? 38 : rot ? 22 : 1) / sw)), ph = H - mt - mb, Y = v => mt + ph - (v - tk.lo) / (tk.top - tk.lo || 1) * ph;
+  let h = tk.ticks.map(t => '<line class="rgrid" x1="' + ml.toFixed(1) + '" x2="' + (ml + pw).toFixed(1) + '" y1="' + Y(t).toFixed(1) + '" y2="' + Y(t).toFixed(1) + '"' + (t === 0 && tk.lo < 0 ? ' style="stroke:currentColor;opacity:.5"' : '') + '/><text class="rtick" x="' + (ml - 7).toFixed(1) + '" y="' + (Y(t) + 4).toFixed(1) + '" text-anchor="end">' + esc(chTick(M.D, t)) + (M.D.rt === 'pct' ? '%' : '') + '</text>').join('');
+  cats.forEach((c, i) => {
+    if (i % every) return; const cx = ml + sw * (i + 0.5);
+    h += rot ? '<text class="rtick" transform="translate(' + cx.toFixed(1) + ' ' + (mt + ph + 13) + ') rotate(-40)" text-anchor="end">' + esc(chCut(c.short, 18)) + '</text>' : '<text class="rtick" x="' + cx.toFixed(1) + '" y="' + (mt + ph + 18) + '" text-anchor="middle">' + esc(few ? c.short : chCut(c.short, Math.max(3, Math.floor(sw / 6.2)))) + '</text>';
+  });
+  const at = c => ' data-k="' + esc(c.k) + '"' + (c.k === 'other' || !M.drill(c.k) ? ' data-nodrill="1"' : '');
+  if (!line) cats.forEach((c, i) => {
+    const colOf = si => ser[si].color || (c.k === 'other' ? M.TH.other : M.meta(c.k).color), x0 = ml + sw * i;
+    if (stack) {
+      const cw = Math.min(44, Math.max(2, sw * 0.64)), x = x0 + (sw - cw) / 2, last = c.vals.reduce((l, v, j) => v > 0 ? j : l, -1); let acc = 0;
+      c.vals.forEach((v, si) => { if (!(v > 0)) return; const y1 = Y(acc + v), y2 = Y(acc), g = si === last ? 0 : Math.min(2, (y2 - y1) / 2); acc += v; h += '<path class="rseg"' + at(c) + ' d="' + chBarPath(+x.toFixed(1), +(y1 + g).toFixed(1), +cw.toFixed(1), Math.max(0.5, +(y2 - y1 - g).toFixed(1)), si === last ? 4 : 0) + '" fill="' + colOf(si) + '"/>'; });
+    } else {
+      const k = ser.length, gw = Math.min(k > 1 ? 22 * k : 44, sw * (k > 1 ? 0.84 : 0.64)), cw = Math.max(1.5, (gw - (k - 1) * 2) / k), gx = x0 + (sw - gw) / 2;
+      c.vals.forEach((v, si) => { if (v == null || v === 0) return; const a = Y(Math.max(0, v)), b = Y(Math.min(0, v)), hh = Math.max(0.5, b - a), x = +(gx + si * (cw + 2)).toFixed(1), w = +cw.toFixed(1);
+        h += '<path class="rseg"' + at(c) + ' d="' + (v > 0 ? chBarPath(x, +a.toFixed(1), w, +hh.toFixed(1), 4) : chBarPath(x, +a.toFixed(1), w, +hh.toFixed(1), 0)) + '" fill="' + colOf(si) + '"/>'; });
+    }
+  });
+  else ser.forEach((s, si) => {
+    const run = []; let cur = []; // an average with nothing to average leaves a gap
+    cats.forEach((c, i) => { const v = c.vals[si]; if (v == null) { if (cur.length) run.push(cur); cur = []; } else cur.push([ml + sw * (i + 0.5), Y(v), c]); }); if (cur.length) run.push(cur);
+    for (const r of run) {
+      const d = 'M' + r.map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L');
+      if (!multi && r.length > 1) h += '<path class="rarea" d="' + d + 'L' + r[r.length - 1][0].toFixed(1) + ' ' + Y(0).toFixed(1) + 'L' + r[0][0].toFixed(1) + ' ' + Y(0).toFixed(1) + 'Z" fill="' + s.color + '"/>';
+      h += '<path class="rline" d="' + d + '" stroke="' + s.color + '"/>';
+      if (n <= 60) h += r.map(q => '<circle class="rdot"' + at(q[2]) + ' cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="4" fill="' + s.color + '"/>').join('');
+    }
+  });
+  h += line ? '<line class="rcrossl" x1="0" x2="0" y1="' + mt + '" y2="' + (mt + ph) + '" hidden/>' : '<rect class="rcross" x="0" y="' + mt + '" width="' + sw.toFixed(1) + '" height="' + ph + '" hidden/>';
+  const leg = multi ? '<div class="rlegend" role="list">' + ser.map(s => '<span class="rlg leaf" role="listitem"><i class="sw" style="background:' + s.color + '"></i><span>' + esc(s.name) + (s.more ? ' (' + s.more + ' more)' : '') + '</span></span>').join('') + '</div>' : '';
+  return { html: '<svg class="rsvg rplot" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" tabindex="0" role="img" aria-label="' + esc(M.yName + ' by ' + M.xName + '. Use the arrow keys to read each one.') + '" data-plot="' + (line ? 'lines' : 'columns') + '" data-ml="' + ml + '" data-sw="' + sw + '">' + h + '</svg>' + leg, note,
+    S0: { B: { list: cats.map(c => ({ long: c.name })) }, items: ser.map((s, i) => ({ ...s, color: s.color || M.TH.pal[0], vals: cats.map(c => c.vals[i]) })), totals: M.add && multi ? cats.map(c => c.total) : null } };
+}
+// the calendar of a property: each day has the entries dated that day
+function tvCalendar(M, W) {
+  const { st, G } = M, p = M.X0.kind === 'date' && M.X0.db === st.Y.db ? M.X0.p : st.dt; if (!p) return null;
+  const by = new Map(); let lo = Infinity, hi = -Infinity;
+  for (const a of M.all) { const ms = tvMs(tvRaw(G, a.x, p, st.Y.db)); if (!Number.isFinite(ms)) continue; const d = T.dayStart(ms), l = by.get(d) || []; l.push([a, null]); by.set(d, l); lo = Math.min(lo, d); hi = Math.max(hi, d); }
+  if (!by.size) return '<p class="empty">No entry has a date in “' + esc(p.name) + '”.</p>';
+  const f = st.usesP ? M.P.f : T.monthStart(lo), e = new Date(hi), t = st.usesP ? M.P.t : new Date(e.getFullYear(), e.getMonth() + 1, 1).getTime();
+  return repCalendar({ ...M, P: { ...M.P, f, t }, dayOf: d => by.has(d) ? M.value(by.get(d)) || 0 : 0 }, W);
+}
+function tvKpis(M) {
+  const { st, P } = M, s = (v, l) => '<div class="rk"><span class="rkv">' + v + '</span><small>' + l + '</small></div>', kn = M.all.length;
+  let h = '<div class="rk rhero"><span class="big">' + esc(M.fmt(M.total)) + '</span><small>' + esc(st.y === 'time' ? 'tracked' : st.y === 'ses' ? 'sessions' : st.y === 'tasks' ? 'tasks done' : st.Y.p ? M.yName : kn === 1 ? 'entry in ' + M.yName : 'entries in ' + M.yName) + (M.scope ? ' in ' + esc(repName(M.C, M.scope)) : '') + (M.inKey != null ? ' · ' + esc(tvInName(M)) : '') + '</small></div>';
+  if (M.prev != null && M.total != null) { const d = M.total - M.prev; h += s(d === 0 ? 'Same' : (d > 0 ? '↑ ' : '↓ ') + esc(M.fmt(Math.abs(d))), (d > 0 ? 'more than ' : d < 0 ? 'less than ' : 'as ') + esc(P.before)); }
+  if (st.y === 'time') h += s(kn, kn === 1 ? 'session' : 'sessions'); else if (st.Y && st.Y.p) h += s(kn, (kn === 1 ? 'entry' : 'entries') + ' in ' + esc(tvDbName(st.Y.db)));
+  const ks = M.keys.filter(k => k !== 'none' && k !== 'v:' && k !== 'self');
+  if (ks.length > 1 && M.A.m.get(ks[0]).v > M.A.m.get(ks[ks.length - 1]).v) h += s(esc(chCut(M.nameOf(M.X, ks[0]), 28)), 'the most: ' + esc(M.fmt(M.A.m.get(ks[0]).v)));
+  return h;
+}
+const tvInName = M => tvLabel(M.X0, M.inKey, M.X0.eg && M.X0.eg.get('v:' + M.inKey) || dbItems(M.X0.db).find(x => tvKeysOf(M.G, M.X0, x).includes(M.inKey)));
+function tvTable(M) {
+  if (!M.keys.length) return '';
+  const { st } = M, big = 300, ks = M.ord.slice(0, big), what = st.y === 'ses' ? '' : st.y === 'time' ? 'Sessions' : st.y === 'tasks' || !st.Y.p ? '' : 'Entries', cap = s => s.charAt(0).toUpperCase() + s.slice(1), share = M.add && !M.neg;
+  const row = k => { const m = M.meta(k), c = M.A.m.get(k), id = M.X.kind === 'title' && k !== 'none' ? k.slice(2) : M.X.kind === 'groups' && !M.drill(k) && S.nodes.has(k) ? k : null;
+    return '<tr><th scope="row"><span class="rtn"><i class="sw" style="background:' + m.color + '"></i>' + esc(m.name) + '</span></th><td>' + esc(M.fmt(c.v)) + '</td>' + (share ? '<td>' + repPct(c.v, M.A.total) + '</td>' : '') + (what ? '<td>' + c.n + '</td>' : '') +
+      '<td class="rgo2">' + (m.drill ? '<button type="button" class="btn sm" data-k="' + esc(k) + '" aria-label="Open what’s inside ' + esc(m.name) + '">Inside ' + chevSVG + '</button>' : id ? '<button type="button" class="btn sm" data-open="' + esc(id) + '" aria-label="Open the page of ' + esc(m.name) + '">Open</button>' : '') + '</td></tr>'; };
+  return '<div class="scroll"><table class="rtab"><thead><tr><th scope="col">' + esc(cap(M.xName)) + '</th><th scope="col">' + esc(M.yName) + '</th>' + (share ? '<th scope="col">Share</th>' : '') + (what ? '<th scope="col">' + what + '</th>' : '') + '<th scope="col"><span class="vh">Open</span></th></tr></thead><tbody>' +
+    ks.map(row).join('') + '</tbody><tfoot><tr><th scope="row">' + (M.add ? 'Total' : 'All together') + '</th><td>' + esc(M.fmt(M.total)) + '</td>' + (share ? '<td>100%</td>' : '') + (what ? '<td>' + M.all.length + '</td>' : '') + '<td></td></tr></tfoot></table></div>' +
+    (M.keys.length > big ? '<p class="hint">The first ' + big + ' of ' + M.keys.length + '.</p>' : '');
+}
+/* the pickers above the chart */
+function tvFill(id, val, html) { const s = $(id); if (s._h !== html) { s.innerHTML = html; s._h = html; } if (s.value !== val) s.value = val; }
+const tvOpt = (v, l, full) => '<option value="' + esc(v) + '"' + (full ? ' data-full="' + esc(full) + '"' : '') + '>' + esc(l) + '</option>';
+const tvGrp = (l, o) => '<optgroup label="' + esc(l) + '">' + o + '</optgroup>';
+function drawPickers(st) {
+  const dbs = tvDbIds().map(id => ({ id, name: tvDbName(id), props: allProps(id).filter(p => p.type !== 'button') }));
+  const props = d => d.props.map(p => tvOpt(d.id + '|' + p.id, p.name, d.name + ' · ' + p.name)).join('');
+  tvFill('tX', st.x, tvGrp('Time tracked', tvOpt('groups', 'Groups') + (st.rec ? tvOpt('date', 'Date') : '')) + dbs.map(d => tvGrp(d.name, props(d))).join(''));
+  tvFill('tY', st.y, tvGrp('Time tracked', tvOpt('time', 'Time') + tvOpt('ses', 'Sessions') + tvOpt('tasks', 'Tasks done')) + dbs.map(d => tvGrp(d.name, tvOpt(d.id + '|#', 'Number of entries', d.name + ' · Number of entries') + props(d))).join(''));
+  // how X is cut up: dates in periods, numbers in ranges
+  const X = st.x === 'date' ? { kind: 'time' } : st.x === 'groups' ? { kind: '' } : tvAxis(st.G, tvSel(st.x), ui.rxb);
+  const bys = X.kind === 'time' ? [['auto', 'Automatic'], ['hour', 'By hour'], ['day', 'By day'], ['week', 'By week'], ['month', 'By month'], ['year', 'By year']] : X.kind === 'date' ? [['day', 'By day'], ['week', 'By week'], ['month', 'By month'], ['year', 'By year'], ['rel', 'Today, past 7 days…']]
+    : X.kind === 'num' ? (X.dur ? [['auto', 'Automatic'], ...[1, 2, 5, 10, 50, 100].map(n => [String(n), 'Every ' + n + 'h'])] : [['auto', 'Automatic'], ['each', 'Each value'], ...[1, 5, 10, 25, 50, 100, 500, 1000].map(n => [String(n), 'Every ' + n])]) : null;
+  $('tXbF').hidden = !bys || (ui.rin && ui.rin.x === st.x);
+  if (bys) { const cur = X.kind === 'date' ? X.by : bys.some(b => b[0] === ui.rxb) ? ui.rxb : 'auto'; tvFill('tXb', cur, bys.map(([v, l]) => tvOpt(v, l)).join('')); }
+  $('tFnF').hidden = !(st.Y && st.Y.p); if (st.Y && st.Y.p) tvFill('tFn', st.fn, tvFns(st.Y.p).map(f => tvOpt(f, TV_FN[f])).join(''));
+  $('tSpF').hidden = !st.plot; if (st.plot) tvFill('tSp', st.s, tvOpt('-', 'One colour') + tvGrp('Time tracked', tvOpt('groups', 'Groups')) + dbs.map(d => tvGrp(d.name, props(d))).join(''));
+  $('tDtF').hidden = !st.Y; if (st.Y) tvFill('tDt', st.dt ? st.dt.id : '', tvOpt('', 'Every entry, any date') + tvDateProps(st.Y.db).map(p => tvOpt(p.id, 'By “' + p.name + '”')).join(''));
+  $('tXYr').hidden = !(ui.rx || ui.rsp || ui.rxb || ui.rdate || !tvIsRec(ui.rmetric) || ui.rmetric === 'ses');
+}
+// does anything Y measures lead to that database?
+function tvAny(y, A) {
+  const st = { G: tvGraph(), rec: tvIsRec(y), y, Y: tvIsRec(y) ? null : tvSel(y, true), dt: null }; if (!st.rec && !st.Y) return false;
+  if (st.Y && st.Y.db === A) return true;
+  const fs = st.rec ? tvFacts(st, 0, now() + 1) : tvFacts(st);
+  return !fs.length || fs.some(a => tvLink(st.G, a.ids, A, !st.rec).length);
+}
+function tvPick(id, v) {
+  ui.rin = null;
+  if (id === 'tX') {
+    ui.rx = v; ui.rxb = ''; const s = tvSel(v);
+    if (s && !tvAny(ui.rmetric, s.db)) { const was = tvYName(tvState()); ui.rmetric = s.db + '|#'; ui.rfn = ''; ui.rdate = ''; ui.rsp = ''; ui.rscope = []; toast('Nothing links “' + was + '” to ' + tvDbName(s.db) + ', so Y now counts its entries.'); }
+  } else if (id === 'tY') {
+    const s = tvSel(v, true), old = tvSel(ui.rmetric, true); ui.rmetric = v; ui.rfn = ''; if (!s || !old || s.db !== old.db) ui.rdate = '';
+    if (!tvIsRec(v) && ui.rx === 'date') { ui.rx = ''; ui.rxb = ''; }
+    for (const k of ['rx', 'rsp']) { const a = tvSel(ui[k]); if (a && !tvAny(v, a.db)) { if (k === 'rx') { ui.rxb = ''; toast('Nothing links ' + tvDbName(a.db) + ' to that, so X changed too.'); } ui[k] = ''; } }
+  } else if (id === 'tXb') ui.rxb = v; else if (id === 'tFn') ui.rfn = v; else if (id === 'tSp') ui.rsp = v; else if (id === 'tDt') ui.rdate = v;
+  saveUI(); tipHide(); render();
+}
 let repSig = '', repLast = null;
 function drawTotals() {
   const W = Math.max(260, Math.floor(($('tChart').clientWidth || $('v-totals').clientWidth || 640)));
@@ -7514,19 +7903,39 @@ function drawTotals() {
     if (document.activeElement !== $('tTo')) $('tTo').value = ui.to;
   }
   if (!REP_CHARTS.some(c => c[0] === ui.rchart)) ui.rchart = 'bars';
-  const M = repModel(); repLast = M;
-  $('tStep').hidden = !M.P.steps; $('tLabel').textContent = M.P.label; $('tNext').disabled = (ui.roff || 0) >= 0;
-  for (const b of $('tMetric').querySelectorAll('[data-m]')) b.setAttribute('aria-pressed', String((ui.rmetric || 'time') === b.dataset.m));
+  const st = tvState();
+  st.show = st.chart; // an average can't be cut into slices: bars instead
+  if (TV_SLICES.includes(st.chart) && !st.rec && !TV_ADD.includes(st.fn)) st.show = 'bars';
+  let M = st.classic ? repModel() : tvModel(st);
+  if (M.free && M.neg && TV_SLICES.includes(st.show)) { st.show = 'bars'; M = tvModel(st); }
+  repLast = M; drawPickers(st);
+  for (const id of ['tRange', 'tStep']) $(id).hidden = !st.usesP; document.querySelector('#v-totals .rfilters').hidden = !st.usesP; if (!st.usesP) $('tCustom').hidden = true;
+  if (st.usesP) $('tStep').hidden = !M.P.steps; $('tLabel').textContent = M.P.label; $('tNext').disabled = (ui.roff || 0) >= 0;
   // where you are
-  const st = ui.rscope;
-  $('tCrumbs').innerHTML = '<ol><li><button type="button" data-up="-1"' + (st.length ? '' : ' aria-current="page"') + '>Everything</button></li>' +
-    st.map((k, i) => '<li><span aria-hidden="true">›</span><button type="button" data-up="' + i + '"' + (i === st.length - 1 ? ' aria-current="page"' : '') + '>' + esc(repName(M.C, k)) + '</button></li>').join('') + '</ol>' +
-    (st.length ? '<button type="button" class="btn sm" data-open="' + esc(st[st.length - 1].replace(/^k:/, '')) + '">Open its page</button>' : '');
-  $('tSum').innerHTML = repKpis(M);
+  const sc = ui.rscope, inn = M.free && M.inKey != null;
+  $('tCrumbs').innerHTML = '<ol><li><button type="button" data-up="-1"' + (sc.length || inn ? '' : ' aria-current="page"') + '>Everything</button></li>' +
+    sc.map((k, i) => '<li><span aria-hidden="true">›</span><button type="button" data-up="' + i + '"' + (i === sc.length - 1 && !inn ? ' aria-current="page"' : '') + '>' + esc(repName(M.C, k)) + '</button></li>').join('') +
+    (inn ? '<li><span aria-hidden="true">›</span><button type="button" aria-current="page">' + esc(tvInName(M)) + '</button></li>' : '') + '</ol>' +
+    (sc.length ? '<button type="button" class="btn sm" data-open="' + esc(sc[sc.length - 1].replace(/^k:/, '')) + '">Open its page</button>' : '');
+  $('tSum').innerHTML = M.free ? tvKpis(M) : repKpis(M);
   $('tTypes').innerHTML = REP_CHARTS.map(([k, l]) => '<button type="button" data-ct="' + k + '" aria-pressed="' + (ui.rchart === k) + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + REP_ICONS[k] + '</svg><span>' + l + '</span></button>').join('');
-  $('tChartTitle').textContent = (M.time ? 'Time' : 'Tasks done') + (M.scope ? ' in ' + repName(M.C, M.scope) : ' by group');
+  $('tChartTitle').textContent = M.free ? M.yName + (st.chart === 'calendar' ? ' by day' : ' by ' + M.xName) + (inn ? ' in ' + tvInName(M) : '') : (M.time ? 'Time' : 'Tasks done') + (M.scope ? ' in ' + repName(M.C, M.scope) : ' by group');
   let html = '', note = '';
-  if (!M.A.total) html = '<p class="empty">' + (S.ready ? (M.time ? 'Nothing tracked' : 'No task done') + (M.scope ? ' in ' + esc(repName(M.C, M.scope)) : '') + ' in this period.' : 'Loading…') + '</p>';
+  if (M.free) {
+    const c = st.show, r = !M.all.length ? { html: '<p class="empty">' + (!S.ready ? 'Loading…' : st.rec ? (st.y === 'tasks' ? 'No task done in this period.' : 'Nothing tracked in this period.') : 'No entries in ' + esc(tvDbName(st.Y.db)) + (st.usesP ? ' with “' + esc(st.dt.name) + '” in this period.' : ' yet.')) + '</p>' }
+      : c === 'calendar' ? { html: st.rec ? repCalendar(M, W) : tvCalendar(M, W) || '<p class="empty">The calendar needs a date. Choose a date property for X, or under Dates.</p>' }
+      : !M.keys.length ? { html: '<p class="empty">None of these entries has a value in “' + esc(st.Y && st.Y.p ? st.Y.p.name : M.yName) + '”.</p>' }
+      : c === 'columns' ? tvPlot(M, W, false) : c === 'lines' ? tvPlot(M, W, true) : TV_SLICES.includes(c) && !M.keys.some(k => M.A.m.get(k).v > 0) ? { html: '<p class="empty">Everything here is 0, so there’s nothing to draw.</p>' }
+      : c === 'pie' ? repPie(M, W, false) : c === 'donut' ? repPie(M, W, true) : c === 'sunburst' ? repSunburst(M, W) : c === 'treemap' ? repTreemap(M, W) : { html: repBars(M) };
+    html = r.html; repLast.series = r.S0 || null;
+    const parts = M.keys.reduce((a, k) => a + M.A.m.get(k).v, 0), notes = [];
+    if (st.show !== st.chart) notes.push(M.add ? 'Values below zero can’t be cut into slices, so this shows bars.' : 'This kind of number doesn’t add up to a whole, so it can’t be cut into slices. This shows bars instead.');
+    if (r.note) notes.push(r.note);
+    if (M.add && !M.neg && parts > M.A.total * 1.001 && c !== 'calendar') notes.push('Some of it counts more than once: something can have several values, or several things can be linked to it, so the parts add up to more than the total.');
+    if (M.blank && c !== 'calendar') notes.push(plural(M.blank, 'entry', 'entries') + ' without a value ' + (M.blank === 1 ? 'is' : 'are') + ' left out.');
+    if (c === 'bars' && M.keys.length > 200) notes.push('Only 200 of ' + M.keys.length + ' are drawn; the table shows more.');
+    note = notes.join(' ');
+  } else if (!M.A.total) html = '<p class="empty">' + (S.ready ? (M.time ? 'Nothing tracked' : 'No task done') + (M.scope ? ' in ' + esc(repName(M.C, M.scope)) : '') + ' in this period.' : 'Loading…') + '</p>';
   else {
     const c = ui.rchart, r = c === 'bars' ? { html: repBars(M) } : c === 'columns' ? repColumns(M, W) : c === 'lines' ? repLines(M, W) : c === 'pie' ? repPie(M, W, false) : c === 'donut' ? repPie(M, W, true)
       : c === 'sunburst' ? repSunburst(M, W) : c === 'treemap' ? repTreemap(M, W) : { html: repCalendar(M, W) };
@@ -7541,7 +7950,7 @@ function drawTotals() {
     if (fk) { const el = $('tChart').querySelector('[data-k="' + CSS.escape(fk) + '"]'); if (el) el.focus({ preventScroll: true }); }
   }
   $('tNote').hidden = !note; $('tNote').textContent = note;
-  const tb = repTable(M); if ($('tTable').dataset.sig !== tb) { $('tTable').innerHTML = tb || '<p class="hint">Nothing in this period.</p>'; $('tTable').dataset.sig = tb; }
+  const tb = M.free ? tvTable(M) : repTable(M); if ($('tTable').dataset.sig !== tb) { $('tTable').innerHTML = tb || '<p class="hint">Nothing in this period.</p>'; $('tTable').dataset.sig = tb; }
   drawProjects();
 }
 // the tooltip: the value first, then what it is
@@ -7562,11 +7971,18 @@ function tipShow(x, y, title, rows, el) {
 function tipHide() { const t = $('tTip'); if (t) t.hidden = true; for (const x of document.querySelectorAll('#tChart .rcross, #tChart .rcrossl')) x.setAttribute('hidden', ''); }
 function repTipFor(el, x, y) {
   const M = repLast; if (!M) return;
-  if (el.dataset.tipt) { tipShow(x, y, el.dataset.tipt, [{ v: el.dataset.tipv, n: M.time ? 'tracked' : 'tasks done' }]); return; }
+  if (el.dataset.tipt) { tipShow(x, y, el.dataset.tipt, [{ v: el.dataset.tipv, n: M.free ? M.yName : M.time ? 'tracked' : 'tasks done' }]); return; }
   if (el.dataset.sub != null) { tipShow(x, y, '', [{ v: repVal(M, +el.dataset.sv), n: el.dataset.sub }]); return; }
   const k = el.dataset.k; if (!k) return;
   const n = { treemap: 14, sunburst: 10, lines: 5 }[ui.rchart] || 7, ot = k === 'other' ? repTop(M, n).find(i => i.k === 'other') : null;
   const it = M.A.m.get(k), m = M.meta(k), v = ot ? ot.v : it ? it.v : 0;
+  if (M.free) {
+    const fr = [{ color: m.color, v: repVal(M, v), n: m.name }];
+    if (M.add && !M.neg) fr.push({ v: repPct(v, M.A.total), n: 'of the total' });
+    if (it && !ot && (M.st.y === 'time' || M.st.Y && M.st.Y.p)) fr.push({ v: String(it.n), n: M.st.y === 'time' ? (it.n === 1 ? 'session' : 'sessions') : it.n === 1 ? 'entry' : 'entries' });
+    if (m.drill) fr.push({ v: '', n: 'Click to see what’s inside' });
+    tipShow(x, y, '', fr); return;
+  }
   const t = M.At.m.get(k), d = M.Ad.m.get(k), rows = [{ color: m.color, v: repVal(M, v), n: m.name }, { v: repPct(v, M.A.total), n: 'of ' + (M.scope ? repName(M.C, M.scope) : 'everything') }];
   if (M.time && d && d.v) rows.push({ v: String(d.v), n: d.v === 1 ? 'task done' : 'tasks done' });
   if (!M.time && t && t.v) rows.push({ v: T.fmtDur(t.v), n: 'tracked' });
@@ -7579,15 +7995,16 @@ function repTipBucket(svg, b, x, y) {
   const cr = svg.querySelector('.rcross'), cl = svg.querySelector('.rcrossl');
   if (cr) { cr.setAttribute('x', (ml + sw * b).toFixed(1)); cr.removeAttribute('hidden'); }
   if (cl) { const cx = (ml + sw * (b + 0.5)).toFixed(1); cl.setAttribute('x1', cx); cl.setAttribute('x2', cx); cl.removeAttribute('hidden'); }
-  const rows = S0.items.map(it => ({ color: it.color, v: repVal(M, it.vals[b]), n: it.name, raw: it.vals[b] })).filter(r => r.raw > 0).sort((p, q) => q.raw - p.raw);
-  if (S0.items.length > 1) rows.push({ v: repVal(M, S0.totals[b]), n: 'in all' });
-  if (!rows.length) rows.push({ v: repVal(M, 0), n: '' });
+  const rows = S0.items.map(it => ({ color: it.color, v: repVal(M, it.vals[b]), n: it.name, raw: it.vals[b] })).filter(r => M.free ? r.raw != null && (r.raw !== 0 || S0.items.length === 1) : r.raw > 0).sort((p, q) => q.raw - p.raw);
+  if (S0.items.length > 1 && S0.totals) rows.push({ v: repVal(M, S0.totals[b]), n: 'in all' });
+  if (!rows.length) rows.push({ v: M.free && !M.add ? '–' : repVal(M, 0), n: '' });
   const r = svg.getBoundingClientRect();
   tipShow(x != null ? x : r.left + (ml + sw * (b + 0.5)) * scale, y != null ? y : r.top + 20, S0.B.list[b].long, rows);
 }
 function repDrill(k) {
   const M = repLast; if (!M || !k || !M.meta(k).drill) return false;
-  ui.rscope = [...ui.rscope, k]; saveUI(); tipHide(); render();
+  if (M.free && M.X.kind !== 'groups') ui.rin = { x: M.st.x, k: k.slice(2) }; else ui.rscope = [...ui.rscope, k];
+  saveUI(); tipHide(); render();
   requestAnimationFrame(() => { const c = $('tCrumbs').querySelector('[aria-current]'); if (c) c.focus({ preventScroll: true }); });
   return true;
 }
@@ -7612,13 +8029,14 @@ function drawProjects() {
     const r = e.target.closest('[data-r]'); if (r) { ui.range = r.dataset.r; ui.roff = 0; saveUI(); render(); return; }
     if (e.target.closest('#tPrev')) { ui.roff = (ui.roff || 0) - 1; saveUI(); render(); return; }
     if (e.target.closest('#tNext')) { ui.roff = Math.min(0, (ui.roff || 0) + 1); saveUI(); render(); return; }
-    const m = e.target.closest('[data-m]'); if (m) { ui.rmetric = m.dataset.m; saveUI(); render(); return; }
+    if (e.target.closest('#tXYr')) { Object.assign(ui, { rx: '', rxb: '', rsp: '', rdate: '', rfn: '', rin: null }); if (!tvIsRec(ui.rmetric) || ui.rmetric === 'ses') ui.rmetric = 'time'; saveUI(); render(); return; }
     const ct = e.target.closest('[data-ct]'); if (ct) { ui.rchart = ct.dataset.ct; saveUI(); render(); return; }
-    const up = e.target.closest('[data-up]'); if (up) { ui.rscope = ui.rscope.slice(0, +up.dataset.up + 1); saveUI(); tipHide(); render(); return; }
+    const up = e.target.closest('[data-up]'); if (up) { ui.rin = null; ui.rscope = ui.rscope.slice(0, +up.dataset.up + 1); saveUI(); tipHide(); render(); return; }
     const op = e.target.closest('[data-open]'); if (op) { openPage(op.dataset.open); return; }
     const day = e.target.closest('[data-day]'); if (day) { ui.range = 'custom'; ui.from = ui.to = day.dataset.day; ui.roff = 0; saveUI(); render(); return; }
     const k = e.target.closest('[data-k]'); if (k && !k.dataset.nodrill) repDrill(k.dataset.k);
   });
+  V.addEventListener('change', e => { const s = e.target; if (s.tagName === 'SELECT' && s.closest('#tXY')) tvPick(s.id, s.value); });
   V.addEventListener('keydown', e => {
     const k = e.target.closest && e.target.closest('#tChart [data-k], #tChart [data-up]');
     if (k && (e.key === 'Enter' || e.key === ' ') && k.tagName !== 'BUTTON') { e.preventDefault(); if (k.dataset.up != null) { ui.rscope = ui.rscope.slice(0, +k.dataset.up + 1); saveUI(); render(); } else repDrill(k.dataset.k); return; }
