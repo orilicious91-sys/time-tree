@@ -466,6 +466,7 @@
       chart: { kind: ['bar', 'hbar', 'line', 'donut'].includes(ch.kind) ? ch.kind : 'bar',
         x: pkey(ch.x), xBy: BYS.includes(ch.xBy) ? ch.xBy : 'month', xSize: Number.isFinite(ch.xSize) && ch.xSize > 0 && ch.xSize < 1e12 ? ch.xSize : 10,
         y: ch.y === 'count' || !pkey(ch.y) ? 'count' : ch.y, fn: ['sum', 'avg', 'median', 'min', 'max'].includes(ch.fn) ? ch.fn : 'sum',
+        ps: (() => { const seen = new Set(); return (Array.isArray(ch.ps) ? ch.ps : []).map(q => q && pkey(q.p) && !seen.has(q.p) && seen.add(q.p) ? { p: q.p, on: (Array.isArray(q.on) ? q.on : []).filter(pkey).slice(0, 80) } : null).filter(Boolean).slice(0, 12); })(), // its parameters (2.34)
         s: pkey(ch.s), sBy: BYS.includes(ch.sBy) ? ch.sBy : 'month', stack: ch.stack !== false,
         sort: ['x', 'x-desc', 'y', 'y-desc'].includes(ch.sort) ? ch.sort : 'x',
         zero: !!ch.zero, noNone: !!ch.noNone, labels: !!ch.labels, grid: ch.grid !== false, axes: !!ch.axes, legend: ch.legend !== false, cum: !!ch.cum, smooth: !!ch.smooth,

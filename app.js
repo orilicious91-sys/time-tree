@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.33.0';
+const APP_VERSION = '2.34.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -2393,9 +2393,10 @@ function saveView(dbId, vid, patch) {
 const vOrdKey = v => v.id === 'v0' ? '#db' : '@' + v.id; // the order you drag rows into, for each view
 
 // Worked out once per change of the data: times, task counts, reverse relations.
-let dbGen = 0, dbCache = null;
+let dbGen = 0, dbCache = null, calScope = null; // calScope: only this period counts (a chart with a calendar date)
 Store.on(() => { dbGen++; });
 function dbc() {
+  if (calScope) return dbcIn(calScope);
   const n = now();
   if (dbCache && dbCache.gen === dbGen && n - dbCache.at < 30000) return dbCache;
   const ses = liveSessions();
@@ -5291,49 +5292,402 @@ function chLabel(key, p, by, rows, dbId) {
   const x = rows && rows[0]; return x ? (valText(x, p, dbId) || key) : key;
 }
 const chOptHex = (p, key) => { if (!p || !OPT_TYPES.includes(p.type)) return null; const o = optOf(p, key); return o && OPT_HEX[o.color] || null; };
+/* ---------- chart parameters (2.34) ----------
+   Above a chart: any property, or the calendar date, with the value you want to see. Which parameters a chart has is part
+   of the view (so it's the same on your devices); the value chosen now stays on this device.
+   The calendar date isn't a property: it's every day there is, also those where nothing was done. */
+const CAL_PROP = { id: '$cal', name: 'Calendar date', type: 'date', builtin: true, cal: true, ro: true, get: () => null };
+const chProp = (dbId, id) => id === '$cal' ? CAL_PROP : findProp(dbId, id);
+const chPs = v => v.chart.ps || []; // views saved before 2.34 have none
+const chParams = (dbId, v) => chPs(v).filter(q => chProp(dbId, q.p));
+const cpVals = (dbId, v) => ((ui.chp || {})[dbId + '|' + v.id]) || {};
+function setCp(dbId, vid, pid, val) {
+  const k = dbId + '|' + vid, m = { ...((ui.chp || {})[k] || {}) };
+  if (val) m[pid] = val; else delete m[pid];
+  ui.chp = { ...(ui.chp || {}), [k]: m }; if (!Object.keys(m).length) delete ui.chp[k];
+  saveUI(); render();
+}
+// time and finished tasks as they were in one period: everything read inside fn counts only that period
+function withCal(sc, fn) { const was = calScope; calScope = sc || null; try { return fn(); } finally { calScope = was; } }
+let sesMemo = null;
+function sesIn(f, t) {
+  if (!sesMemo || sesMemo.gen !== dbGen || now() - sesMemo.at > 30000) { const l = liveSessions().sort((a, b) => a.s - b.s); sesMemo = { gen: dbGen, at: now(), l, max: l.reduce((m, r) => Math.max(m, r.e - r.s), 0) }; }
+  const l = sesMemo.l; let a = 0, b = l.length; const from = f - sesMemo.max;
+  while (a < b) { const m = (a + b) >> 1; if (l[m].s < from) a = m + 1; else b = m; }
+  const out = []; for (let i = a; i < l.length && l[i].s < t; i++) if (l[i].e > f) out.push(l[i]);
+  return out;
+}
+function nodesAbove(t) { const s = new Set(), q = actsOf(t).slice(); while (q.length) { const id = q.pop(); if (s.has(id) || !S.nodes.has(id)) continue; s.add(id); q.push(...parentsOf(S.nodes.get(id))); } return s; }
+function dbcIn(sc) {
+  if (sc.c && sc.c.gen === dbGen) return sc.c;
+  const base = withCal(null, dbc), c = { ...base }, memo = {}, lazy = (k, fn) => ({ enumerable: true, get: () => memo[k] || (memo[k] = fn()) });
+  Object.defineProperties(c, {
+    total: lazy('total', () => totalsOnce(sesIn(sc.f, sc.t), sc.f, sc.t)),
+    spent: lazy('spent', () => { const m = new Map(); for (const r of sesIn(sc.f, sc.t)) if (r.k) m.set(r.k, (m.get(r.k) || 0) + Math.min(r.e, sc.t) - Math.max(r.s, sc.f)); return m; }),
+    doneN: lazy('doneN', () => { const m = new Map(); for (const t of S.done.values()) if (t.done >= sc.f && t.done < sc.t) for (const a of nodesAbove(t)) m.set(a, (m.get(a) || 0) + 1); return m; })
+  });
+  return (sc.c = c);
+}
+/* a chosen date: { m: day, week, month, year, range, last or none, d: a day or 'today' (it then moves with the days), e: the last day, n: how many days } */
+const cpDay = d => d === 'today' || !T.isDate(d) ? todayStr() : d;
+function chPeriod(val) {
+  if (!val || val.m === 'none') return null;
+  const f = T.dateMs(cpDay(val.d)), x = new Date(f);
+  if (val.m === 'week') { const s = T.weekStart(f); return { f: s, t: T.addDays(s, 7) }; }
+  if (val.m === 'month') return { f: new Date(x.getFullYear(), x.getMonth(), 1).getTime(), t: new Date(x.getFullYear(), x.getMonth() + 1, 1).getTime() };
+  if (val.m === 'year') return { f: new Date(x.getFullYear(), 0, 1).getTime(), t: new Date(x.getFullYear() + 1, 0, 1).getTime() };
+  if (val.m === 'last') { const td = T.dateMs(todayStr()); return { f: T.addDays(td, 1 - (val.n || 7)), t: T.addDays(td, 1) }; }
+  if (val.m === 'range') { const e = T.dateMs(cpDay(val.e || val.d)); return { f: Math.min(f, e), t: T.addDays(Math.max(f, e), 1) }; }
+  return { f, t: T.addDays(f, 1) };
+}
+const cpFmt = (ms, o) => new Date(ms).toLocaleDateString(undefined, o);
+function cpDateText(val, p) {
+  if (val.m === 'none') return 'No ' + p.name;
+  const { f, t } = chPeriod(val), z = T.addDays(t, -1), D = { day: 'numeric', month: 'short', year: 'numeric' }, mv = val.d === 'today' || val.m === 'last';
+  const s = val.m === 'month' ? cpFmt(f, { month: 'long', year: 'numeric' }) : val.m === 'year' ? cpFmt(f, { year: 'numeric' }) : val.m === 'day' ? cpFmt(f, { weekday: 'short', ...D }) : cpFmt(f, new Date(f).getFullYear() === new Date(z).getFullYear() ? { day: 'numeric', month: 'short' } : D) + ' – ' + cpFmt(z, mv && new Date(f).getFullYear() === new Date(z).getFullYear() ? { day: 'numeric', month: 'short' } : D);
+  return mv ? ({ day: 'Today', week: 'This week', month: 'This month', year: 'This year' }[val.m] || 'Last ' + (val.n || 7) + ' days') + ' · ' + s : s;
+}
+function cpStepDate(val, dir) {
+  const { f, t } = chPeriod(val), x = new Date(f), k = ms => T.dayKey(ms);
+  if (val.m === 'day') return { m: 'day', d: k(T.addDays(f, dir)) };
+  if (val.m === 'week') return { m: 'week', d: k(T.addDays(f, 7 * dir)) };
+  if (val.m === 'month') return { m: 'month', d: k(new Date(x.getFullYear(), x.getMonth() + dir, 1).getTime()) };
+  if (val.m === 'year') return { m: 'year', d: k(new Date(x.getFullYear() + dir, 0, 1).getTime()) };
+  const n = Math.round((t - f) / T.DAY); return { m: 'range', d: k(T.addDays(f, n * dir)), e: k(T.addDays(f, n * dir + n - 1)) };
+}
+/* what puts an entry on a calendar date: time tracked, finished, a tracked or finished item linked to it, or any of its dates */
+const cpDateProps = dbId => allProps(dbId).filter(p => p.type === 'date' || ['created', 'edited', 'completed'].includes(p.type));
+function calWays(dbId) {
+  const w = [];
+  if (dbId === 'db-task') w.push(['$trk', 'Time tracked on it'], ['$fin', 'Finished']);
+  else if (BUILTIN_DB[dbId] && dbId !== 'db-note') w.push(['$trk', 'Time tracked in it'], ['$fin', 'A task finished in it']);
+  else if (!BUILTIN_DB[dbId] && calRels(dbId).length) w.push(['$rel', 'A linked task or activity was tracked or finished']);
+  return [...w, ...cpDateProps(dbId).filter(p => !(dbId === 'db-task' && p.id === '$doneat')).map(p => [p.id, p.name])];
+}
+function calOn(dbId, on) {
+  const ways = calWays(dbId).map(w => w[0]), l = (on || []).filter(id => ways.includes(id)); if (l.length) return l;
+  if (BUILTIN_DB[dbId]) return dbId === 'db-note' ? ['$created', '$updated'] : ['$trk', '$fin'];
+  const d = [...ways.filter(id => id === '$rel'), ...customProps(dbId).filter(p => p.type === 'date').map(p => p.id)];
+  return d.length ? d : ['$created'];
+}
+// the links between a database of yours and your tasks, activities and groups, whichever side keeps them
+function calRels(dbId) {
+  const out = [];
+  for (const b of ['db-task', 'db-activity', 'db-project', 'db-category']) {
+    for (const p of customProps(dbId)) if (p.type === 'relation' && p.target === b) out.push([b, p, true]);
+    for (const p of customProps(b)) if (p.type === 'relation' && p.target === dbId && !p.pair) out.push([b, p, false]);
+  }
+  return out;
+}
+let calMemo = null;
+function calIndex(dbId, on) { // day → the ids on it
+  on = calOn(dbId, on);
+  if (!calMemo || calMemo.gen !== dbGen || now() - calMemo.at > 30000) calMemo = { gen: dbGen, at: now(), m: new Map() };
+  const mk = dbId + '|' + on.join(), hit = calMemo.m.get(mk); if (hit) return hit;
+  const ix = new Map(), put = (k, id) => { let s = ix.get(k); if (!s) ix.set(k, s = new Set()); s.add(id); };
+  const span = (a, b, ids) => { let d = T.dayStart(a), n = 0; do { const k = T.dayKey(d); for (const id of ids) put(k, id); d = T.addDays(d, 1); } while (d < b && ++n < 4000); };
+  if (on.includes('$trk')) {
+    const up = new Map(), lift = id => { let s = up.get(id); if (!s) { s = T.ancestors(id, S.nodes); s.add(id); up.set(id, s); } return s; };
+    for (const r of [...S.sessions.values(), ...runList().map(x => ({ ...x, e: Math.max(now(), x.s) }))]) {
+      if (dbId === 'db-task') { if (r.k) span(r.s, r.e, [r.k]); } else { const ids = new Set(); for (const a of sesActs(r)) if (S.nodes.has(a)) for (const y of lift(a)) ids.add(y); if (ids.size) span(r.s, r.e, ids); }
+    }
+  }
+  if (on.includes('$fin')) {
+    for (const t of S.done.values()) if (t.done) { const k = T.dayKey(t.done); if (dbId === 'db-task') put(k, t.id); else for (const a of nodesAbove(t)) put(k, a); }
+    if (dbId === 'db-project') for (const x of dbItems(dbId)) if (x.finished) span(T.dateMs(T.isDate(x.finished) ? x.finished : T.dayKey(x.finished)), 0, [x.id]);
+  }
+  if (on.includes('$rel')) for (const [b, p, mine] of calRels(dbId)) {
+    const to = new Map(), link = (y, x) => { if (!to.has(y)) to.set(y, []); to.get(y).push(x); };
+    if (mine) for (const x of dbItems(dbId)) for (const y of relIds(x, p)) link(y, x.id); else for (const y of dbItems(b)) for (const x of relIds(y, p)) link(y.id, x);
+    if (to.size) for (const [k, s] of calIndex(b, ['$trk', '$fin'])) for (const y of s) for (const x of to.get(y) || []) put(k, x);
+  }
+  for (const p of cpDateProps(dbId)) if (on.includes(p.id)) for (const x of dbItems(dbId)) { const d = cpDate(pval(x, p, dbId)); if (d) span(d[0], d[1], [x.id]); }
+  calMemo.m.set(mk, ix); return ix;
+}
+function calIds(ix, per) { const out = new Set(); for (const [k, s] of ix) { const ms = T.dateMs(k); if (ms >= per.f && ms < per.t) for (const id of s) out.add(id); } return out; }
+// a date value as [start, just after its start or end]
+function cpDate(v) {
+  if (isTyped(v)) { if (v.rt === 'err') return null; v = v.v; if (v instanceof T.FRange) return [v.s.getTime(), v.e.getTime() + 1]; if (Array.isArray(v)) return null; }
+  if (v instanceof Date) v = v.getTime();
+  const d = dParts(v); return d ? [d.s, (d.e != null ? d.e : d.s) + 1] : null;
+}
+/* the values of a property, as keys */
+function cpKind(p, rows, dbId) {
+  if (p.cal || chDateProp(p, rows, dbId)) return 'date';
+  if (['number', 'dur', 'uid'].includes(p.type)) return 'num';
+  if (p.type === 'rollup' || p.type === 'formula') { for (const x of rows.slice(0, 40)) { const v = pval(x, p, dbId); if (!isTyped(v) || v.v == null || v.rt === 'err') continue; return typeof v.v === 'number' ? 'num' : 'vals'; } }
+  return 'vals';
+}
+const cpNum = v => { if (isTyped(v)) v = v.rt === 'err' ? null : v.v; const n = typeof v === 'number' ? v : v == null || v === '' ? NaN : parseFloat(v); return Number.isFinite(n) ? n : null; };
+const cpIsDur = (p, rows, dbId) => p.type === 'dur' || rows.slice(0, 40).some(x => { const v = pval(x, p, dbId); return isTyped(v) && v.rt === 'dur'; });
+function cpKeys(x, p, dbId, kind) {
+  if (p.id === '$title') return [x.id];
+  if (p.type === 'files') { const v = pval(x, p, dbId); return [Array.isArray(v) && v.length ? '1' : '']; }
+  if (kind === 'num') { const n = cpNum(pval(x, p, dbId)); return [n == null ? '' : '=' + n]; }
+  if (p.builtin && TV_PAR[p.id]) { const l = upAll(pval(x, p, dbId) || [], p); return l.length ? l : ['']; } // a parent stands for everything inside it
+  return dbGroupKeys(x, p, dbId, { by: 'day', size: 10 });
+}
+function cpLabel(k, p, x, dbId) {
+  if (p.type === 'files') return k ? 'With pictures' : 'Without pictures';
+  if (p.id === '$title' || CH_REL.includes(p.type)) return k === '' ? 'No ' + p.name : itemName(anyItem(k)) || 'Deleted';
+  if (k === '') return 'No ' + p.name;
+  if (OPT_TYPES.includes(p.type)) return (optOf(p, k) || {}).name || 'Deleted option';
+  if (p.type === 'check' || (!x && (k === '1' || k === '0'))) return k === '1' ? 'Checked' : 'Unchecked';
+  if (x) { const v = pval(x, p, dbId); if (isTyped(v) && typeof v.v === 'boolean') return k === '1' ? 'Checked' : 'Unchecked'; return valText(x, p, dbId, v) || k; }
+  return k[0] === '=' ? fmtNum(+k.slice(1), p.fmt, p.cur) : k;
+}
+function cpValues(dbId, p, rows) { // every value there is, also those no entry has now
+  const kind = cpKind(p, rows, dbId), m = new Map();
+  const add = (k, x) => { let e = m.get(k); if (!e) m.set(k, e = { k, n: 0, x: null }); if (x) { e.n++; e.x = e.x || x; } };
+  if (OPT_TYPES.includes(p.type)) for (const o of sortedOpts(p)) add(o.id);
+  if (p.type === 'check') { add('1'); add('0'); }
+  if (p.type === 'files') { add('1'); add(''); }
+  if (p.type === 'relation') for (const y of dbItems(p.target)) add(y.id);
+  for (const x of rows) for (const k of new Set(cpKeys(x, p, dbId, kind))) add(k, x);
+  const l = [...m.values()].map(e => ({ ...e, name: cpLabel(e.k, p, e.x, dbId) }));
+  if (OPT_TYPES.includes(p.type) || p.type === 'check' || p.type === 'files') return [...l.filter(e => e.k !== '' || p.type === 'files'), ...l.filter(e => e.k === '' && p.type !== 'files')];
+  const nm = kind === 'num' ? (a, b) => +a.k.slice(1) - +b.k.slice(1) : (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  return [...l.filter(e => e.k !== '').sort(nm), ...l.filter(e => e.k === '')];
+}
+function cpText(dbId, p, val, rows) {
+  if (!val) return p.cal || val === undefined && ['date', 'created', 'edited', 'completed'].includes(p.type) ? 'All dates' : 'All';
+  if (val.m) return cpDateText(val, p);
+  if (!val.k) { const u = cpIsDur(p, rows, dbId) ? ' h' : ''; return val.min != null && val.max != null ? val.min + ' – ' + val.max + u : val.min != null ? '≥ ' + val.min + u : '≤ ' + val.max + u; }
+  const kind = cpKind(p, rows, dbId), nm = val.k.map(k => cpLabel(k, p, CH_REL.includes(p.type) || OPT_TYPES.includes(p.type) || p.id === '$title' ? null : rows.find(x => cpKeys(x, p, dbId, kind).includes(k)), dbId));
+  return nm.slice(0, 2).join(', ') + (nm.length > 2 ? ' +' + (nm.length - 2) : '');
+}
+// does an entry have the chosen value?
+function cpTest(dbId, q, val, rows) {
+  const p = chProp(dbId, q.p);
+  if (p.cal) { const ids = calIds(calIndex(dbId, q.on), chPeriod(val)); return x => ids.has(x.id); }
+  if (val.m === 'none') return x => !cpDate(pval(x, p, dbId));
+  if (val.m) { const per = chPeriod(val); return x => { const d = cpDate(pval(x, p, dbId)); return !!d && d[0] < per.t && d[1] > per.f; }; }
+  if (!val.k) { const u = cpIsDur(p, rows, dbId) ? 3600000 : 1; return x => { const n = cpNum(pval(x, p, dbId)); return n != null && (val.min == null || n >= val.min * u) && (val.max == null || n <= val.max * u); }; }
+  const kind = cpKind(p, rows, dbId), ks = new Set(val.k); return x => cpKeys(x, p, dbId, kind).some(k => ks.has(k));
+}
+// every day, week, month or year of a period
+function chPeriodKeys(per, by) {
+  const out = []; let d = by === 'week' ? T.weekStart(per.f) : per.f;
+  while (d < per.t && out.length < 1500) { out.push(bucket(d, by)); const x = new Date(d); d = by === 'year' ? new Date(x.getFullYear() + 1, 0, 1).getTime() : by === 'month' ? new Date(x.getFullYear(), x.getMonth() + 1, 1).getTime() : T.addDays(d, by === 'week' ? 7 : 1); }
+  return out;
+}
+const chKeyPeriod = (k, by) => chPeriod({ m: by, d: k.length === 4 ? k + '-01-01' : k.length === 7 ? k + '-01' : k });
+// the calendar along X: each day with what was on it, and the empty days too
+function chCalCats(dbId, c, rows, on, per) {
+  const by = c.xBy === 'rel' ? 'day' : c.xBy, ix = calIndex(dbId, on), byId = new Map(rows.map(x => [x.id, x])), m = new Map(); let a = '', b = '';
+  for (const [k, s] of ix) {
+    if (per && (T.dateMs(k) < per.f || T.dateMs(k) >= per.t)) continue;
+    const g = bucket(T.dateMs(k), by); let set = m.get(g);
+    for (const id of s) if (byId.has(id)) { if (!set) m.set(g, set = new Set()); set.add(id); if (!a || k < a) a = k; if (k > b) b = k; }
+  }
+  if (!per) { const td = todayStr(); per = a ? { f: T.dateMs(a), t: T.addDays(T.dateMs(b > td ? b : td), 1) } : chPeriod({ m: 'month', d: 'today' }); }
+  return chPeriodKeys(per, by).map(k => { const q = chKeyPeriod(k, by); return { key: k, rows: [...(m.get(k) || [])].map(id => byId.get(id)), sc: { f: Math.max(q.f, per.f), t: Math.min(q.t, per.t) } }; });
+}
+const cpNothing = (dbId, on, vals, rows) => 'Nothing ' + on.map(q => { const p = chProp(dbId, q.p), t = cpText(dbId, p, vals[q.p], rows); return p.cal ? 'on this date (' + t + ')' : 'for ' + p.name + ': ' + t; }).join(', ') + '.';
+/* the row of parameters above the chart */
+function chParBar(dbId, v) {
+  const ps = chParams(dbId, v), vals = cpVals(dbId, v), rows = ps.length ? dbRows(dbId, v) : [];
+  return '<div class="chps" role="group" aria-label="Parameters of the chart">' + ps.map(q => {
+    const p = chProp(dbId, q.p), val = vals[q.p], id = esc(q.p), step = val && val.m !== 'none' && (val.m || (val.k && val.k.length === 1));
+    return '<span class="chp' + (val ? ' on' : '') + '" data-cp="' + id + '">' + (step ? '<button type="button" data-cpb="-1" aria-label="' + esc(p.name) + ': the one before">‹</button>' : '') +
+      '<button type="button" class="chpv" data-cpo aria-haspopup="dialog"><small>' + esc(p.name) + '</small><b>' + esc(cpText(dbId, p, val, rows)) + '</b></button>' +
+      (step ? '<button type="button" data-cpb="1" aria-label="' + esc(p.name) + ': the next one">›</button>' : '') + (val ? '<button type="button" data-cpx aria-label="' + esc(p.name) + ': show all again">×</button>' : '') + '</span>';
+  }).join('') + '<button type="button" class="chpadd" data-cpadd>' + plusSVG + ' Parameter</button></div>';
+}
+function cpAdd(dbId, vid, pid, val) {
+  const w = dbDef(dbId).views.find(y => y.id === vid); if (!w) return false;
+  if (chPs(w).some(q => q.p === pid)) { if (val) setCp(dbId, vid, pid, val); return true; }
+  if (chPs(w).length >= 12) { toast('A chart can have up to 12 parameters.'); return false; }
+  if (!saveView(dbId, vid, x => ({ chart: { ...x.chart, ps: [...chPs(x), { p: pid, on: [] }] } }))) return false;
+  if (val) setCp(dbId, vid, pid, val); return true;
+}
+function cpRemove(dbId, vid, pid) { if (!saveView(dbId, vid, x => ({ chart: { ...x.chart, ps: chPs(x).filter(q => q.p !== pid) } }))) return false; setCp(dbId, vid, pid, null); return true; }
+const cpBack = back => ({ noFocus: COARSE.matches, onClose: back ? replaced => { if (!replaced) back(); } : null });
+// choosing a new parameter: the calendar date, or any property
+function cpAddSheet(dbId, vid, back) {
+  const v = dbDef(dbId).views.find(w => w.id === vid); if (!v || !unlocked(dbId)) return;
+  const has = new Set(chPs(v).map(q => q.p)), l = [CAL_PROP, ...allProps(dbId).filter(p => p.type !== 'button')].filter(p => !has.has(p.id));
+  cpList('Add a parameter', l.map(p => ({ k: p.id, name: p.name, ico: PT_ICON[p.type] || '', sub: p.cal ? 'Any day, week, month or year, even when nothing was done' : p.id === '$title' ? 'One entry at a time' : '' })), {
+    hint: 'Then choose the value to show, above the chart.', back, pick: k => { if (cpAdd(dbId, vid, k)) cpSheet(dbId, vid, k, back); } });
+}
+// a list to search and tap; several: with check marks
+function cpList(title, items, o) {
+  const sel = new Set(o.sel || []); let q = '', many = !!o.many && sel.size > 1;
+  const row = it => '<button type="button" class="cprow" data-k="' + esc(it.k) + '" aria-pressed="' + sel.has(it.k) + '">' + (many ? '<span class="cpck">' + checkSVG + '</span>' : '') + (it.ico ? '<span class="cpi" aria-hidden="true">' + esc(it.ico) + '</span>' : '') + (it.html || '') +
+    '<span class="cpn">' + esc(it.name) + (it.sub ? '<small>' + esc(it.sub) + '</small>' : '') + '</span>' + (it.n != null ? '<small class="cpc">' + it.n + '</small>' : '') + (!many && sel.has(it.k) ? '<span class="cpon">' + checkSVG + '</span>' : '') + '</button>';
+  openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3>' + (o.hint ? '<p class="hint" style="margin-top:-6px">' + esc(o.hint) + '</p>' : '') + (o.top || '') +
+    (items.length > 8 ? '<input type="search" id="cpQ" placeholder="Search" aria-label="Search">' : '') + '<div class="cplist"></div>' +
+    (o.many ? '<label class="chk"><input type="checkbox" id="cpMany"' + (many ? ' checked' : '') + '> Choose several</label>' : '') +
+    '<div class="btns">' + (o.remove ? '<button type="button" class="btn left" id="cpRm">Remove this parameter</button>' : '') + (o.all ? '<button type="button" class="btn" id="cpAll">' + esc(o.all) + '</button>' : '') + '<button type="button" class="btn pri" id="cpOk">Close</button></div>', sh => {
+    const draw = () => {
+      const nq = pkNorm(q), l = items.filter(it => !nq || pkNorm(it.name).includes(nq));
+      sh.querySelector('.cplist').innerHTML = l.slice(0, 300).map(row).join('') + (l.length > 300 ? '<p class="hint">And ' + (l.length - 300) + ' more: search to find them.</p>' : !l.length ? '<p class="hint">Nothing with that name.</p>' : '');
+      sh.querySelector('#cpOk').textContent = many ? 'Done' : 'Close';
+    };
+    if (o.mount) o.mount(sh);
+    sh.addEventListener('input', e => { if (e.target.id === 'cpQ') { q = e.target.value; draw(); } });
+    sh.addEventListener('change', e => { if (e.target.id === 'cpMany') { many = e.target.checked; draw(); } });
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('.cprow,#cpRm,#cpAll,#cpOk'); if (!b) return;
+      if (b.id === 'cpOk') { closeSheet(); return; }
+      if (b.id === 'cpRm') { onCloseFn = null; closeSheet(); o.remove(); return; }
+      if (b.id === 'cpAll') { onCloseFn = null; closeSheet(); o.onAll(); return; }
+      const k = b.dataset.k;
+      if (many) { if (sel.has(k)) sel.delete(k); else sel.add(k); const st = sh.querySelector('.cplist').scrollTop; draw(); sh.querySelector('.cplist').scrollTop = st; const n = sh.querySelector('.cprow[data-k="' + CSS.escape(k) + '"]'); if (n) n.focus({ preventScroll: true }); o.set([...sel]); return; }
+      onCloseFn = null; closeSheet(); if (o.pick) o.pick(k);
+    });
+    draw(); const on = sh.querySelector('.cprow[aria-pressed=true]'); if (on) on.scrollIntoView({ block: 'nearest' });
+  }, cpBack(o.back));
+}
+// choosing the value of a parameter
+function cpSheet(dbId, vid, pid, back) {
+  const v = dbDef(dbId).views.find(w => w.id === vid), p = chProp(dbId, pid); if (!v || !p) return;
+  const rows = dbRows(dbId, v), val = cpVals(dbId, v)[pid], kind = cpKind(p, rows, dbId);
+  const go = x => { setCp(dbId, vid, pid, x); if (back) back(); }, rm = () => { cpRemove(dbId, vid, pid); if (back) back(); };
+  if (kind === 'date') { cpDateSheet(dbId, vid, pid, back, go, rm); return; }
+  const items = cpValues(dbId, p, rows).map(e => { const y = CH_REL.includes(p.type) || p.id === '$title' ? anyItem(e.k) : null, o = OPT_TYPES.includes(p.type) ? optOf(p, e.k) : null; return { ...e, n: p.id === '$title' ? null : e.n, html: y ? itemIco(y, true) : o ? '<i class="cpdot o-' + o.color + '"></i>' : '' }; });
+  const dur = kind === 'num' && cpIsDur(p, rows, dbId), num = s => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+  cpList(p.name, dur ? [] : items, { sel: val && val.k, many: !dur, back, remove: rm, all: 'Show all', onAll: () => go(null), pick: k => go({ k: [k] }), set: l => setCp(dbId, vid, pid, l.length ? { k: l } : null),
+    top: kind === 'num' ? '<form class="cprange" id="cpRange"><label>From<input type="text" inputmode="decimal" id="cpMin" value="' + (val && val.min != null ? val.min : '') + '"></label><label>to<input type="text" inputmode="decimal" id="cpMax" value="' + (val && val.max != null ? val.max : '') + '"></label>' + (dur ? '<span>hours</span>' : '') + '<button class="btn pri">Show</button></form>' + (dur ? '' : '<p class="hint" style="margin:10px 0 0">Or one value:</p>') : '',
+    mount: sh => { if (dur) sh.querySelector('.cplist').hidden = true; const f = sh.querySelector('#cpRange'); if (f) f.addEventListener('submit', e => { e.preventDefault(); const a = num(sh.querySelector('#cpMin').value), b = num(sh.querySelector('#cpMax').value); onCloseFn = null; closeSheet(); go(a == null && b == null ? null : { min: a, max: b }); }); } });
+}
+const CP_MODES = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['range', 'Period']];
+function cpDateSheet(dbId, vid, pid, back, go, rm) {
+  const V = () => dbDef(dbId).views.find(w => w.id === vid), p = chProp(dbId, pid), cur = cpVals(dbId, V())[pid], rows = dbRows(dbId, V()), mine = new Set(rows.map(x => x.id));
+  let mode = cur && cur.m !== 'none' ? (cur.m === 'last' ? 'range' : cur.m) : 'day', a = '', per = cur ? chPeriod(cur) : null;
+  const d0 = new Date(per ? per.t - 1 : now()); let vy = d0.getFullYear(), vm = d0.getMonth(), days = null;
+  const count = () => { // how many entries each day has
+    days = new Map();
+    if (p.cal) { const q = chPs(V()).find(y => y.p === pid); for (const [k, s] of calIndex(dbId, q && q.on)) { let n = 0; for (const id of s) if (mine.has(id)) n++; if (n) days.set(k, n); } }
+    else for (const x of rows) { const d = cpDate(pval(x, p, dbId)); if (!d) continue; let ms = T.dayStart(d[0]), n = 0; do { const k = T.dayKey(ms); days.set(k, (days.get(k) || 0) + 1); ms = T.addDays(ms, 1); } while (ms < d[1] && ++n < 4000); }
+  };
+  const inn = k => per && T.dateMs(k) >= per.f && T.dateMs(k) < per.t;
+  const nav = (l, w) => '<div class="calnav"><button type="button" data-mon="-1" aria-label="Previous ' + w + '">‹</button><b aria-live="polite">' + esc(l) + '</b><button type="button" data-mon="1" aria-label="Next ' + w + '">›</button></div>';
+  const cell = (k, l, on, n, x) => '<button type="button" data-d="' + k + '" aria-pressed="' + !!on + '" class="' + (n ? 'has' : '') + (x || '') + '" aria-label="' + esc(cpFmt(T.dateMs(k), mode === 'year' ? { year: 'numeric' } : mode === 'month' ? { month: 'long', year: 'numeric' } : { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (n ? ', ' + plural(n, 'entry', 'entries') : ', nothing')) + '">' + l + '</button>';
+  const body = () => {
+    if (mode === 'year') { const ys = [...days.keys()].map(k => +k.slice(0, 4)), y0 = vy - 7; let g = ''; for (let y = y0; y < y0 + 12; y++) g += cell(y + '-01-01', y, per && new Date(per.f).getFullYear() === y && cur && cur.m === 'year', ys.includes(y)); return nav(y0 + ' – ' + (y0 + 11), 'years') + '<div class="calmon">' + g + '</div>'; }
+    if (mode === 'month') { let g = ''; for (let m = 0; m < 12; m++) { const k = vy + '-' + z2(m + 1); g += cell(k + '-01', esc(cpFmt(new Date(vy, m, 1).getTime(), { month: 'short' })), cur && cur.m === 'month' && inn(k + '-01'), [...days.keys()].some(d => d.startsWith(k))); } return nav(String(vy), 'year') + '<div class="calmon">' + g + '</div>'; }
+    const lead = (new Date(vy, vm, 1).getDay() + 6) % 7, n = new Date(vy, vm + 1, 0).getDate(), td = todayStr(); let g = '';
+    for (let i = 0; i < 7; i++) g += '<span class="wk">' + esc(cpFmt(new Date(2024, 0, 1 + i).getTime(), { weekday: 'narrow' })) + '</span>';
+    for (let i = 0; i < lead; i++) g += '<span></span>';
+    for (let d = 1; d <= n; d++) { const k = vy + '-' + z2(vm + 1) + '-' + z2(d); g += cell(k, d, a ? k === a : inn(k), days.get(k), k === td ? ' today' : ''); }
+    return nav(cpFmt(new Date(vy, vm, 1).getTime(), { month: 'long', year: 'numeric' }), 'month') + '<div class="calgrid">' + g + '</div>';
+  };
+  const quick = () => ({ day: [['Today', { m: 'day', d: 'today' }], ['Yesterday', { m: 'day', d: T.dayKey(T.addDays(T.dateMs(todayStr()), -1)) }]], week: [['This week', { m: 'week', d: 'today' }], ['Last week', cpStepDate({ m: 'week', d: 'today' }, -1)]],
+    month: [['This month', { m: 'month', d: 'today' }], ['Last month', cpStepDate({ m: 'month', d: 'today' }, -1)]], year: [['This year', { m: 'year', d: 'today' }], ['Last year', cpStepDate({ m: 'year', d: 'today' }, -1)]],
+    range: [['Last 7 days', { m: 'last', n: 7 }], ['Last 30 days', { m: 'last', n: 30 }], ['Last 90 days', { m: 'last', n: 90 }]] })[mode];
+  const ways = p.cal ? calWays(dbId) : [];
+  openSheet('<h3 id="sheetTitle">' + esc(p.name) + '</h3><div class="lseg cpmode" role="group" aria-label="How long">' + CP_MODES.map(([k, l]) => '<button type="button" data-cpm="' + k + '">' + l + '</button>').join('') + '</div><p class="hint cph"></p><div class="cpcal"></div><div class="calq cpq"></div>' +
+    (ways.length ? '<details class="cpways"><summary>What counts on a date</summary>' + ways.map(([id, l]) => '<label class="chk"><input type="checkbox" data-way="' + esc(id) + '"> ' + esc(l) + '</label>').join('') + '</details>' : '') +
+    '<div class="btns"><button type="button" class="btn left" id="cpRm">Remove this parameter</button>' + (p.cal ? '' : '<button type="button" class="btn" id="cpNone">No date</button>') + '<button type="button" class="btn" id="cpAll">All dates</button><button type="button" class="btn pri" data-x>Close</button></div>', sh => {
+    const q = s => sh.querySelector(s);
+    const draw = () => {
+      for (const b of sh.querySelectorAll('[data-cpm]')) b.setAttribute('aria-pressed', b.dataset.cpm === mode);
+      q('.cph').textContent = mode === 'range' ? (a ? 'Now tap the last day.' : 'Tap the first day, then the last.') : 'Any ' + mode + ' can be chosen. A dot marks those with something.';
+      q('.cpcal').innerHTML = body(); q('.cpq').innerHTML = quick().map((x, i) => '<button type="button" class="btn sm" data-qk="' + i + '">' + x[0] + '</button>').join('');
+      if (ways.length) { const y = chPs(V()).find(z => z.p === pid), on = calOn(dbId, y && y.on); for (const c of sh.querySelectorAll('[data-way]')) c.checked = on.includes(c.dataset.way); }
+    };
+    const done = x => { onCloseFn = null; closeSheet(); go(x); };
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.cpm) { mode = b.dataset.cpm; a = ''; draw(); return; }
+      if (b.dataset.mon) { const s = +b.dataset.mon; if (mode === 'year') vy += 12 * s; else if (mode === 'month') vy += s; else { const d = new Date(vy, vm + s, 1); vy = d.getFullYear(); vm = d.getMonth(); } draw(); q('[data-mon="' + b.dataset.mon + '"]').focus(); return; }
+      if (b.dataset.qk != null) { done(quick()[+b.dataset.qk][1]); return; }
+      if (b.id === 'cpAll') { done(null); return; } if (b.id === 'cpNone') { done({ m: 'none' }); return; } if (b.id === 'cpRm') { onCloseFn = null; closeSheet(); rm(); return; }
+      if (b.dataset.d) { const k = b.dataset.d; if (mode !== 'range') done({ m: mode, d: k }); else if (!a) { a = k; draw(); q('[data-d="' + k + '"]').focus(); } else done(a <= k ? { m: 'range', d: a, e: k } : { m: 'range', d: k, e: a }); }
+    });
+    sh.addEventListener('change', e => { // what puts an entry on a date
+      if (!e.target.dataset.way) return; const l = [...sh.querySelectorAll('[data-way]')].filter(c => c.checked).map(c => c.dataset.way);
+      if (!l.length) { e.target.checked = true; toast('At least one of these has to count.'); return; }
+      if (saveView(dbId, vid, x => ({ chart: { ...x.chart, ps: chPs(x).map(y => y.p === pid ? { ...y, on: l } : y) } }))) count(); draw();
+    });
+    count(); draw();
+  }, cpBack(back));
+}
+$('dbv').addEventListener('click', e => {
+  const b = e.target.closest('#dbWrap .chps button'); if (!b) return;
+  const dbId = dbState.id, v = curView(dbId); $('dbTip').hidden = true;
+  if (b.hasAttribute('data-cpadd')) { cpAddSheet(dbId, v.id); return; }
+  const pid = b.closest('[data-cp]').dataset.cp, p = chProp(dbId, pid), val = cpVals(dbId, v)[pid]; if (!p) return;
+  if (b.hasAttribute('data-cpx')) setCp(dbId, v.id, pid, null);
+  else if (b.dataset.cpb && val) {
+    const dir = +b.dataset.cpb; if (val.m) { setCp(dbId, v.id, pid, cpStepDate(val, dir)); return; }
+    const l = cpValues(dbId, p, dbRows(dbId, v)), i = l.findIndex(x => x.k === val.k[0]); if (l.length) setCp(dbId, v.id, pid, { k: [l[(i + dir + l.length) % l.length].k] });
+  } else cpSheet(dbId, v.id, pid);
+});
+
 // works out what the chart shows: the buckets along X, the series, and a value for each
 function chartData(dbId, v) {
-  const c = v.chart, rows = dbRows(dbId, v);
-  const xp = findProp(dbId, c.x);
-  if (!xp) return { rows, err: 'Choose what goes along the X axis.' };
+  const all = dbRows(dbId, v), vals = cpVals(dbId, v), on = chParams(dbId, v).filter(q => vals[q.p]), per = on.some(q => q.p === '$cal') ? chPeriod(vals.$cal) : null;
+  const sc = per ? { f: per.f, t: per.t } : null; // a calendar date: the times and the finished tasks are those of that date
+  return withCal(sc, () => chartIn(dbId, v, all, on, vals, sc));
+}
+function chartIn(dbId, v, all, on, vals, sc) {
+  const c = v.chart, par = on.length > 0; let rows = all;
+  for (const q of on) rows = rows.filter(cpTest(dbId, q, vals[q.p], all));
+  const has = par ? new Set(rows.map(x => x.id)) : null, xp = chProp(dbId, c.x);
+  if (!xp) return { rows, all, err: 'Choose what goes along the X axis.' };
   const yp = c.y === 'count' ? null : findProp(dbId, c.y);
   const sp = c.kind !== 'donut' && c.s && c.s !== c.x ? findProp(dbId, c.s) : null;
   const value = list => { if (!yp) return { rt: 'number', v: list.length }; const r = aggregate(list.map(x => pval(x, yp, dbId)), yp, c.fn); return { ...r, v: Number.isFinite(r.v) ? r.v : 0 }; };
   // along X
-  let cats;
-  if (xp.id === '$title') cats = rows.map(x => ({ key: x.id, rows: [x] }));
+  const xPar = on.find(q => q.p === xp.id), xVal = xPar && vals[xPar.p], isDate = xp.id !== '$title' && !xp.cal && chDateProp(xp, all, dbId) && c.xBy !== 'rel';
+  let cats, bare = 0;
+  if (xp.cal) { const q = chPs(v).find(y => y.p === '$cal'); cats = chCalCats(dbId, c, rows, q && q.on, sc); }
+  else if (xp.id === '$title') cats = rows.map(x => ({ key: x.id, rows: [x] }));
   else {
-    const g = groupRows(rows, dbId, { group: { p: xp.id, by: c.xBy, size: c.xSize, hideEmpty: false, dir: '', closed: [] } });
+    const g = groupRows(all, dbId, { group: { p: xp.id, by: c.xBy, size: c.xSize, hideEmpty: false, dir: '', closed: [] } });
     cats = g ? g.groups : [];
-    if (chDateProp(xp, rows, dbId) && c.xBy !== 'rel' && !c.zero) { const m = new Map(cats.map(g2 => [g2.key, g2.rows])); cats = chFillDates(cats.map(g2 => g2.key), c.xBy).map(k => ({ key: k, rows: m.get(k) || [] })); }
+    if (par) { // the same bars whatever is chosen, at 0 when there is nothing, unless there are many
+      cats = cats.map((g2, i) => ({ key: g2.key, rows: g2.rows.filter(x => has.has(x.id)), slot: i }));
+      const live = cats.filter(g2 => g2.rows.length);
+      if (isDate || (xVal && (TV_PAR[xp.id] || !xVal.k))) cats = live;
+      else if (xVal) { cats = cats.filter(g2 => xVal.k.includes(g2.key) || (cpKind(xp, all, dbId) === 'num' && g2.rows.length)); if (CH_REL.includes(xp.type) || OPT_TYPES.includes(xp.type)) for (const k of xVal.k) if (!cats.some(g2 => g2.key === k)) cats.push({ key: k, rows: [], slot: cats.length }); }
+      else if (cats.length > 15) { bare = live.length ? cats.length - live.length : 0; cats = live.length ? live : cats.slice(0, 15); }
+    }
+    if (isDate && !c.zero) {
+      const m = new Map(cats.map(g2 => [g2.key, g2.rows])), per = xVal && xVal.m ? chPeriod(xVal) : par && !rows.length ? sc || on.map(q => vals[q.p].m ? chPeriod(vals[q.p]) : null).find(Boolean) : null;
+      const ks = per ? [...new Set([...cats.map(g2 => g2.key), ...chPeriodKeys(per, c.xBy)])].sort() : chFillDates(cats.map(g2 => g2.key), c.xBy);
+      cats = ks.map(k => ({ key: k, rows: m.get(k) || [] }));
+    }
   }
   let undated = 0;
   cats = cats.filter(g => g.key !== '' || (g.rows.length && !c.noNone));
-  if (xp.id !== '$title' && chDateProp(xp, rows, dbId) && c.xBy !== 'rel') {
+  if (isDate) {
     const none = cats.find(g => g.key === '');
     if (none) { cats = cats.filter(g => g !== none); if (c.kind === 'line') undated = none.rows.length; else cats.push(none); }
   }
   // the series (“Group by”), at most 8 and the rest together, so each keeps its own colour
-  let series = [{ key: '*', name: yp ? (CH_FNS.find(f => f[0] === c.fn) || ['', ''])[1] + ' of ' + yp.name : 'Count', ids: null }];
+  const single = [{ key: '*', name: yp ? (CH_FNS.find(f => f[0] === c.fn) || ['', ''])[1] + ' of ' + yp.name : 'Count', ids: null }];
+  let series = single;
   if (sp) {
-    const g = groupRows(rows, dbId, { group: { p: sp.id, by: c.sBy, size: 10, hideEmpty: true, dir: '', closed: [] } });
+    const g = groupRows(all, dbId, { group: { p: sp.id, by: c.sBy, size: 10, hideEmpty: true, dir: '', closed: [] } });
     let ss = (g ? g.groups : []).filter(s => s.rows.length && !(c.noNone && s.key === ''));
     const other = ss.length > 8 ? ss.slice(7) : [];
     if (other.length) ss = ss.slice(0, 7);
     series = ss.map((s, i) => ({ key: s.key, name: chLabel(s.key, sp, c.sBy, s.rows, dbId), ids: new Set(s.rows.map(x => x.id)), hex: chOptHex(sp, s.key), slot: i }));
     if (other.length) series.push({ key: '\u0000other', name: 'Other (' + other.length + ')', ids: new Set(other.flatMap(s => s.rows.map(x => x.id))), other: true });
+    if (par) { // the colours stay with their groups whatever is chosen
+      const sq = on.find(q => q.p === sp.id), sk = sq && vals[sp.id].k, live = series.filter(s => (!sk || TV_PAR[sp.id] || s.other || sk.includes(s.key) || cpKind(sp, all, dbId) === 'num') && [...s.ids].some(id => has.has(id)));
+      if (live.length) series = live;
+    }
+    if (!series.length) series = single;
   }
   let rt = 'number', fmt = '', cur = '';
+  // a wide chart has room for more dates; a calendar keeps the latest ones
+  const lim = (xp.cal || isDate) && c.kind !== 'hbar' && c.kind !== 'donut' ? Math.max(100, Math.min(400, Math.floor((($('dbWrap') || {}).clientWidth || 600) / 2.6))) : 100;
+  let cutEnd = 0; if (xp.cal && c.kind !== 'donut' && cats.length > lim) { cutEnd = cats.length - lim; cats = cats.slice(-lim); }
   for (const cat of cats) {
     cat.name = chLabel(cat.key, xp, c.xBy, cat.rows, dbId);
     cat.hex = chOptHex(xp, cat.key);
-    cat.vals = series.map(s => { const r = value(s.ids ? cat.rows.filter(x => s.ids.has(x.id)) : cat.rows); if (r.rt) rt = r.rt; if (r.fmt) fmt = r.fmt; if (r.cur) cur = r.cur; return r.v; });
+    const work = () => { cat.vals = series.map(s => { const r = value(s.ids ? cat.rows.filter(x => s.ids.has(x.id)) : cat.rows); if (r.rt) rt = r.rt; if (r.fmt) fmt = r.fmt; if (r.cur) cur = r.cur; return r.v; }); };
+    if (cat.sc) withCal(cat.sc, work); else work();
     cat.total = c.fn === 'avg' || c.fn === 'median' || c.fn === 'min' || c.fn === 'max' ? (sp ? cat.vals.reduce((a, b) => a + b, 0) : cat.vals[0]) : cat.vals.reduce((a, b) => a + b, 0);
   }
   if (c.zero) cats = cats.filter(g => g.rows.length && g.total !== 0);
   if (c.sort === 'x-desc') cats.reverse();
   else if (c.sort === 'y' || c.sort === 'y-desc') cats.sort((a, b) => (a.total - b.total) * (c.sort === 'y' ? 1 : -1));
-  const all = cats.length;
+  const all2 = cats.length;
   if (c.kind === 'donut') {
     cats = cats.filter(g => g.total > 0);
     if (cats.length > 8) {
@@ -5341,9 +5695,10 @@ function chartData(dbId, v) {
       cats = cats.filter(g => set.has(g));
       cats.push({ key: '\u0000other', name: 'Other (' + rest.length + ')', other: true, rows: rest.flatMap(g => g.rows), vals: [rest.reduce((a, g) => a + g.total, 0)], total: rest.reduce((a, g) => a + g.total, 0) });
     }
-  } else if (cats.length > 100) cats = cats.slice(0, 100);
+  } else if (cats.length > lim) cats = cats.slice(0, lim);
   if (c.kind === 'line' && c.cum) { const run = series.map(() => 0); for (const cat of cats) { cat.vals = cat.vals.map((x, i) => (run[i] += x)); cat.total = cat.vals.reduce((a, b) => a + b, 0); } }
-  return { rows, xp, yp, sp, cats, series, rt, fmt, cur, cut: all - (c.kind === 'donut' ? all : cats.length), undated, whole: !yp || ['count'].includes(c.fn) || (rt === 'number' && fmt === 'int') };
+  return { rows, all, xp, yp, sp, cats, series, rt, fmt, cur, sc, par, bare, cutEnd, cut: all2 - (c.kind === 'donut' ? all2 : cats.length), undated, whole: !yp || ['count'].includes(c.fn) || (rt === 'number' && fmt === 'int'),
+    msg: par && !rows.length && all.length ? withCal(null, () => cpNothing(dbId, on, vals, all)) : '' };
 }
 const chFmt = (D, v) => D.rt === 'dur' ? (!v ? '0' : v >= 3600000 ? T.fmtDur(v) : v >= 60000 ? Math.round(v / 60000) + 'm' : Math.round(v / 1000) + 's') : D.rt === 'pct' ? fmtNum(v, '1') + '%' : fmtNum(Math.round(v * 100) / 100, D.fmt, D.cur);
 function chTicks(max, dur, whole) {
@@ -5367,20 +5722,30 @@ function chBarPath(x, y, w, h, r, horiz) {
     : 'M' + x + ' ' + (y + h) + 'v' + -(h - r) + 'a' + r + ' ' + r + ' 0 0 1 ' + r + ' ' + -r + 'h' + (w - 2 * r) + 'a' + r + ' ' + r + ' 0 0 1 ' + r + ' ' + r + 'v' + (h - r) + 'Z';
 }
 let chLast = null; // what the chart on screen shows, for tooltips and clicks
+const W0 = el => Math.max(260, (el.clientWidth || 600) - 4);
 function drawChart(dbId, v) {
   const c = v.chart, D = chartData(dbId, v), wrap = $('dbWrap');
   dbCount(dbId, D.rows);
-  const set = '<button type="button" class="btn sm" data-db="chart">' + chartSVG + ' Chart settings</button>';
-  if (D.err || !D.rows.length || !D.cats.length) {
-    chLast = null;
-    wrap.innerHTML = '<div class="dbchart"><p class="empty">' + (D.err ? esc(D.err) : !D.rows.length ? 'Nothing to chart: no entries are in this view.' : 'Nothing to chart with these settings.') + '</p><p style="text-align:center">' + set + '</p></div>';
+  const set = '<button type="button" class="btn sm" data-db="chart">' + chartSVG + ' Chart settings</button>', nil = D.msg ? '<p class="chnil" role="status">' + esc(D.msg) + '</p>' : '';
+  // redrawing keeps your place in the row of parameters (the arrows, one after the other)
+  const fe = document.activeElement, fc = fe && fe.closest && fe.closest('#dbWrap .chp'), fk = fc ? '#dbWrap .chp[data-cp="' + CSS.escape(fc.dataset.cp) + '"] ' + (fe.dataset.cpb ? '[data-cpb="' + fe.dataset.cpb + '"]' : '[data-cpo]') : fe && fe.matches && fe.matches('#dbWrap [data-cpadd]') ? '#dbWrap [data-cpadd]' : '';
+  if (fk) setTimeout(() => { const el = document.querySelector(fk) || document.querySelector('#dbWrap [data-cpo]'); if (el && (!document.activeElement || document.activeElement === document.body)) el.focus({ preventScroll: true }); }, 0);
+  const bar = chParBar(dbId, v);
+  if (!D.err && D.msg && c.kind === 'donut' && !D.cats.length) { // an empty ring
+    const z = Math.min(CH_H[c.height], W0(wrap)), R = z / 2 - 6; chLast = null;
+    wrap.innerHTML = '<div class="dbchart">' + bar + nil + '<div class="chdonut"><svg class="chsvg" width="' + z + '" height="' + z + '" viewBox="0 0 ' + z + ' ' + z + '" role="img" aria-label="' + esc(D.msg) + '"><circle cx="' + z / 2 + '" cy="' + z / 2 + '" r="' + (R * 0.81).toFixed(1) + '" fill="none" stroke="var(--line)" stroke-width="' + (R * 0.38).toFixed(1) + '"/><text x="' + z / 2 + '" y="' + (z / 2 + 8) + '" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">0</text></svg></div></div>';
     return;
   }
-  const th = repTheme(), W = Math.max(260, (wrap.clientWidth || 600) - 4), multi = D.series.length > 1;
+  if (D.err || !D.all.length || !D.cats.length) {
+    chLast = null;
+    wrap.innerHTML = '<div class="dbchart">' + bar + '<p class="empty">' + (D.err ? esc(D.err) : D.msg ? esc(D.msg) : !D.all.length ? 'Nothing to chart: no entries are in this view.' : 'Nothing to chart with these settings.') + '</p><p style="text-align:center">' + set + '</p></div>';
+    return;
+  }
+  const th = repTheme(), W = W0(wrap), multi = D.series.length > 1;
   const colorOf = (cat, si) => {
     const s = D.series[si];
     if (multi) return s.other ? th.other : c.color === 'auto' && s.hex ? s.hex : th.pal[s.slot % th.pal.length];
-    if (c.kind === 'donut') return cat.other ? th.other : c.color === 'auto' && cat.hex ? cat.hex : th.pal[D.cats.indexOf(cat) % th.pal.length];
+    if (c.kind === 'donut') return cat.other ? th.other : c.color === 'auto' && cat.hex ? cat.hex : th.pal[(cat.slot != null ? cat.slot : D.cats.indexOf(cat)) % th.pal.length];
     return c.color === 'auto' && cat.hex ? cat.hex : 'var(--accent)';
   };
   D.colorOf = colorOf;
@@ -5401,7 +5766,7 @@ function drawChart(dbId, v) {
     svg = '<svg class="chsvg" width="' + (wide ? size : W) + '" height="' + size + '" viewBox="0 0 ' + (wide ? size : W) + ' ' + size + '" role="group" aria-label="' + chEsc(yName + ' by ' + D.xp.name) + '">' + paths +
       '<text x="' + cx + '" y="' + (cy - 2) + '" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">' + chEsc(chFmt(D, tot)) + '</text><text x="' + cx + '" y="' + (cy + 18) + '" text-anchor="middle" ' + font + ' opacity=".7">' + chEsc(chCut(yName, 22)) + '</text></svg>';
     const leg = '<ul class="chleg chlegd">' + D.cats.map((g, i) => '<li><button type="button" data-ci="' + i + '"><i style="background:' + colorOf(g, 0) + '"></i><span>' + chEsc(g.name) + '</span><b>' + chEsc(chFmt(D, g.total)) + '</b><small>' + (tot ? Math.round(g.total / tot * 100) : 0) + '%</small></button></li>').join('') + '</ul>';
-    wrap.innerHTML = '<div class="dbchart"><div class="chdonut' + (wide ? ' wide' : '') + '">' + svg + (c.legend ? leg : '') + '</div>' + chTable(D) + chNote(D) + '</div>';
+    wrap.innerHTML = '<div class="dbchart">' + bar + '<div class="chdonut' + (wide ? ' wide' : '') + '">' + svg + (c.legend ? leg : '') + '</div>' + chTable(D) + chNote(D) + '</div>';
     chLast = { dbId, vid: v.id, D };
     return;
   }
@@ -5500,11 +5865,13 @@ function drawChart(dbId, v) {
     svg = '<svg class="chsvg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="group" aria-label="' + chEsc(yName + ' by ' + D.xp.name) + '">' + g + '</svg>';
   }
   const leg = legend && c.legend ? '<ul class="chleg">' + D.series.map((s, si) => '<li><i style="background:' + colorOf(D.cats[0], si) + '"></i><span>' + chEsc(s.name) + '</span></li>').join('') + '</ul>' : '';
-  wrap.innerHTML = '<div class="dbchart">' + leg + '<div class="chplot">' + svg + '</div>' + chTable(D) + chNote(D) + '</div>';
+  wrap.innerHTML = '<div class="dbchart">' + bar + nil + leg + '<div class="chplot">' + svg + '</div>' + chTable(D) + chNote(D) + '</div>';
   chLast = { dbId, vid: v.id, D };
 }
 function chNote(D) {
   return (D.cut > 0 ? '<p class="hint chnote">Showing the first ' + D.cats.length + ' of ' + (D.cats.length + D.cut) + '. A filter on this view keeps the chart readable.</p>' : '') +
+    (D.cutEnd ? '<p class="hint chnote">Showing the last ' + D.cats.length + ' of ' + (D.cats.length + D.cutEnd) + '. Choose a shorter period, or go by week or month in the settings.</p>' : '') +
+    (D.bare ? '<p class="hint chnote">' + D.bare + ' more ' + (D.bare === 1 ? 'has' : 'have') + ' nothing for this choice, so ' + (D.bare === 1 ? 'it isn’t' : 'they aren’t') + ' shown.</p>' : '') +
     (D.undated ? '<p class="hint chnote">' + plural(D.undated, 'entry', 'entries') + ' without “' + esc(D.xp.name) + '” ' + (D.undated === 1 ? 'isn’t' : 'aren’t') + ' on the line.</p>' : '');
 }
 // the numbers behind the chart, as a table you can open
@@ -5515,7 +5882,10 @@ function chTable(D) {
 }
 // the entries behind a bar, a point or a slice
 function chartEntries(ci, si) {
-  const L = chLast; if (!L) return;
+  const L = chLast, g = L && L.D.cats[ci]; if (g) withCal(g.sc || L.D.sc, () => chartEntriesIn(ci, si)); // with the times of the chosen date
+}
+function chartEntriesIn(ci, si) {
+  const L = chLast;
   const D = L.D, cat = D.cats[ci]; if (!cat) return;
   const s = si != null && D.series.length > 1 ? D.series[si] : null;
   const list = s && s.ids ? cat.rows.filter(x => s.ids.has(x.id)) : cat.rows;
@@ -5544,13 +5914,13 @@ function chartSheet(dbId, vid) {
   const V = () => dbDef(dbId).views.find(w => w.id === vid) || curView(dbId);
   const opt = (val, label, cur) => '<option value="' + esc(val) + '"' + (val === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
   const html = () => {
-    const v = V(), c = v.chart, rows = dbRows(dbId, v), xp = findProp(dbId, c.x), sp = findProp(dbId, c.s), donut = c.kind === 'donut';
-    const byOpts = p => p && chDateProp(p, rows, dbId) ? [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['rel', 'Relative (today, this week…)']] : null;
+    const v = V(), c = v.chart, rows = dbRows(dbId, v), xp = chProp(dbId, c.x), sp = findProp(dbId, c.s), donut = c.kind === 'donut';
+    const byOpts = p => p && chDateProp(p, rows, dbId) ? [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ...(p.cal ? [] : [['rel', 'Relative (today, this week…)']])] : null;
     const xb = byOpts(xp), sb = byOpts(sp), xNum = xp && !xb && ['num', 'formula'].includes(filterKind(xp)) && xp.id !== '$title';
     const ck = (id, label, on) => '<label class="chk"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
     return '<h3 id="sheetTitle">Chart <small class="hint">' + esc(v.name) + '</small></h3><form id="chForm" novalidate>' +
       '<div class="f"><span>Type</span><div class="chkinds" role="radiogroup">' + CH_KINDS.map(([k, n]) => '<button type="button" role="radio" data-ck="' + k + '" aria-checked="' + (c.kind === k) + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + CH_KIND_SVG[k] + '</svg><span>' + n + '</span></button>').join('') + '</div></div>' +
-      '<label class="f">' + (donut ? 'Slices' : c.kind === 'hbar' ? 'Y axis (the bars)' : 'X axis') + '<select id="chX">' + (xp ? '' : opt('', 'Choose a property', '')) + chXProps(dbId).map(p => opt(p.id, p.name, c.x)).join('') + '</select></label>' +
+      '<label class="f">' + (donut ? 'Slices' : c.kind === 'hbar' ? 'Y axis (the bars)' : 'X axis') + '<select id="chX">' + (xp ? '' : opt('', 'Choose a property', '')) + opt('$cal', 'Calendar date (every day, empty ones too)', c.x) + chXProps(dbId).map(p => opt(p.id, p.name, c.x)).join('') + '</select></label>' +
       (xb ? '<label class="f">By<select id="chXBy">' + xb.map(([a, b]) => opt(a, b, c.xBy)).join('') + '</select></label>' : '') +
       (xNum ? '<label class="f">Size of each range<input type="number" id="chXSize" min="0" step="any" value="' + c.xSize + '"></label>' : '') +
       '<div class="chrow"><label class="f">' + (donut ? 'Size of the slices' : c.kind === 'hbar' ? 'X axis (the length)' : 'Y axis') + '<select id="chY">' + opt('count', 'Count of entries', c.y) + chYProps(dbId).map(p => opt(p.id, p.name, c.y)).join('') + '</select></label>' +
@@ -5558,6 +5928,8 @@ function chartSheet(dbId, vid) {
       (donut ? '' : '<label class="f">Group by<select id="chS">' + opt('', 'Nothing', c.s) + chXProps(dbId).filter(p => p.id !== '$title' && p.id !== c.x).map(p => opt(p.id, p.name, c.s)).join('') + '</select></label>' +
         (sb ? '<label class="f">By<select id="chSBy">' + sb.map(([a, b]) => opt(a, b, c.sBy)).join('') + '</select></label>' : '') +
         (sp && c.kind !== 'line' ? '<div class="f"><span>Groups</span><div class="lseg" role="group"><button type="button" data-cs="1" aria-pressed="' + c.stack + '">Stacked</button><button type="button" data-cs="0" aria-pressed="' + !c.stack + '">Side by side</button></div></div>' : '')) +
+      '<div class="f"><span>Parameters above the chart</span><div class="chpset">' + chParams(dbId, v).map(q => '<span class="rchip"><button type="button" data-cpg="' + esc(q.p) + '">' + esc(chProp(dbId, q.p).name) + '</button><button type="button" data-cpd="' + esc(q.p) + '" aria-label="Remove the parameter ' + esc(chProp(dbId, q.p).name) + '">×</button></span>').join('') + '<button type="button" class="btn sm" data-cpn>' + plusSVG + ' Add a parameter</button></div>' +
+        '<small class="hint">Any property or the calendar date: then choose above the chart which value or date to show.</small></div>' +
       '<label class="f">Sort<select id="chSort">' + [['x', 'In the order of the ' + (donut ? 'slices' : 'axis')], ['x-desc', 'In the reverse order'], ['y-desc', 'Biggest first'], ['y', 'Smallest first']].map(([a, b]) => opt(a, b, c.sort)).join('') + '</select></label>' +
       '<div class="f"><span>Colours</span><div class="lseg" role="group"><button type="button" data-cc="auto" aria-pressed="' + (c.color === 'auto') + '">Colours of the options</button><button type="button" data-cc="one" aria-pressed="' + (c.color === 'one') + '">' + (donut || sp ? 'A set of colours' : 'One colour') + '</button></div></div>' +
       (c.kind !== 'hbar' ? '<div class="f"><span>Height</span><div class="lseg" role="group">' + [['s', 'Small'], ['m', 'Medium'], ['l', 'Large'], ['xl', 'Extra large']].map(([a, b]) => '<button type="button" data-chh="' + a + '" aria-pressed="' + (c.height === a) + '">' + b + '</button>').join('') + '</div></div>' : '') +
@@ -5565,7 +5937,7 @@ function chartSheet(dbId, vid) {
         ck('chLabels', donut ? 'Percentages on the slices' : 'The values on the chart', c.labels) +
         (donut ? '' : ck('chGrid', 'Grid lines', c.grid) + ck('chAxes', 'The names of the axes', c.axes)) +
         ck('chLegend', 'The legend', c.legend) +
-        ck('chZero', 'Hide empty ' + (donut ? 'slices' : 'groups'), c.zero) + ck('chNone', 'Hide “No ' + esc(xp ? xp.name : 'value') + '”', c.noNone) +
+        ck('chZero', 'Hide empty ' + (donut ? 'slices' : 'groups'), c.zero) + (xp && xp.cal ? '' : ck('chNone', 'Hide “No ' + esc(xp ? xp.name : 'value') + '”', c.noNone)) +
         (c.kind === 'line' ? ck('chCum', 'Cumulative (each point adds the ones before)', c.cum) + ck('chSmooth', 'A smooth line', c.smooth) : '') + '</div>' +
       '<p class="hint">The chart uses the entries this view shows, so the view’s filter and the search apply. Tap a bar, a point or a slice to see its entries.</p>' +
       '<div class="btns"><button type="button" class="btn pri" data-x>Done</button></div></form>';
@@ -5574,6 +5946,8 @@ function chartSheet(dbId, vid) {
     const q = s => sh.querySelector(s);
     const save = patch => { if (saveView(dbId, vid, x => ({ chart: { ...x.chart, ...patch } }))) { const st = sh.scrollTop; sh.innerHTML = html(); sh.scrollTop = st; } };
     sh.addEventListener('click', e => {
+      const g = e.target.closest('[data-cpn],[data-cpg],[data-cpd]'), again = () => chartSheet(dbId, vid);
+      if (g) { if (g.dataset.cpg) cpSheet(dbId, vid, g.dataset.cpg, again); else if (g.dataset.cpd) { if (cpRemove(dbId, vid, g.dataset.cpd)) save({}); } else cpAddSheet(dbId, vid, again); return; }
       const b = e.target.closest('[data-ck],[data-cs],[data-cc],[data-chh]'); if (!b) return;
       if (b.dataset.ck) save({ kind: b.dataset.ck }); else if (b.dataset.cs) save({ stack: b.dataset.cs === '1' }); else if (b.dataset.cc) save({ color: b.dataset.cc }); else save({ height: b.dataset.chh });
     });
@@ -5581,7 +5955,10 @@ function chartSheet(dbId, vid) {
       const t = e.target, id = t.id;
       const m = { chX: 'x', chXBy: 'xBy', chY: 'y', chFn: 'fn', chS: 's', chSBy: 'sBy', chSort: 'sort' };
       const b = { chLabels: 'labels', chGrid: 'grid', chAxes: 'axes', chLegend: 'legend', chZero: 'zero', chNone: 'noNone', chCum: 'cum', chSmooth: 'smooth' };
-      if (m[id]) save({ [m[id]]: t.value }); else if (b[id]) save({ [b[id]]: t.checked }); else if (id === 'chXSize') { const n = parseFloat(t.value); if (n > 0) save({ xSize: n }); }
+      if (id === 'chX' && t.value === '$cal') { // the calendar along X: by day, over a month you can change above the chart
+        const had = chPs(V()).some(q => q.p === '$cal'); save({ x: '$cal', xBy: 'day', ...(had ? {} : { ps: [...chPs(V()), { p: '$cal', on: [] }].slice(-12) }) });
+        if (V().chart.x === '$cal' && !cpVals(dbId, V()).$cal) setCp(dbId, vid, '$cal', { m: 'month', d: 'today' });
+      } else if (m[id]) save({ [m[id]]: t.value }); else if (b[id]) save({ [b[id]]: t.checked }); else if (id === 'chXSize') { const n = parseFloat(t.value); if (n > 0) save({ xSize: n }); }
     });
     sh.addEventListener('submit', e => e.preventDefault());
   }, { noFocus: true, cls: 'lookm' });

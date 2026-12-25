@@ -1888,6 +1888,33 @@ input.dbin.dbsubin{display:block;width:min(440px,calc(100% - var(--sd,1) * 20px 
 .chent span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chent small{color:var(--mut);flex:none}
 .chnote{margin-top:6px}
+/* the parameters of a chart (2.34) */
+.chps{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.chp{display:inline-flex;align-items:stretch;min-height:44px;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.chp.on{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
+.chp button{border:0;background:none;color:var(--ink);font:inherit;min-width:38px;padding:0 10px;font-size:20px;line-height:1}
+.chp button:hover{background:var(--hover)}.chp button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:9px}
+.chp .chpv{display:grid;align-content:center;gap:2px;text-align:start;min-width:0;padding:4px 12px;font-size:14px;line-height:1.2}
+.chp .chpv small{color:var(--mut);font-size:11.5px}.chp .chpv b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chp .chpv+[data-cpb]{border-inline-start:0}.chp [data-cpx]{color:var(--mut);font-size:17px}
+.chpadd{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:1px dashed color-mix(in srgb,var(--ink) 28%,transparent);border-radius:10px;background:none;color:var(--mut);font:inherit;font-size:14px}
+.chpadd:hover{background:var(--hover);color:var(--ink)}
+.chnil{margin:0 0 8px;font-size:14px;color:var(--mut)}
+.chpset{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
+.cplist{display:grid;gap:1px;max-height:46vh;overflow:auto;margin:10px 0}
+.cprow{display:flex;align-items:center;gap:10px;min-height:44px;border:0;background:none;color:var(--ink);font:inherit;text-align:start;padding:6px 10px;border-radius:8px}
+.cprow:hover{background:var(--hover)}.cprow:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.cprow[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.cprow .cpn{flex:1;min-width:0;overflow-wrap:anywhere}.cprow .cpn small{display:block;color:var(--mut);font-size:12.5px}.cprow .cpc{color:var(--mut);font-variant-numeric:tabular-nums}
+.cprow .cpi{width:22px;text-align:center;color:var(--mut);flex:none}.cpdot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--oc)}
+.cpon,.cpck{flex:none;width:20px;height:20px;color:var(--accent)}.cpck{border:1.5px solid var(--mut);border-radius:5px;color:transparent}.cprow[aria-pressed=true] .cpck{background:var(--accent);border-color:var(--accent);color:#fff}
+.cpon svg,.cpck svg{width:100%;height:100%;display:block}
+.cprange{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}.cprange label{display:grid;gap:4px;font-size:13px;color:var(--mut);flex:1 1 90px}.cprange span{align-self:center;color:var(--mut)}
+.cpcal .calgrid button,.cpcal .calmon button{position:relative}
+.cpcal .calgrid button{aspect-ratio:auto;height:42px}
+.cpcal button.has::after{content:"";position:absolute;left:50%;bottom:5px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--accent)}
+.cpcal button.has[aria-pressed=true]::after{background:#fff}
+.cpq{flex-wrap:wrap}.cph{margin:10px 0 4px}
+.cpways{margin:12px 0 0}.cpways summary{cursor:pointer;color:var(--mut);font-size:14px;min-height:32px}.cpways .chk{display:flex}
 [data-db=chart] svg,#voChart svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:-4px}
 @media (max-width:560px){.chkinds{grid-template-columns:repeat(2,minmax(0,1fr))}.chrow{grid-template-columns:minmax(0,1fr)}}
 /* Completed and Trash (2.17) */
