@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.31.0';
+const APP_VERSION = '2.33.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -658,7 +658,8 @@ function patchRun(id, patch) {
 
 /* ---------- tasks ---------- */
 const taskKids = () => T.childrenMap([...S.tasks.values()]);
-function addTask(f) {
+function addTask(f) { // a new task starts today unless you say otherwise (or its due date is already past)
+  if (!('ps' in f)) f = { ...f, ps: f.pe && f.pe < todayStr() ? '' : todayStr() };
   const sib = [...S.tasks.values()].filter(x => (x.parent || null) === (f.parent || null));
   return putTask({ id: T.uid('k'), created: now(), o: Math.max(-1, ...sib.map(x => x.o || 0)) + 1, ...f });
 }
@@ -1260,7 +1261,7 @@ function nodeMenu(id, row) {
   const items = [];
   if (!isGroup(a)) items.push([runList().some(t => t.a === id && !t.k) ? 'Stop the timer' : 'Start the timer', () => toggleActivity(id)]);
   if (!(ui.view === 'page' && pg.id === id)) items.unshift(['Open page', () => openPage(id)]);
-  items.push(['Add a task', () => editTask(null, { a: id })]);
+  items.push(['Add a task', () => newTask({ a: id })]);
   items.push(['Add inside…', () => chooseNew(id)]);
   if (isGroup(a)) items.push(['Choose its activities', () => chooseActivities(id)], ['Choose its tasks', () => chooseTasks(id)]);
   items.push(['Add a note', () => openNote(null, { link: id })]);
@@ -1356,7 +1357,7 @@ function showDetailsSheet(id) {
       if (d === 'timer') toggleActivity(id);
       else if (d === 'edit') editNode(id);
       else if (d === 'finish') { const n = S.nodes.get(id); putNode({ ...n, finished: n.finished ? null : now() }); }
-      else if (d === 'addtask') editTask(null, { a: id }, back);
+      else if (d === 'addtask') { onCloseFn = null; closeSheet(); newTask({ a: id }); }
       else if (d === 'addnote') openNote(null, { link: id }, back);
       else if (d === 'note') openNote(x, null, back);
       else if (d === 'tick') tick(x);
@@ -1409,6 +1410,44 @@ function detailsHTML(id) {
     '<div class="btns"><button type="button" class="btn" data-x>Close</button></div>';
 }
 
+/* ---------- a new task opens its page (2.33) ----------
+   The task exists right away, with its planned start today; if you leave without writing anything, it isn't kept. */
+let freshTask = null; // { id, snap: how it was made, tab: made from the Tasks tab }
+const taskSnap = t => JSON.stringify([t.title, actsOf(t), parentsOf(t), t.ps, t.pst, t.pe, t.pet, !!t.timed, t.note, t.props, t.layout]);
+function newTask(preset, fromDb) {
+  if (!guard()) return;
+  const tab = ui.view === 'tasks', prev = freshTask, t = addTask({ title: '', timed: !!ui.qTimed, ...(preset || {}) });
+  if (prev) { pageFlush(); freshLeft(); }
+  ui.fresh = freshTask = { id: t.id, snap: taskSnap(S.tasks.get(t.id)), tab }; saveUINow(); // remembered, in case the app is closed on it
+  openItem(S.tasks.get(t.id), fromDb);
+  draw(); // now, so its title is there to type in (and the phone opens its keyboard)
+  const ti = $('pgTitle'); if (ti && pg.id === t.id) ti.focus();
+}
+function freshLeft(quiet) {
+  const f = freshTask; freshTask = null; if (ui.fresh) { delete ui.fresh; saveUI(); }
+  const t = f && S.tasks.get(f.id); if (!t) return;
+  const used = [...S.sessions.values(), ...runList()].some(r => r.k === t.id) || [...S.tasks.values(), ...S.done.values()].some(x => parentsOf(x).includes(t.id)) || [...S.notes.values()].some(n => parentIds(n).includes(t.id));
+  if (!used && taskSnap(t) === f.snap) { Store.delTask(t.id); if (!quiet) toast('Nothing was written, so the new task wasn’t kept.'); return; }
+  if (!f.tab || quiet) return;
+  // kept, but not in what the Tasks tab shows now: say so
+  const tree = tkTree(), M = tgModel(tgBy()), ks = M.keysOf(t), hid = tgLayout(M).filter(g => g.keys.some(x => ks.includes(x)));
+  if (treeCount(tree) && !tkPass(t, tree)) toast('Added. The filter hides it.', 'Clear the filter', () => setTkTree({}));
+  else if (hid.length && hid.every(g => g.hide)) toast('Added to “' + hid[0].title + '”, which is hidden.');
+}
+/* when each task was really started: its first time tracked, or that of a subtask */
+let firstMemo = null;
+function taskFirst() {
+  if (firstMemo && firstMemo.gen === dbGen) return firstMemo.m;
+  const m = new Map();
+  for (const r of [...S.sessions.values(), ...S.running.values()]) {
+    if (!r.k) continue; const q = [r.k], seen = new Set();
+    while (q.length) { const id = q.pop(); if (seen.has(id)) continue; seen.add(id); if (!(m.get(id) <= r.s)) m.set(id, r.s); const t = S.tasks.get(id) || S.done.get(id); if (t) q.push(...parentsOf(t).filter(isTaskId)); }
+  }
+  firstMemo = { gen: dbGen, m }; return m;
+}
+const startedLate = t => T.startedLate(t, taskFirst().get(t.id));
+const lateText = t => { const f = taskFirst().get(t.id), h = T.isHM(t.pst); return 'started late: ' + T.fmtWhen(T.dayKey(f), h ? T.fmtHM(f) : '') + ' instead of ' + T.fmtWhen(t.ps, t.pst); };
+
 /* ---------- dialogs: tasks ---------- */
 function editTask(id, preset, back) {
   if (!guard()) return;
@@ -1449,7 +1488,7 @@ function editTask(id, preset, back) {
         confirmSheet('Delete “' + k.title + '”?', (n ? 'Its ' + plural(n, 'subtask') + ' go with it. ' : '') + 'It goes to the Trash; time already tracked on it stays in your history. To mark it as done instead, tick it.',
           [{ label: 'Delete', cls: 'warn', fn: () => trashToast(deleteTask(k.id), '“' + k.title + '” moved to the Trash.') }], back);
       });
-      q('#kSub').addEventListener('click', () => { const v = read(); if (v.title) putTask({ ...k, ...v }); editTask(null, { parents: [k.id], parent: k.id, acts: v.acts, a: v.a, timed: v.timed }, back); });
+      q('#kSub').addEventListener('click', () => { const v = read(); if (v.title) putTask({ ...k, ...v }); onCloseFn = null; closeSheet(); newTask({ parents: [k.id], parent: k.id, acts: v.acts, a: v.a, timed: v.timed }); });
       q('#kCopy').addEventListener('click', () => { // keeps what you changed here, then copies
         const v = read(); if (v.title) putTask({ ...k, ...v });
         onCloseFn = null; closeSheet(); askCopyTask(k.id);
@@ -1520,12 +1559,19 @@ function planWire(sh, id, label, onChange) {
   show();
 }
 
-function taskRow(t, depth, tt, hasKids, noSel, p) {
+function taskRow(t, depth, tt, hasKids, noSel, p, partOf) {
   const run = runList().find(r => r.k === t.id);
-  const st = T.dueStatus(t, now());
+  const first = taskFirst().get(t.id), st = T.dueStatus(t, now(), first);
   const meta = [];
   const ta = actsOf(t).filter(x => S.nodes.has(x)); if (ta.length) meta.push(esc(ta.map(x => path(x).join(' › ')).join(' · ')));
-  if (t.ps) meta.push('starts ' + esc(T.fmtWhen(t.ps, t.pst)));
+  if (partOf) meta.push('part of “' + esc(partOf) + '”');
+  if (t.ps) { // when it starts; in red when that's late, like an overdue date
+    const w = esc(T.fmtWhen(t.ps, t.pst));
+    if (T.startedLate(t, first)) meta.push('<span class="late">' + esc(lateText(t)) + '</span>');
+    else if (first) meta.push('started ' + esc(T.fmtDate(T.dayKey(first))));
+    else if (t.ps >= todayStr()) meta.push('starts ' + w);
+    else meta.push(st === 'overdue' && !t.pe ? '<span class="late">not started, planned ' + w + '</span>' : 'planned start ' + w);
+  }
   if (t.pe) meta.push(st === 'overdue' ? '<span class="late">due ' + esc(T.fmtWhen(t.pe, t.pet)) + '</span>' : 'due ' + esc(T.fmtWhen(t.pe, t.pet)));
   const spent = (tt.get(t.id) || 0) + (run ? now() - run.s : 0);
   if (t.timed) meta.push('⏱ ' + (spent ? T.fmtDur(spent) : 'timed'));
@@ -2378,6 +2424,7 @@ function builtinProps(dbId) {
     P('$tparents', 'Parent task', 'tasks', x => parentsOf(x).filter(y => S.tasks.has(y) || S.done.has(y)), true),
     P('$ps', 'Planned start', 'date', x => x.ps ? x.ps + (x.pst ? 'T' + x.pst : '') : null, true),
     P('$pe', 'Due', 'date', x => x.pe ? x.pe + (x.pet ? 'T' + x.pet : '') : null, true),
+    P('$first', 'Started', 'date', x => { const f = taskFirst().get(x.id); return f ? T.dayKey(f) + 'T' + T.fmtHM(f) : null; }), P('$lates', 'Started late', 'check', x => startedLate(x)),
     P('$timed', 'Measure time', 'check', x => !!x.timed, true),
     P('$spent', 'Time spent', 'dur', x => dbc().spent.get(x.id) || 0),
     { ...P('$doneat', 'Completed time', 'completed', x => x.done || null), alias: ['done on'] },
@@ -3432,7 +3479,8 @@ function withinRange(v) {
 }
 const ruleSet = r => NOVAL.includes(r.op) || (Array.isArray(r.v) ? r.v.length > 0 : r.v !== '' && r.v != null);
 const listOfV = v => Array.isArray(v) ? v : v === '' || v == null ? [] : [v];
-function matches(x, f, dbId) {
+const upAll = (ids, p) => { const w = TV_PAR[p.id], s = new Set(), q = [...ids]; while (q.length) { const id = q.pop(); if (s.has(id) || !anyItem(id)) continue; s.add(id); q.push(...parentIds(anyItem(id))); } return [...s].filter(id => w === 1 || (w === 'n' ? S.nodes.has(id) : isTaskId(id))); };
+function matches(x, f, dbId, up) { // up: a parent stands for everything inside it
   const p = findProp(dbId, f.p); if (!p) return true;
   if (!ruleSet(f)) return true; // a rule still being written lets everything through
   const k = filterKind(p);
@@ -3462,7 +3510,7 @@ function matches(x, f, dbId) {
   }
   if (k === 'select') { const l = listOfV(fv); return f.op === 'is' ? l.includes(v) : !l.includes(v); }
   if (k === 'multi' || k === 'rel') {
-    const have = Array.isArray(v) ? v : [], l = listOfV(fv);
+    const have = !Array.isArray(v) ? [] : up && p.builtin && TV_PAR[p.id] ? upAll(v, p) : v, l = listOfV(fv);
     if (f.op === 'starts') { const s = pkNorm(fv); return have.some(id => pkNorm(itemName(anyItem(id))).includes(s)); }
     if (f.op === 'all') return l.every(id => have.includes(id));
     const any = l.some(id => have.includes(id));
@@ -3477,10 +3525,10 @@ function matches(x, f, dbId) {
   if (f.op === 'ends') return t.endsWith(s);
   return true;
 }
-function matchTree(x, tree, dbId) {
+function matchTree(x, tree, dbId, up) {
   const rules = tree.rules.filter(r => r.rules ? r.rules.length : ruleSet(r));
   if (!rules.length) return true;
-  const ok = r => r.rules ? matchTree(x, r, dbId) : matches(x, r, dbId);
+  const ok = r => r.rules ? matchTree(x, r, dbId, up) : matches(x, r, dbId, up);
   return tree.op === 'or' ? rules.some(ok) : rules.every(ok);
 }
 const treeCount = t => t.rules.reduce((n, r) => n + (r.rules ? treeCount(r) : ruleSet(r) ? 1 : 0), 0);
@@ -4434,7 +4482,7 @@ function dbAddNew(dbId) {
   if (dbId === 'db-category') editNode(null, { kind: 'group', nature: 'category' });
   else if (dbId === 'db-project') editNode(null, { kind: 'group', nature: 'project' });
   else if (dbId === 'db-activity') editNode(null, { kind: 'activity' });
-  else if (dbId === 'db-task') editTask(null);
+  else if (dbId === 'db-task') newTask({ props: presetFor(dbId, curView(dbId)).props }, true);
   else if (dbId === 'db-note') openNote(null);
   else { const v = curView(dbId), pre = presetFor(dbId, v); const e = newEntry(dbId, '', { props: pre.props, rel: pre.rel }); openItem(e, true); }
 }
@@ -5866,7 +5914,7 @@ $('dbv').addEventListener('dblclick', e => {
 const pg = { id: null, built: null, ed: null, body: null, saveT: 0, titleT: 0 };
 const pageItem = id => S.nodes.get(id) || S.tasks.get(id) || S.done.get(id) || S.entries.get(id) || null;
 const isTaskItem = x => !!x && (S.tasks.has(x.id) || S.done.has(x.id));
-const rawName = x => S.nodes.has(x.id) ? x.name : x.title;
+const rawName = x => S.nodes.has(x.id) ? x.name : isTaskItem(x) && x.title === 'Untitled task' ? '' : x.title;
 function openPage(id) {
   if (!pageItem(id)) return;
   if (ui.view === 'page' && pg.id === id) return;
@@ -6008,7 +6056,7 @@ function pageProps(x) {
   h += pgRow('Parent', pgChips(parentIds(x).filter(y => !ex.has(y)), itemLabel, 'rmparent', 'parent', 'No parent (a loose task)'));
   const pf = (id, label, d, t) => '<div class="dwt">' + dateBox('id="' + id + '" aria-label="' + label + '"', d, label === 'Due' ? 'due date' : label.toLowerCase()) + '<span class="dwtt"><button type="button" class="btn sm dwtb" id="' + id + 'T" data-hm="' + esc(d && T.isHM(t) ? t : '') + '"></button>' +
     '<button type="button" class="dwtx" id="' + id + 'X" aria-label="Remove the time" title="Remove the time">×</button></span></div>';
-  h += pgRow('Planned start', pf('pgPs', 'Planned start', x.ps, x.pst));
+  h += pgRow('Planned start', pf('pgPs', 'Planned start', x.ps, x.pst) + (startedLate(x) ? '<p class="pglate">' + esc(lateText(x).replace(/^s/, 'S')) + '</p>' : ''));
   h += pgRow('Due', pf('pgPe', 'Due', x.pe, x.pet) + (x.ps && x.pe && T.atHM(x.pe, x.pet, true) < T.atHM(x.ps, x.pst) ? '<p class="err" style="margin:4px 0 0">The due date is before the planned start.</p>' : ''));
   h += pgRow('Measure time', '<label class="chk pgtog"><input type="checkbox" data-pg="timed"' + (x.timed ? ' checked' : '') + '> Gives the task a timer</label>' +
     (x.timed && !done ? '<button type="button" class="btn sm ' + (run ? 'hot' : 'pri') + '" data-pg="ttimer">' + (run ? '■ Stop' : '▶ Start') + '</button>' : ''));
@@ -6264,7 +6312,7 @@ function taskMenu(id) {
   const open = S.tasks.has(id), items = [];
   if (open) items.push(['Mark as done', () => tick(id)]); else items.push(['Put back in open tasks', () => { untick(id); toast('Back in your open tasks.'); }]);
   if (open && t.timed) items.push([runList().some(r => r.k === id) ? 'Stop the timer' : 'Start the timer', () => toggleTaskTimer(id)]);
-  if (open) items.push(['Add a subtask', () => editTask(null, { parents: [id], parent: id, acts: actsOf(t), a: t.a, timed: t.timed })]);
+  if (open) items.push(['Add a subtask', () => newTask({ parents: [id], parent: id, acts: actsOf(t), a: t.a, timed: t.timed })]);
   if (open) items.push(['Make a copy', () => askCopyTask(id)]);
   if (open) items.push(['Edit in a window', () => editTask(id)]);
   items.push(['Delete', () => {
@@ -6380,7 +6428,7 @@ $('pg').addEventListener('change', e => {
     const ps = el.dataset.pg === 'ps' ? el.value : x.ps, pe = el.dataset.pg === 'pe' ? el.value : x.pe;
     if (ps && pe && pe < ps) { toast('The planned end is before the start.'); el.value = (el.dataset.pg === 'ps' ? x.ps : x.pe) || ''; dclSync(el); return; }
     pageSave({ ps, pe }); el.blur();
-  } else if (el.matches('[data-pg=timed]')) pageSave({ timed: el.checked });
+  } else if (el.matches('[data-pg=timed]')) { pageSave({ timed: el.checked }); if (freshTask && freshTask.id === x.id) { ui.qTimed = el.checked; saveUI(); } } // the next new task starts like this one
   else if (el.matches('#pgPs, #pgPe')) { pageDates(); el.blur(); }
 });
 $('pg').addEventListener('keydown', e => {
@@ -6815,19 +6863,208 @@ function drawToday() {
   $('today').innerHTML = '<p class="hint">' + (total ? T.fmtDur(total) + ' tracked so far today' : 'Nothing tracked yet today') + (doneToday ? ' · ' + plural(doneToday, 'task') + ' done' : '') + '.</p>' + list.map(r => sesHTML(r)).join('');
 }
 
+/* ---------- the groups of the Tasks tab, arranged your way (2.33) ----------
+   “Group by” cuts the tasks into parts: the parts of the date (overdue, today…), the categories, or the values of any
+   property. A group shows one part or several together. How you arrange them (together, order, names, hidden) is saved in the
+   settings and syncs, once for each “Group by”: S.settings.tg.sets[by] = [{ id, name, keys, hide }]. */
+const TG_DATE = [['overdue', 'Overdue'], ['today', 'Today'], ['doing', 'In progress'], ['tomorrow', 'Tomorrow'], ['week', 'Next 7 days'], ['later', 'Later'], ['none', 'No date']];
+const TG_OWN = { date: 'Date', top: 'Top group', category: 'Category', project: 'Project', none: 'Nothing' };
+const tgProps = () => allProps('db-task').filter(p => !['button', 'title'].includes(p.type) && p.id !== '$done' && p.id !== '$doneat');
+const tgBy = () => { const b = ui.tBy || 'date'; return TG_OWN[b] || tgProps().some(p => p.id === b) ? b : 'date'; };
+function tgDateKey(t) {
+  const st = T.dueStatus(t, now(), taskFirst().get(t.id)); if (st !== 'later') return st;
+  const ms = T.dateMs(t.pe && T.dayKey(T.dateMs(t.pe)) === t.pe ? t.pe : t.ps), d0 = T.dayStart(now());
+  return ms < T.addDays(d0, 2) ? 'tomorrow' : ms < T.addDays(d0, 8) ? 'week' : 'later';
+}
+// the parts for one “Group by”: { id, keysOf(task), list: [{ k, name, hex }] in their natural order }
+function tgModel(by) {
+  const open = [...S.tasks.values()], hexOf = id => S.nodes.has(id) ? T.safeColor(S.nodes.get(id).color) : '';
+  if (by === 'none') return { by, id: 'none', keysOf: () => ['all'], list: [{ k: 'all', name: 'All tasks' }] };
+  if (by === 'date') return { by, id: 'date', keysOf: t => [tgDateKey(t)], list: TG_DATE.map(([k, name]) => ({ k, name })) };
+  const G = tvGraph(), found = new Map(); let keysOf, label, hex, id = by, rank = null, kind = '';
+  if (by === 'top' || by === 'category' || by === 'project') {
+    const kind1 = by === 'category' ? isCat : by === 'project' ? isProject : null;
+    keysOf = t => { // up through its parents only: the nearest category or project, or the top one
+      const out = new Set(), seen = new Set(), q = [...parentIds(t)];
+      while (q.length) {
+        const id = q.pop(), x = anyItem(id); if (seen.has(id) || !x) continue; seen.add(id);
+        const node = S.nodes.has(id), ps = parentIds(x).filter(p => anyItem(p));
+        if (node && (kind1 ? kind1(x) : !ps.some(p => S.nodes.has(p)))) out.add(id); else q.push(...ps);
+      }
+      return out.size ? [...out] : [''];
+    };
+    label = k => k ? nodeName(k) : by === 'top' ? 'No parent' : 'No ' + by; hex = hexOf;
+  } else {
+    const p = findProp('db-task', by), sub = (ui.tSub || {})[by] || '';
+    const X = tvAxis(G, { db: 'db-task', p }, sub || (['date', 'created', 'edited', 'completed'].includes(p.type) ? 'rel' : '')); kind = X.kind;
+    if (sub) id = by + '~' + sub;
+    keysOf = p.builtin && TV_PAR[p.id] ? t => dbGroupKeys(t, p, 'db-task', { p: p.id }) : t => tvKeysOf(G, X, t);
+    label = (k, t) => tvLabel(X, k, t); hex = k => k ? tvHex(X, k) || hexOf(k) : '';
+    const add = k => { if (!found.has(k)) found.set(k, { k, name: label(k), hex: hex(k) || '' }); };
+    if (OPT_TYPES.includes(p.type)) { sortedOpts(p).forEach(o => add(o.id)); add(''); rank = new Map([...found.keys()].map((k, i) => [k, i])); }
+    if (p.type === 'check') { add('1'); add('0'); rank = new Map([['1', 0], ['0', 1]]); }
+  }
+  for (const t of open) for (const k of keysOf(t)) if (!found.has(k)) found.set(k, { k, name: label(k, t), hex: hex(k) || '' });
+  const val = x => x.k === '' ? null : rank ? rank.get(x.k) ?? 1e6 : /^[#=]/.test(x.k) && Number.isFinite(+x.k.slice(1)) ? +x.k.slice(1) : kind === 'date' ? x.k : x.name.toLowerCase();
+  const list = [...found.values()].sort((a, b) => { const x = val(a), y = val(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true }); });
+  return { by, id, keysOf, list };
+}
+const tgSets = () => (S.settings.tg && S.settings.tg.sets) || {};
+const tgAnd = l => l.length < 2 ? l.join('') : l.length > 3 ? l.slice(0, 2).join(', ') + ' and ' + (l.length - 2) + ' more' : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
+// the groups as they stand: yours, then any part that isn't in one of them yet
+function tgLayout(M) {
+  const saved = tgSets()[M.id], part = new Map(M.list.map(x => [x.k, x])), used = new Set();
+  let gs = saved ? saved.map(g => ({ ...g, keys: [...g.keys] })) : M.by === 'date' ? [{ id: 'overdue', name: '', keys: ['overdue'] }, { id: 'today', name: '', keys: ['today'] }, { id: 'doing', name: '', keys: ['doing'] }, { id: 'later', name: 'Coming up', keys: ['tomorrow', 'week', 'later'] }, { id: 'none', name: '', keys: ['none'] }] : [];
+  for (const g of gs) { g.keys = g.keys.filter(k => !used.has(k)); for (const k of g.keys) used.add(k); }
+  const rest = M.list.filter(x => !used.has(x.k)).map(x => ({ id: 'k:' + x.k, name: '', keys: [x.k] }));
+  if (saved && rest.length) { const l = gs[gs.length - 1], at = l && l.keys.length === 1 && (l.keys[0] === '' || l.keys[0] === 'none') ? gs.length - 1 : gs.length; gs.splice(at, 0, ...rest); } else gs = gs.concat(rest);
+  for (const g of gs) { g.parts = g.keys.map(k => part.get(k)).filter(Boolean); g.title = g.name || tgAnd(g.parts.map(p => p.name)) || 'Group'; }
+  return gs;
+}
+function tgPut(id, gs) { // gs null: the usual groups again
+  const sets = { ...tgSets() }; if (gs) sets[id] = gs.filter(g => g.keys.length).map(g => ({ id: g.id, name: g.name || '', keys: g.keys, ...(g.hide ? { hide: true } : {}) })); else delete sets[id];
+  Store.setSettings({ tg: { sets } });
+}
+// change the arrangement; fn gets the groups and returns them (or changes them in place)
+function tgEdit(fn, msg) {
+  if (!guard()) return;
+  const M = tgModel(tgBy()), was = tgSets()[M.id] || null, gs = tgLayout(M), out = fn(gs, M) || gs;
+  tgPut(M.id, out); render();
+  if (msg) toast(msg, 'Undo', () => { tgPut(M.id, was); render(); });
+}
+function tgTogether(gs, id, others) { // the others join id, at its place
+  const g = gs.find(x => x.id === id), more = gs.filter(x => others.includes(x.id)); if (!g || !more.length) return gs;
+  const all = [g, ...more], order = gs.filter(x => all.includes(x));
+  g.name = all.some(x => x.name) ? tgAnd(order.map(x => x.title)) : ''; g.keys = order.flatMap(x => x.keys); g.hide = false;
+  return gs.filter(x => !others.includes(x.id));
+}
+function tgApart(gs, id) {
+  const i = gs.findIndex(x => x.id === id); if (i < 0) return gs;
+  gs.splice(i, 1, ...gs[i].keys.map(k => ({ id: 'k:' + k, name: '', keys: [k] }))); return gs;
+}
+const tgSwap = (gs, i, j) => { if (i >= 0 && j >= 0 && i < gs.length && j < gs.length) [gs[i], gs[j]] = [gs[j], gs[i]]; return gs; };
+// choose one or several from a list
+function tgPick(title, hint, items, done, onDone, back) {
+  const sel = new Set();
+  openSheet('<h3 id="sheetTitle">' + esc(title) + '</h3><p class="hint">' + esc(hint) + '</p><div class="menu tgpick">' + items.map(x => '<button type="button" data-v="' + esc(x.v) + '" aria-pressed="false"><span class="box"></span>' + (x.hex ? '<i class="sw" style="background:' + x.hex + '"></i>' : '') + '<span>' + esc(x.name) + '</span><small>' + (x.n || '') + '</small></button>').join('') +
+    '</div><div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="tgOk" disabled>' + esc(done) + '</button></div>', sh => {
+    sh.querySelector('.tgpick').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; const v = b.dataset.v; if (sel.has(v)) sel.delete(v); else sel.add(v); b.setAttribute('aria-pressed', String(sel.has(v))); sh.querySelector('#tgOk').disabled = !sel.size; });
+    sh.querySelector('#tgOk').addEventListener('click', () => { onCloseFn = null; closeSheet(); onDone([...sel]); if (back) back(); });
+  }, { onClose: back ? (replaced => { if (!replaced) back(); }) : null });
+}
+const tgCounts = M => { const n = new Map(); for (const t of S.tasks.values()) if (!parentsOf(t).some(p => S.tasks.has(p))) for (const k of new Set(M.keysOf(t))) n.set(k, (n.get(k) || 0) + 1); return n; };
+const tgTotal = (g, n) => g.keys.reduce((s, k) => s + (n.get(k) || 0), 0);
+function tgMergeSheet(id) {
+  const M = tgModel(tgBy()), gs = tgLayout(M), g = gs.find(x => x.id === id), n = tgCounts(M); if (!g) return;
+  tgPick('Put “' + g.title + '” together with…', 'Choose one or several groups. They become one group, and you can take it apart again.', gs.filter(x => x.id !== id && x.parts.length).map(x => ({ v: x.id, name: x.title, hex: x.parts.length === 1 ? x.parts[0].hex : '', n: tgTotal(x, n) || '' })), 'Put together',
+    l => tgEdit(cur => tgTogether(cur, id, l), 'Now one group.'));
+}
+function tgRename(id) {
+  const g = tgLayout(tgModel(tgBy())).find(x => x.id === id); if (!g) return;
+  openSheet('<h3 id="sheetTitle">Rename the group</h3><form novalidate><label class="f">Name<input type="text" id="tgName" maxlength="80" enterkeyhint="done"></label><p class="hint">Leave it empty for the usual name.</p>' +
+    '<div class="btns"><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
+    const i = sh.querySelector('#tgName'); i.value = g.name; i.placeholder = tgAnd(g.parts.map(p => p.name)); i.focus();
+    sh.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const v = i.value.trim(); closeSheet(); tgEdit(gs => { gs.find(x => x.id === id).name = v; }); });
+  });
+}
+function tgMenu(id) {
+  const gs = tgLayout(tgModel(tgBy())), shown = [...document.querySelectorAll('#tlist [data-tg]')].map(x => x.dataset.tg), i = shown.indexOf(id), g = gs.find(x => x.id === id); if (!g) return;
+  const at = x => gs.findIndex(y => y.id === x), items = [];
+  if (gs.length > 1) items.push(['Put together with another group…', () => tgMergeSheet(id)]);
+  if (g.parts.length > 1) items.push(['Take it apart', () => tgEdit(l => tgApart(l, id), '“' + g.title + '” is in ' + g.parts.length + ' groups now.')]);
+  items.push(['Rename…', () => tgRename(id)]);
+  // up and down go past the group you see there, whatever empty groups are in between
+  const move = j => tgEdit(l => { const a = l.findIndex(x => x.id === id), b = l.findIndex(x => x.id === shown[j]), [x] = l.splice(a, 1); l.splice(b, 0, x); });
+  if (i > 0) items.push(['Move up', () => move(i - 1)]);
+  if (i >= 0 && i < shown.length - 1) items.push(['Move down', () => move(i + 1)]);
+  items.push(['Hide this group', () => tgEdit(l => { l[at(id)].hide = true; }, '“' + g.title + '” is hidden.')]);
+  items.push(['Arrange all the groups…', () => tgArrange()]);
+  menuSheet(g.title, items);
+}
+const tgByOptions = bare => { const o = (k, n, f) => tvOpt(k, n, bare ? '' : f || 'Group by: ' + n); return Object.entries(TG_OWN).filter(([k]) => k !== 'none').map(([k, n]) => o(k, n)).join('') + o('none', 'Nothing, one list', 'Not grouped') +
+  tvGrp('Properties of your tasks', tgProps().map(p => o(p.id, p.name)).join('')); };
+const setTgBy = v => { ui.tBy = v; saveUI(); render(); };
+// everything about the groups in one window; it applies as you change it
+function tgArrange() {
+  if (!guard()) return;
+  openSheet('<h3 id="sheetTitle">Arrange the groups</h3><div class="tgtop"><label class="f">Group by<select id="taBy" aria-label="Group by"></select></label><label class="f" id="taSubF">In steps of<select id="taSub" aria-label="In steps of"></select></label></div>' +
+    '<p class="hint" id="taHint"></p><div id="taList"></div><div class="btns"><button type="button" class="btn left" id="taReset">Back to the usual groups</button><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
+    const q = x => sh.querySelector(x);
+    const draw = () => {
+      const by = tgBy(), M = tgModel(by), gs = tgLayout(M).filter(g => g.parts.length), n = tgCounts(M), p = findProp('db-task', by);
+      tvFill('taBy', by, tgByOptions(true));
+      const X = p ? tvAxis(tvGraph(), { db: 'db-task', p }, '') : {}, subs = X.kind === 'date' ? [['', 'Today, past 7 days…'], ['day', 'Days'], ['week', 'Weeks'], ['month', 'Months'], ['year', 'Years']] : X.kind === 'num' ? (X.dur ? [['', 'Automatic'], ...[1, 2, 5, 10].map(h => [String(h), h + 'h'])] : [['', 'Automatic'], ['each', 'Each value'], ...[1, 5, 10, 25, 50, 100].map(h => [String(h), String(h)])]) : null;
+      q('#taSubF').hidden = !subs; if (subs) tvFill('taSub', (ui.tSub || {})[by] || '', subs.map(([v, l]) => tvOpt(v, l)).join(''));
+      q('#taHint').textContent = by === 'none' ? 'All your tasks are in one list.' : 'Use “+ Add” to put several together in one group. They stay this way on all your devices.';
+      q('#taReset').hidden = !tgSets()[M.id];
+      q('#taList').innerHTML = by === 'none' ? '' : gs.map((g, i) => '<div class="tga' + (g.hide ? ' off' : '') + '" data-g="' + esc(g.id) + '"><div class="tgah"><span class="tgmv"><button type="button" data-ta="up"' + (i ? '' : ' disabled') + ' aria-label="Move “' + esc(g.title) + '” up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button><button type="button" data-ta="down"' + (i < gs.length - 1 ? '' : ' disabled') + ' aria-label="Move “' + esc(g.title) + '” down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></span>' +
+        '<input type="text" data-taname maxlength="80" enterkeyhint="done" value="' + esc(g.name) + '" placeholder="' + esc(tgAnd(g.parts.map(x => x.name))) + '" aria-label="Name of the group"><small>' + (tgTotal(g, n) || '') + '</small><button type="button" class="btn sm" data-ta="hide">' + (g.hide ? 'Show' : 'Hide') + '</button></div>' +
+        '<div class="tgac">' + g.parts.map(x => '<span class="rchip"><span>' + (x.hex ? '<i class="sw" style="background:' + x.hex + '"></i>' : '') + esc(x.name) + '</span>' + (g.parts.length > 1 ? '<button type="button" data-ta="out" data-key="' + esc(x.k) + '" aria-label="Take “' + esc(x.name) + '” out">×</button>' : '') + '</span>').join('') + (gs.length > 1 ? '<button type="button" class="btn sm" data-ta="add">+ Add</button>' : '') + '</div></div>').join('');
+    };
+    q('#taBy').addEventListener('change', e => { setTgBy(e.target.value); draw(); });
+    q('#taSub').addEventListener('change', e => { ui.tSub = { ...(ui.tSub || {}), [tgBy()]: e.target.value }; saveUI(); render(); draw(); });
+    q('#taReset').addEventListener('click', () => { const M = tgModel(tgBy()), was = tgSets()[M.id]; tgPut(M.id, null); render(); draw(); toast('Back to the usual groups.', 'Undo', () => { tgPut(M.id, was); render(); if (sh.isConnected && q('#taList')) draw(); }); });
+    q('#taList').addEventListener('change', e => { if (e.target.dataset.taname == null) return; const id = e.target.closest('[data-g]').dataset.g, v = e.target.value.trim(); tgEdit(gs => { gs.find(x => x.id === id).name = v; }); draw(); });
+    q('#taList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.taname != null) { e.preventDefault(); e.target.blur(); } });
+    q('#taList').addEventListener('click', e => {
+      const b = e.target.closest('[data-ta]'); if (!b) return; const id = b.closest('[data-g]').dataset.g, w = b.dataset.ta;
+      if (w === 'add') {
+        const M = tgModel(tgBy()), gs = tgLayout(M), n = tgCounts(M), g = gs.find(x => x.id === id);
+        tgPick('Add to “' + g.title + '”', 'Each one leaves the group it is in now.', gs.filter(x => x.id !== id).flatMap(x => x.parts.map(p => ({ v: p.k, name: p.name, hex: p.hex, n: n.get(p.k) || '' }))), 'Add', l => tgEdit(cur => {
+          const me = cur.find(x => x.id === id); for (const x of cur) if (x !== me) x.keys = x.keys.filter(k => !l.includes(k)); me.keys.push(...l);
+          me.keys = [...M.list.map(x => x.k).filter(k => me.keys.includes(k)), ...me.keys.filter(k => !M.list.some(x => x.k === k))]; return cur.filter(x => x.keys.length);
+        }), tgArrange);
+        return;
+      }
+      tgEdit((gs, M) => {
+        const i = gs.findIndex(x => x.id === id), seen = gs.map((x, k) => x.parts.length ? k : -1).filter(k => k >= 0), at = seen.indexOf(i);
+        if (w === 'up') return tgSwap(gs, i, seen[at - 1] ?? -1);
+        if (w === 'down') return tgSwap(gs, i, seen[at + 1] ?? -1);
+        if (w === 'hide') gs[i].hide = !gs[i].hide;
+        if (w === 'out') { const k = b.dataset.key; gs[i].keys = gs[i].keys.filter(x => x !== k); if (gs[i].keys.length === 1) gs[i].name = ''; gs.splice(i + 1, 0, { id: 'k:' + k + (gs.some(x => x.id === 'k:' + k) ? '~' : ''), name: '', keys: [k] }); }
+      });
+      draw(); const f = q('[data-g="' + CSS.escape(id) + '"] [data-ta="' + w + '"]:not(:disabled)'); if (f) f.focus({ preventScroll: true });
+    });
+    draw();
+  }, { noFocus: true });
+}
+
+/* ---------- a filter on any property, for the Tasks tab (2.33): the same rules as in the databases ---------- */
+const tkTree = () => T.filterTree(ui.tTree || {});
+const setTkTree = t => { ui.tTree = T.filterTree(t); saveUI(); render(); };
+// here a parent also stands for everything inside it: “Parent contains Art” finds the tasks of the activities in Art
+const tkPass = (t, tree) => matchTree(t, tree, 'db-task', true);
+function drawTkFilter(tree) {
+  const n = treeCount(tree), b = $('tfBtn').querySelector('.nb'); b.hidden = !n; b.textContent = n || '';
+  const simple = tree.op === 'and' && tree.rules.every(r => !r.rules);
+  const h = !n ? '' : (simple ? tree.rules.map((f, i) => ruleSet(f) && findProp('db-task', f.p) ? '<span class="rchip f"><button type="button" data-tkf="edit">' + esc(ruleText('db-task', f)) + '</button><button type="button" data-tkf="' + i + '" aria-label="Remove this rule">×</button></span>' : '').join('')
+    : '<span class="rchip f"><button type="button" data-tkf="edit">' + plural(n, 'rule') + ' (' + (tree.op === 'or' ? 'any' : 'all') + ')</button><button type="button" data-tkf="all" aria-label="Remove the filter">×</button></span>');
+  if ($('tRules')._h !== h) { $('tRules').innerHTML = h; $('tRules')._h = h; }
+}
+function tkFilterSheet() {
+  if (!guard()) return;
+  const tree = JSON.parse(JSON.stringify(tkTree())), first = tgProps().find(p => !p.builtin) || findProp('db-task', '$pe');
+  if (!tree.rules.length) tree.rules.push({ p: first.id, op: OPS[filterKind(first)][0][0], v: '' });
+  openSheet('<h3 id="sheetTitle">Filter the tasks</h3><p class="hint">Only the tasks that match are shown. Join the rules with “and” or “or”. A parent also counts for everything inside it.</p><div id="fEd" class="fed"></div><p class="hint" id="fN" role="status"></p>' +
+    '<div class="btns"><button type="button" class="btn left" id="fClear">Clear all</button><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="fSave">Apply</button></div>', sh => {
+    const count = () => { const t = T.filterTree(tree); sh.querySelector('#fN').textContent = treeCount(t) ? 'Matches ' + [...S.tasks.values()].filter(x => tkPass(x, t)).length + ' of ' + plural(S.tasks.size, 'open task') + '.' : ''; };
+    filterEditor(sh.querySelector('#fEd'), 'db-task', tree, count); count();
+    sh.addEventListener('click', e => { const b = e.target.closest('#fClear,#fSave'); if (!b) return; closeSheet(); setTkTree(b.id === 'fClear' ? {} : tree); });
+  });
+}
 // the filter of the Tasks tab: a chip for each top group (one tap), and “Choose…” opens the folders to pick anything inside
-function drawTFilter() {
+function drawTFilter(fit) { // fit: the ids that pass the filter on properties, or null
   const box = $('tFilter'), cur = S.nodes.has(ui.tFilter) ? ui.tFilter : '', kids = kidsMap();
   const roots = (kids.get('') || []).filter(n => !n.arch && !(isProject(n) && n.finished));
   const tk = taskKids();
   const count = id => { // the open tasks the filter shows: those that belong there, with their subtasks
     const ids = new Set([id, ...T.descendants(id, kids)]), got = new Set();
     for (const t of S.tasks.values()) if (actsOf(t).some(a => ids.has(a))) { got.add(t.id); for (const d of T.descendants(t.id, tk)) if (S.tasks.has(d)) got.add(d); }
-    return got.size;
+    return fit ? [...got].filter(x => fit.has(x)).length : got.size;
   };
   const chip = (id, label, icon, n, x) => '<button type="button" class="tfc' + (id === cur ? ' on' : '') + '" data-tf="' + esc(id) + '" aria-pressed="' + (id === cur) + '"' + (x ? ' title="Show all tasks again"' : '') + '>' + (icon || '') +
     '<span class="tfn">' + esc(label) + '</span>' + (n != null ? '<span class="tfk">' + n + '</span>' : '') + (x ? '<span class="tfx" aria-hidden="true">×</span>' : '') + '</button>';
-  let h = chip('', 'All tasks', '', S.tasks.size);
+  let h = chip('', 'All tasks', '', fit ? fit.size : S.tasks.size);
   if (cur && !roots.some(r => r.id === cur)) h += chip(cur, path(cur).join(' › '), ico(S.nodes.get(cur), true), count(cur), true);
   h += roots.map(r => [r, count(r.id)]).filter(([r, n]) => n || r.id === cur).map(([r, n]) => chip(r.id, r.name, ico(r, true), n)).join(''); // groups with no open task stay in “Choose…”
   h += '<button type="button" class="tfc tfmore" data-tf="@pick"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span class="tfn">Choose…</span></button>';
@@ -6838,32 +7075,36 @@ function drawTFilter() {
   }
 }
 function drawTasks() {
-  setOptions($('qAct'), nodeOptions(ui.qAct, { top: 'No parent' }), S.nodes.has(ui.qAct) ? ui.qAct : '');
-  $('qTimed').checked = !!ui.qTimed;
-  drawTFilter();
+  const tree = tkTree(), fit = treeCount(tree) ? new Set([...S.tasks.values()].filter(t => tkPass(t, tree)).map(t => t.id)) : null;
+  drawTFilter(fit); drawTkFilter(tree); tvFill('tgBy', tgBy(), tgByOptions()); $('tgArr').hidden = tgBy() === 'none';
   $('showDone').checked = !!ui.showDone;
   const filterIds = ui.tFilter && S.nodes.has(ui.tFilter) ? new Set([ui.tFilter, ...T.descendants(ui.tFilter, kidsMap())]) : null;
-  const pass = t => !filterIds || actsOf(t).some(x => filterIds.has(x));
+  const pass = t => (!filterIds || actsOf(t).some(x => filterIds.has(x))) && (!fit || !S.done.has(t.id) || tkPass(t, tree));
   // with a filter: the tasks that belong there, with their subtasks (a subtask whose parent is left out shows on its own)
   let open = [...S.tasks.values()];
   if (filterIds) { const tk = taskKids(), keep = new Set(); for (const t of open) if (pass(t)) { keep.add(t.id); for (const d of T.descendants(t.id, tk)) keep.add(d); } open = open.filter(t => keep.has(t.id)); }
+  if (fit) open = open.filter(t => fit.has(t.id)); // each task on its own: a subtask shows only when it matches
   const ids = new Set(open.map(t => t.id));
   const kids = new Map();
   for (const [p, l] of T.childrenMap(open)) kids.set(p, l.filter(t => ids.has(t.id)));
-  if (filterIds) { const top = kids.get('') || []; for (const t of open) if (!top.includes(t) && !parentsOf(t).some(p => ids.has(p))) top.push(t); kids.set('', top); }
+  if (filterIds || fit) { const top = kids.get('') || []; for (const t of open) if (!top.includes(t) && !parentsOf(t).some(p => ids.has(p))) top.push(t); kids.set('', top); }
   const tt = taskTime();
   const n = now();
-  const sections = { overdue: [], today: [], later: [], none: [] };
-  for (const t of kids.get('') || []) sections[T.dueStatus(t, n)].push(t);
-  // inside each section the tasks keep the order you give them (drag them, or Alt+↑/↓)
-  const rows = (t, d, p) => { const ch = kids.get(t.id) || []; return taskRow(t, d, tt, ch.length > 0, false, p) + (ch.length && !ui.tclosed[t.id] ? ch.map(c => rows(c, d + 1, t.id)).join('') : ''); };
-  const names = { overdue: 'Overdue', today: 'Today', later: 'Coming up', none: 'No date' };
-  let html = '';
-  for (const k of ['overdue', 'today', 'later', 'none']) {
-    if (!sections[k].length) continue;
-    html += '<div class="sec' + (k === 'overdue' ? ' over' : '') + '">' + names[k] + ' <span>' + sections[k].length + '</span></div>' + sections[k].map(t => rows(t, 0, '')).join('');
+  // inside each group the tasks keep the order you give them (drag them, or Alt+↑/↓)
+  const part = t => { const p = parentsOf(t).map(x => S.tasks.get(x)).filter(Boolean); return p.length ? p.map(x => x.title).join(', ') : ''; }; // its parent task is left out of the list
+  const rows = (t, d, p) => { const ch = kids.get(t.id) || []; return taskRow(t, d, tt, ch.length > 0, false, p, d ? '' : part(t)) + (ch.length && !ui.tclosed[t.id] ? ch.map(c => rows(c, d + 1, t.id)).join('') : ''); };
+  const M = tgModel(tgBy()), tops = (kids.get('') || []).map(t => [t, M.keysOf(t)]);
+  let html = '', nh = 0, th = 0;
+  for (const g of tgLayout(M)) {
+    const list = tops.filter(([, ks]) => ks.some(k => g.keys.includes(k))).map(x => x[0]); if (!list.length) continue;
+    if (g.hide) { nh++; th += list.length; continue; }
+    const shut = !!(ui.tgc || {})[M.id + '/' + g.id], id = esc(g.id), hex = g.parts.length === 1 && g.parts[0].hex;
+    if (M.by !== 'none') html += '<div class="sec tgs' + (M.by === 'date' && g.keys.every(k => k === 'overdue') ? ' over' : '') + '" data-tg="' + id + '"><button type="button" class="tgt" data-tgt="' + id + '" aria-expanded="' + !shut + '">' + chevSVG + (hex ? '<i class="sw" style="background:' + hex + '"></i>' : '') + '<b>' + esc(g.title) + '</b> <span>' + list.length + '</span></button>' +
+      '<button type="button" class="tgm" data-tgm="' + id + '" aria-label="Arrange the group “' + esc(g.title) + '”">' + dotsSVG + '</button></div>';
+    if (!shut) html += list.map(t => rows(t, 0, '')).join('');
   }
-  $('tlist').innerHTML = html || '<p class="empty">' + (!S.ready ? 'Loading…' : filterIds ? 'No open tasks here.' : 'No open tasks. Add one above, written however you like.') + '</p>';
+  if (nh) html += '<button type="button" class="btn sm tghid" data-tghid>' + plural(nh, 'group') + ' hidden, with ' + plural(th, 'task') + '</button>';
+  $('tlist').innerHTML = html || '<p class="empty">' + (!S.ready ? 'Loading…' : fit ? 'No open task matches the filter. <button type="button" class="btn sm" data-tgclear>Clear the filter</button>' : filterIds ? 'No open tasks here.' : 'No open tasks. Tap “New task” to add one.') + '</p>';
   if (ui.showDone) {
     const done = [...S.done.values()].filter(pass).sort((a, b) => b.done - a.done);
     $('tdone').innerHTML = '<div class="sec">Finished <span>' + done.length + '</span></div>' + (done.length ? done.slice(0, ui.doneN).map(t =>
@@ -7652,9 +7893,10 @@ let tvMemo = null;
 function tvGraph() {
   if (tvMemo && tvMemo.gen === dbGen) return tvMemo;
   const rel = new Map(), notes = new Map(), direct = new Set(), add = (m, a, b) => { const l = m.get(a); if (l) l.add(b); else m.set(a, new Set([b])); };
+  const edge = (a, b, via) => { const l = rel.get(a); if (l) l.push([b, via]); else rel.set(a, [[b, via]]); };
   for (const db of tvDbIds()) for (const p of customProps(db)) if (p.type === 'relation') {
     direct.add(db + '>' + p.target); direct.add(p.target + '>' + db);
-    if (p.own !== false) for (const x of dbItems(db)) for (const id of relIds(x, p)) { add(rel, x.id, id); add(rel, id, x.id); }
+    if (p.own !== false) for (const x of dbItems(db)) for (const id of relIds(x, p)) { edge(x.id, id, db + '|' + p.id); edge(id, x.id, db + '|' + p.id); }
   }
   for (const o of S.notes.values()) for (const id of parentIds(o)) add(notes, id, o.id);
   return (tvMemo = { gen: dbGen, rel, notes, direct, kids: childMap(), links: new Map(), vals: new Map() });
@@ -7667,18 +7909,18 @@ function tvLink(G, ids, A, down, roll) {
   const isA = id => A === '@nodes' ? S.nodes.has(id) : dbIdOf(anyItem(id)) === A;
   out = [];
   const direct = down && ids.length === 1 && G.direct.has(dbIdOf(anyItem(ids[0])) + '>' + A);
-  let level = ids.filter(anyItem).map(id => [id, 0]); const seen = new Set(level.map(l => l[0]));
+  let level = ids.filter(anyItem).map(id => [id, 0, '']); /* [item, relations crossed, the last one] */ const seen = new Set(level.map(l => l[0]));
   for (let depth = 0; level.length && depth < (direct ? 2 : 9); depth++) {
     out = level.filter(l => isA(l[0])).map(l => l[0]);
     if (out.length) {
       if (roll && (depth || !down)) { const got = new Set(out), q = level.map(l => l[0]), sn = new Set(q); while (q.length) for (const p of parentIds(anyItem(q.pop()))) if (!sn.has(p) && anyItem(p)) { sn.add(p); q.push(p); if (isA(p)) got.add(p); } out = [...got]; }
       break;
     }
-    const next = [], push = (id, h) => { if (!seen.has(id) && anyItem(id)) { seen.add(id); next.push([id, h]); } };
-    for (const [id, h] of level) {
-      for (const p of parentIds(anyItem(id))) push(p, h);
-      if (h < 2) for (const r of G.rel.get(id) || []) push(r, h + 1);
-      if (A === 'db-note') for (const n of G.notes.get(id) || []) push(n, h);
+    const next = [], push = (id, h, via) => { if (!seen.has(id) && anyItem(id)) { seen.add(id); next.push([id, h, via]); } };
+    for (const [id, h, last] of level) {
+      for (const p of parentIds(anyItem(id))) push(p, h, last);
+      if (h < 2) for (const [r, via] of G.rel.get(id) || []) if (via !== last) push(r, h + 1, via); // never back through the same property: that leads to a neighbour
+      if (A === 'db-note') for (const n of G.notes.get(id) || []) push(n, h, last);
     }
     level = next;
   }
@@ -7688,7 +7930,7 @@ function tvLink(G, ids, A, down, roll) {
       const [id, h] = q.pop();
       if (isA(id)) { out.push(id); continue; }
       for (const c of G.kids.get(id) || []) if (!seen2.has(c)) { seen2.add(c); q.push([c, h]); }
-      if (h < 1) for (const r of G.rel.get(id) || []) if (!seen2.has(r)) { seen2.add(r); q.push([r, h + 1]); }
+      if (h < 1) for (const [r] of G.rel.get(id) || []) if (!seen2.has(r)) { seen2.add(r); q.push([r, h + 1]); }
     }
   }
   G.links.set(mk, out); return out;
@@ -8353,16 +8595,10 @@ $('addNode').addEventListener('click', () => { if (guard()) editNode(null, { kin
 $('showArch').addEventListener('change', e => { ui.arch = e.target.checked; saveUI(); render(); });
 $('showFin').addEventListener('change', e => { ui.fin = e.target.checked; saveUI(); render(); });
 
-$('qadd').addEventListener('submit', e => {
-  e.preventDefault();
-  if (!guard()) return;
-  const title = $('qTitle').value.trim();
-  if (!title) { $('qTitle').focus(); return; }
-  addTask({ title, a: $('qAct').value || null, timed: $('qTimed').checked });
-  $('qTitle').value = ''; $('qTitle').focus();
+$('tkNew').addEventListener('click', () => { // its parent and values come from what the tab shows
+  const at = S.nodes.has(ui.tFilter) ? { a: ui.tFilter } : {};
+  newTask({ ...at, props: presetFor('db-task', { filter: tkTree(), group: null }).props });
 });
-$('qAct').addEventListener('change', e => { ui.qAct = e.target.value; saveUI(); });
-$('qTimed').addEventListener('change', e => { ui.qTimed = e.target.checked; saveUI(); });
 $('tFilter').addEventListener('click', e => {
   const b = e.target.closest('[data-tf]'); if (!b) return;
   const set = id => { ui.tFilter = id; saveUI(); render(); };
@@ -8385,6 +8621,17 @@ const taskClicks = e => {
   else if (d === 'moredone') { ui.doneN += 40; render(); }
 };
 $('tlist').addEventListener('click', taskClicks);
+$('tlist').addEventListener('click', e => {
+  const t = e.target.closest('[data-tgt]'), m = e.target.closest('[data-tgm]');
+  if (t) { const id = t.dataset.tgt, k = tgModel(tgBy()).id + '/' + id; ui.tgc = { ...(ui.tgc || {}) }; if (ui.tgc[k]) delete ui.tgc[k]; else ui.tgc[k] = true; saveUI(); render(); const b = $('tlist').querySelector('[data-tgt="' + CSS.escape(id) + '"]'); if (b) b.focus({ preventScroll: true }); }
+  else if (m) tgMenu(m.dataset.tgm);
+  else if (e.target.closest('[data-tghid]')) tgArrange();
+  else if (e.target.closest('[data-tgclear]')) setTkTree({});
+});
+$('tgBy').addEventListener('change', e => setTgBy(e.target.value));
+$('tgArr').addEventListener('click', () => tgArrange());
+$('tfBtn').addEventListener('click', () => tkFilterSheet());
+$('tRules').addEventListener('click', e => { const b = e.target.closest('[data-tkf]'); if (!b) return; const w = b.dataset.tkf, t = tkTree(); if (w === 'edit') tkFilterSheet(); else setTkTree(w === 'all' ? {} : { op: t.op, rules: t.rules.filter((x, i) => i !== +w) }); });
 $('tdone').addEventListener('click', taskClicks);
 
 $('nq').addEventListener('input', e => { ui.nq = e.target.value; render(); });
@@ -8644,6 +8891,7 @@ const VIEWS = ['groups', 'track', 'tasks', 'history', 'notes', 'dbs', 'totals', 
 let routed = false;
 function route() {
   const h = location.hash.slice(1), start = look().start;
+  if (freshTask && h !== 'page/' + freshTask.id) { pageFlush(); freshLeft(); } // leaving a task just made
   if (h.startsWith('db/')) { // one database, as a table
     const id = decodeURIComponent(h.slice(3));
     const fromPeek = document.body.classList.contains('peek') && dbState.id === id;
@@ -8859,36 +9107,196 @@ function applyScene(L) {
   if (L.bg === 'scene') document.documentElement.style.setProperty('--lkblur', (sc && sc.pic && scenePics.get(sc.pic) ? sc.blur || 0 : 0) + 'px');
 }
 // a colour picker: colour, shade and strength sliders, and a hex box
-function colourPicker(box, hex, onChange, extra) {
+function colourPicker(box, hex, onChange, extra, fine) {
   box.innerHTML = '<label class="lrange"><span>Colour</span><input type="range" class="lhue" min="0" max="359" step="1"><output></output></label>' +
-    '<label class="lrange"><span>Shade</span><input type="range" class="lshade" min="4" max="97" step="1"><output></output></label>' +
+    '<label class="lrange"><span>Shade</span><input type="range" class="lshade" ' + (fine ? 'min="0" max="100" step="0.5"' : 'min="4" max="97" step="1"') + '><output></output></label>' +
     '<label class="lrange"><span>Strength</span><input type="range" class="lsat" min="0" max="100" step="1"><output></output></label>' +
     '<label class="lhex"><i></i><span>Hex</span><input type="text" class="hexin" maxlength="7" spellcheck="false" autocomplete="off" enterkeyhint="done"></label>' + (extra || '');
   const [hu, sd, st] = ['.lhue', '.lshade', '.lsat'].map(x => box.querySelector(x)), hx = box.querySelector('.hexin');
-  let cur = T.safeColor(hex);
+  let cur = T.safeColor(hex), H = 0, Sa = 0, Li = 0;
+  // white, black and grey have no hue of their own: the sliders keep the last one
+  const read = first => { const [h, s, l] = hexHSL(cur); if (first || s > 0) H = h; if (first || (l > 0.004 && l < 0.996)) Sa = s; Li = l; };
+  read(true);
   const show = () => {
-    const [h, s, l] = hexHSL(cur);
+    const h = H, s = Sa, l = Li;
     const put = (r, v, t) => { if (document.activeElement !== r) r.value = v; r.nextElementSibling.textContent = t; };
-    put(hu, Math.round(h), Math.round(h) + '°'); put(sd, Math.round(l * 100), Math.round(l * 100) + '%'); put(st, Math.round(s * 100), Math.round(s * 100) + '%');
+    put(hu, Math.round(h), Math.round(h) + '°'); put(sd, Math.round(l * 200) / 2, Math.round(l * 100) + '%'); put(st, Math.round(s * 100), Math.round(s * 100) + '%');
     sd.style.setProperty('--sd0', hslHex(h, s, 0.1)); sd.style.setProperty('--sd1', hslHex(h, s, 0.5)); sd.style.setProperty('--sd2', hslHex(h, s, 0.95));
     st.style.setProperty('--st0', hslHex(h, 0, l)); st.style.setProperty('--st1', hslHex(h, 1, l));
     if (document.activeElement !== hx) hx.value = cur;
     box.querySelector('.lhex i').style.background = cur;
   };
   box.addEventListener('input', e => {
-    if (e.target === hx) { const m = /^#?([0-9a-f]{6})$/i.exec(hx.value.trim()); if (!m) return; cur = '#' + m[1].toLowerCase(); }
-    else if ([hu, sd, st].includes(e.target)) cur = hslHex(+hu.value, +st.value / 100, +sd.value / 100);
+    if (e.target === hx) { const m = /^#?([0-9a-f]{6})$/i.exec(hx.value.trim()); if (!m) return; cur = '#' + m[1].toLowerCase(); read(); }
+    else if ([hu, sd, st].includes(e.target)) { if (e.target === hu) H = +hu.value; else if (e.target === st) Sa = +st.value / 100; else Li = +sd.value / 100; cur = hslHex(H, Sa, Li); }
     else return;
     show(); onChange(cur);
   });
   show();
-  return { set(h) { cur = T.safeColor(h); show(); } };
+  return { set(h) { cur = T.safeColor(h); read(); show(); } };
 }
-// edit a scene, or make a new one (id null: a copy of the scene shown now, to start from)
-function editScene(id) {
+/* ---------- your own panel colours (2.32) ----------
+   Every set of panel colours can be edited or deleted, and you can add your own. A set has its own colours for the light and
+   the dark mode; the parts left empty are worked out from the others. They sync (kind "themes"), like the scenes. */
+const THEME_PARTS = [['bg', 'Page', 'Behind your lists, pages and windows'], ['side', 'Menu', 'The sidebar on a computer, the top bar on a phone'],
+  ['ink', 'Text', 'Names and titles'], ['mut', 'Quiet text', 'Dates, hints and labels'], ['sink', 'Menu text', 'The names of the tabs'],
+  ['soft', 'Boxes', 'Highlighted rows and small boxes'], ['field', 'Fields', 'Where you type or choose'], ['line', 'Lines', 'Borders and separators']];
+const THEME_AUTO = ['mut', 'sink', 'soft', 'field', 'line'];
+const THEME_BUILTIN = THEMES.map(([id, name, bg, side, ink], i) => { const at = n => ({ bg: bg.split(',')[n], side: side.split(',')[n], ink: ink.split(',')[n] }); return { id, name, order: i, light: at(0), dark: at(1), builtin: true }; });
+function themeList() {
+  const out = [];
+  for (const b of THEME_BUILTIN) { const o = S.themes.get(b.id); if (o && o.hidden) continue; out.push(o ? { ...o, order: b.order, builtin: true, edited: true } : b); }
+  for (const t of S.themes.values()) if (!t.hidden && !THEME_BUILTIN.some(b => b.id === t.id)) out.push({ ...t, edited: true });
+  return out.sort((a, b) => a.order - b.order);
+}
+// the colours a scene or this device asks for; a deleted built-in set still works for the scenes that use it
+function themeGet(id) {
+  const o = S.themes.get(id); if (o && !o.hidden) return { ...o, edited: true };
+  const c = ui.look && ui.look.themeC; if (!S.ready && c && c.id === id && c.light && c.dark) return { ...c, edited: true }; // while the app starts
+  const b = THEME_BUILTIN.find(x => x.id === id); if (b) return b;
+  const d = S.themes.get('default'); return d && !d.hidden ? { ...d, edited: true } : THEME_BUILTIN[0];
+}
+const lookDark = L => L.mode === 'dark' || L.mode === 'black' || (L.mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+const contrastHex = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// the same colour, lighter or darker until it can be read on another one
+function readableOn(hex, on, want) {
+  if (contrastHex(hex, on) >= want) return hex;
+  const [h, s] = hexHSL(hex), up = contrastHex('#ffffff', on) > contrastHex('#000000', on); let [, , l] = hexHSL(hex), c = hex;
+  for (let i = 0; i < 100 && contrastHex(c, on) < want; i++) { l = Math.min(1, Math.max(0, l + (up ? 0.02 : -0.02))); c = hslHex(h, Math.min(s, 0.6), l); if (l === 0 || l === 1) break; }
+  return c;
+}
+// every colour of a set, with the automatic ones worked out
+function themeSet(t, dark) {
+  const c = dark ? t.dark : t.light, dk = lum(c.bg) < 0.2;
+  const sink = c.sink || (contrastHex(c.ink, c.side) >= 4.5 ? c.ink : readableOn(c.ink, c.side, 9)), plain = k => mixHex(c.ink, c.bg, k);
+  // the automatic ones always go with the text: when the menu's tint would hide it, they come from the page instead
+  const good = (x, k) => contrastHex(c.ink, x) >= Math.min(4.5, contrastHex(c.ink, c.bg) * 0.8) ? x : plain(k);
+  return { bg: c.bg, side: c.side, ink: c.ink, sink, mut: c.mut || plain(0.65), soft: c.soft || good(dk ? mixHex(c.side, c.ink, 0.97) : mixHex(c.side, c.bg, 0.7), 0.07),
+    field: c.field || good(dk ? mixHex('#ffffff', c.bg, 0.04) : mixHex('#ffffff', c.bg, 0.75), 0.05), line: c.line || plain(0.15),
+    smut: mixHex(sink, c.side, 0.7), lineA: c.line || rgbaHex(c.ink, 0.14), dk };
+}
+// the colours of one mode from those of the other: the same tints, dark instead of light or light instead of dark
+function themeFlip(c, toDark) {
+  const tone = (hex, l) => { const [h, s, l0] = hexHSL(hex), chroma = s * (1 - Math.abs(2 * l0 - 1)); return hslHex(h, Math.min(0.75, chroma * 1.25 / Math.max(0.04, 1 - Math.abs(2 * l - 1))), l); };
+  const lb = hexHSL(c.bg)[2], ls = hexHSL(c.side)[2], lim = (v, a, b) => Math.min(b, Math.max(a, v));
+  const bg = toDark ? tone(c.bg, lim(0.09 + (1 - lb) * 0.35, 0.05, 0.24)) : tone(c.bg, lim(0.985 - (lb - 0.09) * 0.7, 0.75, 0.99));
+  const side = toDark ? tone(c.side, lim(0.115 + (1 - ls) * 0.35, 0.05, 0.3)) : tone(c.side, lim(0.95 - (ls - 0.12) * 0.7, 0.62, 0.98));
+  const [h, s] = hexHSL(c.ink), ink = readableOn(hslHex(h, Math.min(s, 0.35), toDark ? 0.91 : 0.17), bg, 7);
+  return { bg, side, ink };
+}
+// a whole set from one colour; deep 0–100: from a hint of it to a lot of it
+function themeFrom(hex, deep) {
+  const [h, s0] = hexHSL(hex), k = deep / 100, s = Math.min(0.95, s0), page = l => { let c = hslHex(h, s, l); while (contrastHex('#000000', c) < 9 && l < 0.98) c = hslHex(h, s, l += 0.02); return c; }, bg = page(0.985 - 0.29 * k), side = hslHex(h, s, 0.95 - 0.38 * k);
+  const light = { bg, side, ink: readableOn(hslHex(h, Math.min(0.35, s), 0.16), bg, 7) }; return { light, dark: themeFlip(light, true) };
+}
+const PEN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l1-4.2L15.8 5a1.8 1.8 0 0 1 2.5 0l.7.7a1.8 1.8 0 0 1 0 2.5L8.7 18.5z"/><path d="M13.8 7l3.2 3.2"/></svg>';
+// the tiles to choose from, in the Appearance window (attr "lk") and in the scene editor (attr "set")
+function themeCards(attr, dark, cur) {
+  return themeList().map(t => { const c = themeSet(t, dark); return '<div class="ltm"><button type="button" class="lt" data-' + attr + '="theme" data-v="' + esc(t.id) + '" aria-pressed="' + (t.id === cur) + '" style="--pbg:' + c.bg + ';--pside:' + c.side + ';--pink:' + c.ink + '"><span class="pv"><i></i><b></b></span><span class="ltn">' + esc(t.name) + '</span></button>' +
+    '<button type="button" class="lscedit" data-tedit="' + esc(t.id) + '" aria-label="Edit the colours of “' + esc(t.name) + '”" title="Edit">' + PEN_SVG + '</button></div>'; }).join('') +
+    '<button type="button" class="lt ltnew" data-tnew><span class="pv">+</span><span class="ltn">New colours</span></button>';
+}
+let themeDraft = null; // the set being edited, shown on the app behind while you edit it
+/* edit a set, or make a new one (id null: starts from the set in use). from: { scene, d } when it was opened from the scene editor */
+function editTheme(id, from) {
+  const src = themeGet(id || (from ? from.d.theme : look().theme)), old = id ? src : null, copy = c => { const o = {}; for (const [k] of THEME_PARTS) o[k] = c[k] || ''; return o; };
+  const d = { name: old ? old.name : 'My colours', light: copy(src.light), dark: copy(src.dark) }, was = JSON.stringify(d);
+  let tab = (from ? from.d.mode === 'dark' : lookDark(look())) ? 'dark' : 'light', pick = null, seed = { c: T.safeColor(from ? from.d.accent : look().accent), deep: 35 };
+  const back = () => { if (from) editScene(from.scene, from.d, true); else openLook('colour'); };
+  openSheet('<h3 id="sheetTitle">' + (old ? 'Edit the panel colours' : 'New panel colours') + '</h3>' +
+    '<div class="teprev" id="teP"></div><p class="hint teph">Tap a part of the picture above, or a line below, to change its colour. The app behind changes too.</p>' +
+    '<label class="f">Name<input type="text" id="teName" maxlength="40" enterkeyhint="done" value="' + esc(d.name) + '"></label>' +
+    '<div class="lk"><button type="button" class="btn teseed" id="teSeed" aria-expanded="false"><i></i> Make them all from one colour</button><div class="lcol" id="teSeedPick" hidden></div></div>' +
+    '<div class="lk"><span class="lkl">Colours for</span><div class="lseg" role="group"><button type="button" data-ttab="light">Light mode</button><button type="button" data-ttab="dark">Dark mode</button></div>' +
+      (!from && look().mode === 'black' ? '<p class="hint" style="margin-top:8px">Your mode is Black, which keeps its own black panels. Choose Light, Dark or Auto to use these colours.</p>' : '') + '</div>' +
+    '<div class="teparts" id="teParts"></div><div class="lcol tepick" id="tePick" hidden></div>' +
+    '<div class="tewarn" id="teWarn" role="status" hidden></div>' +
+    '<button type="button" class="btn" id="teMatch"></button>' +
+    '<div class="btns sebtns">' + (old ? '<button type="button" class="btn warn left" id="teDel">Delete</button>' + (old.builtin && old.edited || THEME_BUILTIN.some(b => b.id === id) && old.edited ? '<button type="button" class="btn" id="teOrig">Back to the original</button>' : '') + '<button type="button" class="btn" id="teCopy">Save as new colours</button>' : '') +
+      '<button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="teSave">Save</button></div>', sh => {
+    const q = x => sh.querySelector(x), box = q('#tePick'), seedBox = q('#teSeedPick');
+    const problems = () => { const c = themeSet(d, tab === 'dark'), out = [];
+      if (contrastHex(c.ink, c.bg) < 4.5) out.push(['ink', 'the text on the page']); if (contrastHex(c.sink, c.side) < 4.5) out.push(['sink', 'the text of the menu']); if (contrastHex(c.mut, c.bg) < 3) out.push(['mut', 'the quiet text']); if (contrastHex(c.ink, c.soft) < 3) out.push(['soft', 'the text in boxes']); if (contrastHex(c.ink, c.field) < 3) out.push(['field', 'the text in fields']); return out; };
+    const live = () => {
+      themeDraft = { ...d, tab }; if (from) sceneDraft = { ...from.d }; applyLook();
+      const c = themeSet(d, tab === 'dark'), P = q('#teP');
+      for (const k of ['bg', 'side', 'ink', 'sink', 'mut', 'smut', 'soft', 'field', 'line']) P.style.setProperty('--p' + k, c[k]);
+      for (const b of sh.querySelectorAll('#teParts [data-part]')) { const k = b.dataset.part; b.querySelector('i').style.background = c[k]; b.querySelector('em').textContent = d[tab][k] || 'Automatic'; }
+      const w = problems(), el = q('#teWarn'); el.hidden = !w.length;
+      const h = w.length ? '<span>Hard to read: ' + w.map(x => x[1]).join(', ') + '.</span><button type="button" class="btn sm" id="teFix">Make it readable</button>' : ''; if (el._h !== h) { el.innerHTML = h; el._h = h; }
+    };
+    const draw = () => {
+      if (box.parentNode !== sh) sh.insertBefore(box, q('#teWarn')); // out of the list before it is drawn again
+      q('#teParts').innerHTML = THEME_PARTS.map(([k, name, what]) => '<button type="button" class="tepart" data-part="' + k + '" aria-expanded="' + (pick === k) + '"><i></i><span><b>' + name + '</b><small>' + what + '</small></span><em></em></button>').join('');
+      if (pick) q('#teParts [data-part="' + pick + '"]').after(box); box.hidden = !pick;
+      for (const b of sh.querySelectorAll('[data-ttab]')) b.setAttribute('aria-pressed', String(b.dataset.ttab === tab));
+      q('#teMatch').textContent = tab === 'light' ? 'Make the dark mode colours match these' : 'Make the light mode colours match these';
+      q('#teSeed i').style.background = seed.c;
+      live();
+    };
+    const openPart = (k, keep) => {
+      pick = pick === k && !keep ? null : k; draw(); if (!pick) return;
+      const auto = THEME_AUTO.includes(k), had = !!d[tab][k];
+      colourPicker(box, themeSet(d, tab === 'dark')[k], c => { d[tab][k] = c; const a = box.querySelector('#teAuto'); if (a) a.hidden = false; live(); },
+        auto ? '<div class="lpacts"><button type="button" class="btn sm" id="teAuto"' + (had ? '' : ' hidden') + '>Back to automatic</button></div>' : '', true);
+    };
+    const reseed = () => { const t = themeFrom(seed.c, seed.deep); d.light = copy(t.light); d.dark = copy(t.dark); q('#teSeed i').style.background = seed.c; if (pick) { pick = null; draw(); } else live(); };
+    q('#teP').innerHTML = '<div class="tes" data-part="side"><span data-part="sink"><u></u>Tasks</span><span data-part="sink" class="q"><u></u>Notes</span><span data-part="sink" class="q"><u></u>Totals</span></div>' +
+      '<div class="tem" data-part="bg"><b data-part="ink">Your page</b><small data-part="mut">Today, 14:00</small><div class="teb" data-part="soft"><span data-part="ink">A box</span></div><div class="tel" data-part="line"></div><div class="tef"><span data-part="field">A field</span><strong>Button</strong></div></div>';
+    lookSync = () => { if (q('#teP') && q('#teP').isConnected) live(); else lookSync = null; };
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('button,[data-part]'); if (!b) return;
+      if (b.dataset.part) { const inPrev = b.closest('#teP'); openPart(b.dataset.part, !!inPrev); if (inPrev) q('#teParts [data-part="' + b.dataset.part + '"]').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      else if (b.dataset.ttab) { tab = b.dataset.ttab; const p = pick; if (p) openPart(p, true); else draw(); }
+      else if (b.id === 'teAuto') { d[tab][pick] = ''; openPart(pick, true); }
+      else if (b.id === 'teSeed') {
+        const open = seedBox.hidden; seedBox.hidden = !open; b.setAttribute('aria-expanded', String(open)); if (!open) return;
+        colourPicker(seedBox, seed.c, c => { seed.c = c; reseed(); }, '<label class="lrange"><span>Depth</span><input type="range" id="teDeep" min="0" max="100" step="1" value="' + seed.deep + '"><output id="teDeepO">' + seed.deep + '%</output></label><p class="hint" style="margin:0">It replaces the colours below, for both modes. Depth goes from a hint of the colour to a lot of it.</p>');
+        if (JSON.stringify({ ...d, name: '' }) === JSON.stringify({ ...JSON.parse(was), name: '' })) reseed(); // nothing of yours to lose yet
+      }
+      else if (b.id === 'teMatch') { const o = tab === 'light' ? 'dark' : 'light'; d[o] = copy(themeFlip(d[tab], o === 'dark')); live(); toast('Done. Tap “' + (o === 'dark' ? 'Dark' : 'Light') + ' mode” to see them.'); }
+      else if (b.id === 'teFix') {
+        for (const [k] of problems()) { const c = themeSet(d, tab === 'dark'); d[tab][k] = k === 'soft' || k === 'field' ? '' : readableOn(c[k], k === 'sink' ? c.side : c.bg, k === 'mut' ? 4.5 : 7); }
+        if (pick) openPart(pick, true); else live();
+      }
+      else if (b.id === 'teSave' || b.id === 'teCopy') {
+        d.name = q('#teName').value.trim() || 'My colours';
+        const asNew = !old || b.id === 'teCopy', nid = asNew ? T.uid('thm') : id;
+        const menu = JSON.parse(was); if (look().side === 'tint' && ['light', 'dark'].some(m => menu[m].side !== d[m].side || menu[m].sink !== d[m].sink)) ui.look = { ...look(), side: 'plain' }; // your menu colour instead of the accent's tint
+        if (asNew || JSON.stringify(d) !== was) Store.putTheme({ id: nid, name: asNew && old && d.name === old.name ? d.name + ' (copy)' : d.name, order: asNew ? Math.max(THEME_BUILTIN.length - 1, ...[...S.themes.values()].map(t => t.order)) + 1 : old.order, light: d.light, dark: d.dark });
+        themeDraft = null; lookSync = null;
+        if (from) from.d.theme = nid; else setLooks({ theme: nid });
+        back(); toast((asNew ? 'Panel colours added.' : 'Panel colours saved.') + (from ? ' Save the scene to use them in it.' : ''));
+      }
+      else if (b.id === 'teOrig') { const o = S.themes.get(id); Store.delTheme(id); themeDraft = null; back(); toast('Back to the original colours.', 'Undo', () => { if (o) Store.putTheme(o); }); }
+      else if (b.id === 'teDel') deleteTheme(id, from);
+    });
+    sh.addEventListener('input', e => { if (e.target.id === 'teDeep') { seed.deep = +e.target.value; q('#teDeepO').textContent = seed.deep + '%'; reseed(); } });
+    q('#teName').addEventListener('input', e => { d.name = e.target.value; });
+    q('#teName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+    draw();
+  }, { cls: 'lookm', noFocus: true, onClose: replaced => { themeDraft = null; sceneDraft = null; lookSync = null; applyLook(); if (!replaced) setTimeout(back, 0); } });
+}
+function deleteTheme(id, from) {
+  const t = themeGet(id), back = () => { if (from) editScene(from.scene, from.d, true); else openLook('colour'); };
+  if (themeList().length < 2) { toast('Keep at least one set of panel colours.'); return; }
+  const used = sceneList().filter(s => s.theme === id && !THEME_BUILTIN.some(b => b.id === id));
+  confirmSheet('Delete “' + t.name + '”?', 'It’s deleted on all your devices. You can undo it right after.' + (used.length ? ' ' + (used.length === 1 ? 'The scene “' + used[0].name + '” uses it and gets' : used.length + ' scenes use it and get') + ' the Default panel colours instead.' : ''), [{ label: 'Delete', cls: 'warn', fn: () => {
+    const was = S.themes.get(id) || null, inUse = look().theme === id, inScene = from && from.d.theme === id;
+    if (THEME_BUILTIN.some(b => b.id === id)) Store.putTheme({ id, name: t.name, order: t.order, hidden: true }); else Store.delTheme(id);
+    const next = (themeList().find(x => x.id === 'default') || themeList()[0]).id;
+    if (inUse && !from) setLooks({ theme: next }); if (inScene) from.d.theme = next;
+    themeDraft = null; applyLook(); setTimeout(back, 0);
+    toast('“' + t.name + '” deleted.', 'Undo', () => { if (was) Store.putTheme(was); else Store.delTheme(id); if (inUse && !from) setLooks({ theme: id }); if (inScene) from.d.theme = id; if (lookSync) setTimeout(() => lookSync && lookSync(), 30); });
+  } }], () => editTheme(id, from));
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyLook(); if (lookSync) lookSync(); });
+
+// edit a scene, or make a new one (id null: a copy of the scene shown now, to start from); resume: back from the panel colours, with what was changed
+function editScene(id, resume, atThemes) {
   const old = id ? sceneById(id) : null;
   const base = old || sceneById(look().scene) || sceneList()[0] || SCENE_BUILTIN[0];
-  const d = JSON.parse(JSON.stringify({ name: old ? old.name : 'My scene', mode: base.mode, accent: base.accent, theme: base.theme, dir: base.dir, stops: base.stops, fx: base.fx || [],
+  const d = resume || JSON.parse(JSON.stringify({ name: old ? old.name : 'My scene', mode: base.mode, accent: base.accent, theme: base.theme, dir: base.dir, stops: base.stops, fx: base.fx || [],
     pic: base.pic || '', blur: base.blur || 0, tint: base.tint || 0, px: base.px ?? 50, py: base.py ?? 50, picSw: base.picSw || [] }));
   let pick = null; // what the colour picker is changing: { k: 'stop', i } | { k: 'acc' }
   sceneDraft = { ...d }; applyLook();
@@ -8907,8 +9315,7 @@ function editScene(id) {
     '<div class="sefxn hint" id="seFxNote"></div>' +
     '<div class="lk"><span class="lkl">Text</span>' + seg('mode', [['light', 'Dark text, for a light scene'], ['dark', 'Light text, for a dark scene']]) + '</div>' +
     '<div class="lk"><span class="lkl">Accent colour</span><div class="lsw" id="seAcc"></div><div class="lcol" id="seAccPick" hidden></div></div>' +
-    '<div class="lk"><span class="lkl">Panel colours</span><div class="lthemes sethemes">' + THEMES.map(([v, name, bg, side, ink]) =>
-      '<button type="button" data-set="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div></div>' +
+    '<div class="lk"><span class="lkl">Panel colours</span><div class="lthemes sethemes" id="seThemes"></div><p class="hint" style="margin-top:8px">Tap ✎ to change every colour of a set, or make your own.</p></div>' +
     '<div class="btns sebtns">' + (old ? '<button type="button" class="btn warn left" id="seDel">Delete</button><button type="button" class="btn" id="seCopy">Save as a new scene</button>' : '') +
       '<button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="seSave">Save</button></div>', sh => {
     const q = x => sh.querySelector(x);
@@ -8938,6 +9345,7 @@ function editScene(id) {
       const accs = [...new Set([...(has ? d.picSw : []), ...fromStops, ...ACCENTS.map(a => a[0])])].slice(0, 16);
       q('#seAcc').innerHTML = accs.map(c => '<button type="button" data-set="accent" data-v="' + c + '" style="background:' + c + ';--c:' + c + '" aria-label="' + c + '" title="' + c + '"></button>').join('') +
         '<button type="button" class="lcust" id="seAccC" aria-expanded="' + (!!pick && pick.k === 'acc') + '" aria-label="Your own colour" title="Your own colour"></button>';
+      const th = themeCards('set', d.mode === 'dark', d.theme), tb = q('#seThemes'); if (tb._h !== th) { tb.innerHTML = th; tb._h = th; }
       for (const b of sh.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', String(String(d[b.dataset.set]).toLowerCase() === b.dataset.v.toLowerCase()));
       for (const [k, el] of Object.entries(picker)) el.hidden = !pick || pick.k !== k;
       live();
@@ -8958,7 +9366,9 @@ function editScene(id) {
       draw();
     };
     sh.addEventListener('click', e => {
-      const b = e.target.closest('[data-stop],[data-stopadd],[data-set],#seAccC,[data-sm],[data-srm],#sePick,#seNoPic,#seFxDrop,#seSave,#seCopy,#seDel'); if (!b) return;
+      const b = e.target.closest('[data-stop],[data-stopadd],[data-set],#seAccC,[data-sm],[data-srm],#sePick,#seNoPic,#seFxDrop,#seSave,#seCopy,#seDel,[data-tedit],[data-tnew]'); if (!b) return;
+      if (b.dataset.tedit) { d.name = q('#seName').value; editTheme(b.dataset.tedit, { scene: id, d }); return; }
+      if (b.dataset.tnew != null) { d.name = q('#seName').value; editTheme(null, { scene: id, d }); return; }
       if (b.dataset.stop != null) { const i = +b.dataset.stop; if (pick && pick.k === 'stop' && pick.i === i) { pick = null; draw(); } else openPick({ k: 'stop', i }); }
       else if (b.dataset.stopadd != null) { d.stops.push(shadeHex(d.stops[d.stops.length - 1], hexHSL(d.stops[d.stops.length - 1])[2] > 0.5 ? -0.12 : 0.12)); openPick({ k: 'stop', i: d.stops.length - 1 }); }
       else if (b.dataset.sm != null) { const i = pick.i, j = i + +b.dataset.sm; [d.stops[i], d.stops[j]] = [d.stops[j], d.stops[i]]; openPick({ k: 'stop', i: j }); }
@@ -9006,6 +9416,7 @@ function editScene(id) {
     q('#seName').addEventListener('input', e => { d.name = e.target.value; live(); });
     q('#seName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
     draw();
+    if (atThemes) requestAnimationFrame(() => { const x = q('#seThemes'); if (x) x.scrollIntoView({ block: 'center' }); });
   }, { cls: 'lookm', noFocus: true, onClose: replaced => { sceneDraft = null; lookSync = null; applyLook(); if (!replaced) setTimeout(() => openLook('scene'), 0); } });
 }
 function deleteScene(id, fromEditor) {
@@ -9022,10 +9433,21 @@ function deleteScene(id, fromEditor) {
 
 function applyLook() {
   const L0 = look(), d = document.documentElement;
-  const L = sceneDraft ? { ...L0, bg: 'scene', mode: sceneDraft.mode, accent: sceneDraft.accent, theme: sceneDraft.theme } : L0;
+  const L = sceneDraft ? { ...L0, bg: 'scene', mode: sceneDraft.mode, accent: sceneDraft.accent, theme: sceneDraft.theme } : { ...L0 };
+  if (themeDraft) { L.mode = themeDraft.tab; L.side = 'plain'; }
   const bg = L.bg === 'pic' && !lookPicURL && lookPicLoaded ? 'none' : L.bg === 'scene' && S.ready && !sceneDraft && !sceneList().length ? 'none' : L.bg;
   // "data-lk-…" so these never clash with buttons inside the app that carry data-mode and the like
   for (const k of ['mode', 'theme', 'font', 'size', 'density', 'icons', 'width', 'nav', 'pnav', 'scene', 'side']) { d.removeAttribute('data-' + k); d.setAttribute('data-lk-' + k, L[k]); }
+  // panel colours of your own: every part is set here; an untouched built-in set comes from the stylesheet
+  const th = themeDraft || themeGet(L.theme), own = !!(themeDraft || th.edited) && L.mode !== 'black';
+  d.setAttribute('data-lk-theme', own ? 'own' : th.id && THEME_BUILTIN.some(b => b.id === th.id) ? th.id : 'default');
+  const tc = own ? themeSet(th, lookDark(L)) : null, tint = L.side === 'tint';
+  for (const k of ['bg', 'side', 'ink', 'mut', 'soft', 'field', 'lineA', 'sink', 'smut']) { const v = tc && (tint && k === 'sink' ? tc.ink : tint && k === 'smut' ? tc.mut : tc[k]); if (v) d.style.setProperty('--t' + k, v); else d.style.removeProperty('--t' + k); }
+  d.style.colorScheme = tc ? (tc.dk ? 'dark' : 'light') : ''; if (tc) d.style.setProperty('--tscheme', tint ? (tc.dk ? 'dark' : 'light') : lum(tc.side) < 0.2 ? 'dark' : 'light'); else d.style.removeProperty('--tscheme');
+  if (S.ready && !themeDraft) { // remembered on this device, so the app opens in these colours right away
+    const keep = L0.theme && S.themes.get(L0.theme), c = keep && !keep.hidden ? { id: keep.id, light: keep.light, dark: keep.dark } : null;
+    if (JSON.stringify(c) !== JSON.stringify((ui.look && ui.look.themeC) || null)) { ui.look = { ...(ui.look || {}), themeC: c }; saveUI(); }
+  }
   d.setAttribute('data-lk-bg', bg);
   d.style.setProperty('--accent', T.safeColor(L.accent));
   d.style.setProperty('--lkblur', (L.bg === 'pic' ? L.blur : 0) + 'px');
@@ -9078,9 +9500,8 @@ function openLook(start) {
     '<div class="lk"><span class="lkl">Mode</span>' + seg('mode', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['black', 'Black']]) + '</div>' +
     '<div class="lk"><span class="lkl">Theme</span>' +
       '<div class="lseg lbgseg" role="tablist"><button type="button" role="tab" data-pane="colour">Colour</button><button type="button" role="tab" data-pane="scene">Scene</button><button type="button" role="tab" data-pane="pic">My picture</button></div>' +
-      '<div class="lpane" data-p="colour"><div class="lthemes">' + THEMES.map(([v, name, bg, side, ink]) =>
-        '<button type="button" data-lk="theme" data-v="' + v + '" style="--pbg:light-dark(' + bg + ');--pside:light-dark(' + side + ');--pink:light-dark(' + ink + ')"><span class="pv"><i></i><b></b></span><span>' + name + '</span></button>').join('') + '</div>' +
-        '<p class="hint" style="margin-top:8px">A plain background in these colours. A scene or your own picture uses them for the panels on top.</p></div>' +
+      '<div class="lpane" data-p="colour"><div class="lthemes" id="lkThemes"></div>' +
+        '<p class="hint" style="margin-top:8px">A plain background in these colours. A scene or your own picture uses them for the panels on top. Tap ✎ to change every colour of a set, or make your own. They sync between your devices.</p></div>' +
       '<div class="lpane" data-p="scene"><div class="lscenes" id="lkScenes"></div>' +
         '<p class="hint" style="margin-top:8px">Picking a scene also picks the mode, accent and panel colours that suit it. Tap ✎ to change a scene’s name, colours or picture, or to delete it. Your scenes sync between your devices.</p>' +
         '</div>' +
@@ -9121,7 +9542,7 @@ function openLook(start) {
     '<div class="btns"><button type="button" class="btn left" id="lkReset">Back to the default look</button><button type="button" class="btn pri" data-x>Done</button></div>', sh => {
     const q = x => sh.querySelector(x);
     const sync = () => {
-      const L = look();
+      const L = look(), th = themeCards('lk', lookDark(L), L.theme), tb = q('#lkThemes'); if (tb._h !== th) { tb.innerHTML = th; tb._h = th; }
       for (const b of sh.querySelectorAll('[data-lk]')) b.setAttribute('aria-pressed', String(String(L[b.dataset.lk]).toLowerCase() === b.dataset.v.toLowerCase()));
       for (const b of sh.querySelectorAll('[data-pane]')) { b.setAttribute('aria-selected', String(b.dataset.pane === pane)); b.setAttribute('aria-pressed', String(b.dataset.pane === pane)); }
       for (const p of sh.querySelectorAll('.lpane')) p.hidden = p.dataset.p !== pane;
@@ -9178,9 +9599,11 @@ function openLook(start) {
         else setLook('cards', on);
         sync(); return;
       }
-      const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
+      const b = e.target.closest('[data-lk],[data-pane],[data-scene],[data-sedit],[data-snew],[data-tedit],[data-tnew],#lkCust,#lkPick,#lkPick2,#lkUse,#lkDrop'); if (!b) return;
       if (b.dataset.sedit) { editScene(b.dataset.sedit); return; }
       if (b.dataset.snew != null) { editScene(null); return; }
+      if (b.dataset.tedit) { editTheme(b.dataset.tedit); return; }
+      if (b.dataset.tnew != null) { editTheme(null); return; }
       if (b.dataset.lk) { if (b.dataset.lk === 'theme') setLooks({ theme: b.dataset.v, bg: pane === 'colour' ? 'none' : look().bg }); else setLook(b.dataset.lk, b.dataset.v); }
       else if (b.dataset.pane) { pane = b.dataset.pane; if (pane === 'scene' && look().bg !== 'scene') { const sc = sceneById(look().scene) || sceneList()[0]; if (sc) setLooks({ bg: 'scene', scene: sc.id, mode: sc.mode, accent: sc.accent, theme: sc.theme }); } else if (pane === 'pic' && lookPicURL) setLook('bg', 'pic'); }
       else if (b.dataset.scene) { const sc = sceneById(b.dataset.scene); if (sc) setLooks({ bg: 'scene', scene: sc.id, mode: sc.mode, accent: sc.accent, theme: sc.theme }); }
@@ -9239,5 +9662,5 @@ $('showArch').checked = !!ui.arch; $('showFin').checked = !!ui.fin; $('nq').valu
 const pairHash = location.hash.startsWith('#connect=') ? location.hash : '';
 if (pairHash) history.replaceState(null, '', location.pathname + location.search);
 route();
-Store.init().then(() => { if (pairHash) pairFromLink(Store.readPairLink(pairHash)); render(); });
+Store.init().then(() => { if (pairHash) pairFromLink(Store.readPairLink(pairHash)); if (ui.fresh && !freshTask) { freshTask = ui.fresh; if (location.hash !== '#page/' + freshTask.id) freshLeft(true); } render(); });
 }

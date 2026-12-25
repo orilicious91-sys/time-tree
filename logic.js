@@ -218,14 +218,17 @@
     return tot;
   }
   // Where a task falls in the task list, from its due date (or planned start).
-  function dueStatus(t, now) {
+  // first: when it was really started (its first time tracked), if it was.
+  function dueStatus(t, now, first) {
     const due = isDate(t.pe), d = due ? t.pe : isDate(t.ps) ? t.ps : '';
     if (!d) return 'none';
     const ms = dateMs(d), today = dayStart(now);
-    if (ms < today) return 'overdue';
+    if (ms < today) return !due && Number.isFinite(first) && !startedLate(t, first) ? 'doing' : 'overdue'; // no due date, and started in time: in progress
     if (ms < addDays(today, 1)) return due && isHM(t.pet) && atHM(d, t.pet) < now ? 'overdue' : 'today'; // its due time has passed
     return 'later';
   }
+  // started after its planned start: after that day, or after that time when it has one
+  const startedLate = (t, first) => isDate(t.ps) && Number.isFinite(first) && first >= (isHM(t.pst) ? atHM(t.ps, t.pst) + 60000 : addDays(dateMs(t.ps), 1));
   const fmtWhen = (d, hm) => fmtDate(d) + (isDate(d) && isHM(hm) ? ' ' + hm : '');
 
   /* ---------- Simple Time Tracker import ---------- */
@@ -493,7 +496,7 @@
     if (x.hidden) return { ...o, hidden: true };
     o.mode = x.mode === 'dark' ? 'dark' : 'light';
     o.accent = hex(x.accent) || '#2383e2';
-    o.theme = typeof x.theme === 'string' && /^[a-z]{2,20}$/.test(x.theme) ? x.theme : 'default';
+    o.theme = typeof x.theme === 'string' && /^[A-Za-z0-9_-]{2,60}$/.test(x.theme) ? x.theme : 'default';
     o.dir = ['down', 'diag', 'radial'].includes(x.dir) ? x.dir : 'down';
     o.stops = (Array.isArray(x.stops) ? x.stops : []).map(hex).filter(Boolean).slice(0, 6);
     while (o.stops.length < 2) o.stops.push(o.stops[0] || '#a8c8ec');
@@ -504,6 +507,32 @@
     o.pic = typeof x.pic === 'string' && /^img[a-z0-9]{6,40}$/.test(x.pic) ? x.pic : '';
     o.blur = pct(x.blur, 0, 30); o.tint = pct(x.tint, 0); o.px = pct(x.px, 50); o.py = pct(x.py, 50);
     o.picSw = (Array.isArray(x.picSw) ? x.picSw : []).map(hex).filter(Boolean).slice(0, 6);
+    return o;
+  }
+
+  // the settings: one timer at a time, and the groups of the Tasks tab (2.33)
+  function settings(x) {
+    x = x && typeof x === 'object' ? x : {}; const o = { stop: x.stop !== false }, src = x.tg && typeof x.tg === 'object' && x.tg.sets && typeof x.tg.sets === 'object' ? x.tg.sets : null;
+    if (src) {
+      const key = k => typeof k === 'string' && k.length <= 220, sets = {};
+      for (const [by, l] of Object.entries(src).slice(0, 80)) if (/^[\w$~.:-]{1,220}$/.test(by) && by !== '__proto__' && Array.isArray(l))
+        sets[by] = l.slice(0, 400).filter(g => g && typeof g === 'object' && key(g.id) && Array.isArray(g.keys)).map(g => ({ id: g.id, name: str(g.name, 80).trim(), keys: g.keys.filter(key).slice(0, 600), ...(g.hide ? { hide: true } : {}) })).filter(g => g.keys.length);
+      if (Object.keys(sets).length) o.tg = { sets };
+    }
+    return o;
+  }
+
+  // your own panel colours (2.32): a colour for each part, for the light and the dark mode; '' = worked out from the others
+  function theme(x) {
+    const hex = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : '';
+    const o = { id: safeId(x.id), name: str(x.name, 60).trim() || 'Colours', order: num(x.order) ?? 0 };
+    if (x.hidden) return { ...o, hidden: true };
+    const base = { light: ['#ffffff', '#f7f7f5', '#37352f'], dark: ['#191919', '#202020', '#e6e5e3'] };
+    for (const m of ['light', 'dark']) {
+      const c = x[m] && typeof x[m] === 'object' ? x[m] : {};
+      o[m] = { bg: hex(c.bg) || base[m][0], side: hex(c.side) || base[m][1], ink: hex(c.ink) || base[m][2] };
+      for (const k of ['mut', 'sink', 'soft', 'field', 'line']) o[m][k] = hex(c[k]);
+    }
     return o;
   }
 
@@ -924,7 +953,7 @@
         done: arr(d.done).filter(t => Number.isFinite(t.done)).map(task),
         running: arr(d.running).filter(t => Number.isFinite(t.s)).map(timer),
         dbs: arr(d.dbs).map(dbdef), entries: arr(d.entries).filter(e => typeof e.db === 'string' && e.db).map(entry),
-        settings: d.settings && typeof d.settings === 'object' ? { stop: d.settings.stop !== false } : null,
+        settings: d.settings && typeof d.settings === 'object' ? settings(d.settings) : null,
         images: d.images && typeof d.images === 'object' ? Object.fromEntries(Object.entries(d.images).filter(([k, v]) => k === safeId(k) && typeof v === 'string' && /^data:image\/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$/.test(v))) : {}
       };
     }
@@ -937,7 +966,7 @@
       return {
         nodes: arr(d.activities).map(a => node({ ...a, kind: 'activity' })), tasks: [], notes: [], done: [],
         tags: [...tagIds].map(([name, id], i) => tag({ id, name, color: PALETTE[(i * 5) % PALETTE.length] })),
-        sessions, running, settings: d.settings && typeof d.settings === 'object' ? { stop: d.settings.stop !== false } : null
+        sessions, running, settings: d.settings && typeof d.settings === 'object' ? settings(d.settings) : null
       };
     }
     return { error: 'This file is not a Time tree backup.' };
@@ -1037,8 +1066,8 @@
 
   const TT = { posInt, series, sttNo, PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
-    ownTotals, doneCounts, rollup, dueStatus, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
+    ownTotals, doneCounts, rollup, dueStatus, startedLate, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
-    propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, scene, SCENE_FX, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
+    propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, scene, SCENE_FX, theme, settings, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

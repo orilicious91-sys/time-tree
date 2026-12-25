@@ -196,19 +196,16 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
 .task .chev{width:32px;min-height:44px;border:0;background:none;color:var(--mut);display:grid;place-items:center;padding:0;flex:none}
 </style>
 <section id="v-tasks" class="view" hidden>
-  <form id="qadd" class="qadd" novalidate>
-    <input type="text" id="qTitle" placeholder="Add a task, written however you like" aria-label="New task">
-    <button class="btn pri" type="submit">Add</button>
-    <div class="more">
-      <select id="qAct" aria-label="Parent of the new task"></select>
-      <label class="chk"><input type="checkbox" id="qTimed"> Measure time</label>
-    </div>
-  </form>
+  <button type="button" class="btn pri" id="tkNew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New task</button>
   <div class="tfilt" id="tFilter" role="group" aria-label="Show the tasks of"></div>
-  <div class="tools">
+  <div class="tools tktools">
+    <button id="tfBtn" class="btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filter<span class="nb" hidden></span></button>
+    <select id="tgBy" aria-label="Group by"></select>
+    <button id="tgArr" class="btn" type="button">Arrange</button>
     <label class="chk"><input type="checkbox" id="showDone"> Show finished tasks</label>
     <button id="kSelBtn" class="btn" type="button">Select</button>
   </div>
+  <div class="dbrules" id="tRules"></div>
   <p class="hint" id="kSelHelp" hidden>Tap tasks to select them. On a computer, Shift-click selects everything between two tasks.</p>
   <div id="tlist"></div>
   <div id="kBar" class="selbar" role="toolbar" aria-label="Selected tasks" hidden></div>
@@ -674,6 +671,9 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
 [data-lk-theme=slate]{--bg:light-dark(#f8f9fb,#121417);--side:light-dark(#e9ecf1,#181b20);--ink:light-dark(#1f2630,#e3e7ed);--mut:light-dark(#626c7a,#9aa3b0);--soft:light-dark(#eef1f5,#1c2026)}
 [data-lk-theme=grape]{--bg:light-dark(#fdf9fe,#18121b);--side:light-dark(#f3e8f7,#211826);--ink:light-dark(#352840,#efe4f4);--mut:light-dark(#7f6a8c,#ae9cb9);--soft:light-dark(#f6edf9,#261c2b)}
 /* sidebar tinted with the accent colour */
+[data-lk-theme=own]{--bg:var(--tbg);--side:var(--tside);--ink:var(--tink);--mut:var(--tmut);--soft:var(--tsoft);--field:var(--tfield);--line:var(--tlineA);--hover:color-mix(in srgb,var(--tink) 7%,transparent)}
+html[data-lk-theme=own] .top{--bg:var(--side);--ink:var(--tsink);--mut:var(--tsmut);--line:color-mix(in srgb,var(--tsink) 14%,transparent);--hover:color-mix(in srgb,var(--tsink) 9%,transparent);--acc-t:light-dark(color-mix(in srgb,var(--accent) 88%,#000),color-mix(in srgb,var(--accent) 62%,#fff));color:var(--ink);color-scheme:var(--tscheme)}
+html[data-lk-theme=own][data-lk-cardink=auto] .top{--lkcardc:var(--side)}
 [data-lk-side=tint]{--side:color-mix(in srgb,var(--accent) 11%,light-dark(#ffffff,#141414))}
 /* scenes and your own picture behind the app (2.17): a layer at the back, see-through panels on top */
 #lkbg{display:none}
@@ -951,14 +951,44 @@ html[data-lk-icons=filled] .ico{text-shadow:0 1px 1px rgba(0,0,0,.25)}
 .lseg button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 0 0 1px var(--line),0 1px 3px rgba(15,15,15,.12)}
 .lseg.fonts button{font-size:18px;min-height:50px}
 .lthemes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.lthemes button{border:1px solid var(--line);border-radius:8px;padding:0;overflow:hidden;background:var(--bg);text-align:start;color:var(--ink)}
-.lthemes button[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent);border-color:transparent}
+.ltm{position:relative;min-width:0}
+.lthemes .lt{display:block;width:100%;border:1px solid var(--line);border-radius:8px;padding:0;overflow:hidden;background:var(--bg);text-align:start;color:var(--ink)}
+.lthemes .lt[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent);border-color:transparent}
 .lthemes .pv{display:grid;grid-template-columns:32% 1fr;height:46px}
 .lthemes .pv i{background:var(--pside)}
 .lthemes .pv b{background:var(--pbg);padding:9px 8px;display:grid;gap:5px;align-content:start}
 .lthemes .pv b::before,.lthemes .pv b::after{content:"";height:5px;border-radius:3px;background:var(--pink);opacity:.55}
 .lthemes .pv b::after{width:60%;background:var(--accent);opacity:.9}
-.lthemes span{display:block;padding:5px 8px 6px;font-size:13px;font-weight:500;border-top:1px solid var(--line)}
+.lthemes .ltn{display:block;padding:5px 8px 6px;font-size:13px;font-weight:500;border-top:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lthemes .ltnew{border-style:dashed}
+.lthemes .ltnew .pv{display:grid;grid-template-columns:1fr;place-items:center;font-size:24px;font-weight:300;color:var(--mut);background:none}
+.lthemes .ltn{min-height:34px;padding-top:7px}.ltm .ltn{padding-right:32px}
+.ltm .lscedit{top:auto;bottom:2px;right:1px;width:32px;height:32px;background:none;box-shadow:none;color:var(--mut)}.ltm .lscedit:hover{background:var(--hover);color:var(--ink)}
+/* the editor of panel colours */
+.teprev{display:grid;grid-template-columns:34% 1fr;height:176px;border-radius:10px;border:1px solid var(--line);overflow:hidden;margin:-2px 0 8px;font-size:13px;cursor:pointer}
+.teprev .tes{background:var(--pside);color:var(--psink);padding:12px 8px;display:grid;gap:4px;align-content:start}
+.teprev .tes span{display:flex;align-items:center;gap:7px;padding:5px 7px;border-radius:6px;font-weight:600;background:color-mix(in srgb,var(--psink) 9%,transparent)}
+.teprev .tes .q{background:none;font-weight:500}
+.teprev .tes u{width:11px;height:11px;border-radius:3px;border:1.5px solid var(--psmut);flex:none}
+.teprev .tem{background:var(--pbg);color:var(--pink);padding:12px 14px;display:grid;gap:7px;align-content:start;min-width:0}
+.teprev .tem b{font-size:16px;line-height:1.2;justify-self:start}.teprev .tem small{color:var(--pmut);margin-top:-4px;justify-self:start}
+.teprev .teb{background:var(--psoft);border-radius:6px;padding:7px 9px}
+.teprev .tel{height:9px;margin:-2px 0;background:linear-gradient(var(--pline),var(--pline)) center/100% 1.5px no-repeat}
+.teprev .tef{display:flex;gap:8px}.teprev .tef span{flex:1;background:var(--pfield);border:1px solid var(--pline);border-radius:6px;padding:6px 9px;color:var(--pmut)}
+.teprev .tef strong{background:var(--accent);color:#fff;border-radius:6px;padding:7px 11px;font-weight:600}
+.teph{margin:0 0 14px}
+.teseed{display:inline-flex;align-items:center;gap:9px}.teseed i{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
+.teparts{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:0 0 12px}
+.tepart{display:flex;align-items:center;gap:12px;width:100%;border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);text-align:start;padding:8px 12px;min-height:52px}
+.tepart:last-child{border-bottom:0}
+.tepart:hover,.tepart[aria-expanded=true]{background:var(--hover)}
+.tepart i{width:30px;height:30px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1px rgba(128,128,128,.45)}
+.tepart span{flex:1;min-width:0}.tepart b{display:block;font-weight:600;font-size:14.5px}.tepart small{display:block;color:var(--mut);font-size:12.5px}
+.tepart em{font-style:normal;color:var(--mut);font-size:12.5px;font-variant-numeric:tabular-nums}
+.tepick{margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.tewarn{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px;padding:9px 12px;border-radius:8px;background:color-mix(in srgb,var(--coral) 16%,var(--bg));font-size:14px}
+.tewarn[hidden]{display:none}.tewarn span{flex:1 1 180px}
+#teMatch{margin-bottom:6px}
 .lsw{display:flex;gap:6px;flex-wrap:wrap}
 .lsw button{width:25px;height:25px;border-radius:50%;border:0;padding:0;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
 .lsw button[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
@@ -1598,6 +1628,41 @@ select.natsel{position:absolute!important;width:1px!important;height:1px!importa
 .selsheet .selt{white-space:normal}
 .selsheet .selk,.selsheet .selk svg{width:20px;height:20px}
 /* the Tasks filter: one chip per top group, and “Choose…” for anything inside */
+#tkNew{display:inline-flex;align-items:center;justify-content:center;gap:8px;margin:2px 0 10px;min-height:44px;padding-inline:20px}
+#tkNew svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+@media (max-width:600px){#tkNew{width:100%}}
+.tools .chk input{flex:none}
+.pglate{color:var(--coralink);font-weight:600;margin:4px 0 0;font-size:14px}
+.tktools{align-items:center}
+.tktools .btn{display:inline-flex;align-items:center;gap:7px}.tktools .btn[hidden]{display:none}
+.tktools #tfBtn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.tktools .nb{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:9px;background:var(--accent,var(--sea));color:#fff;font-size:11px;padding:0 4px}.tktools .nb[hidden]{display:none}
+.tktools .selb{width:auto;max-width:min(270px,100%)}
+#tRules{margin:0 0 10px}
+@media (max-width:600px){.tktools{gap:8px}.tktools #tfBtn,.tktools #tgArr{padding-inline:12px}.tktools .selb{flex:1 1 90px;max-width:none}.tktools .chk{flex:1 1 auto}.tgah .btn{padding-inline:10px}}
+.sec.tgs{align-items:center;gap:2px}
+.tgt{display:inline-flex;align-items:center;gap:7px;border:0;background:none;color:inherit;font:inherit;padding:4px 6px 4px 0;min-height:32px;min-width:0;text-align:start;border-radius:6px}
+.tgt b{font-weight:inherit;min-width:0;overflow-wrap:anywhere}
+.tgt svg{width:15px;height:15px;flex:none;color:var(--mut);transition:transform .15s}.tgt[aria-expanded=true] svg{transform:rotate(90deg)}
+.tgm{display:inline-grid;place-items:center;width:34px;height:32px;border:0;background:none;color:var(--mut);border-radius:6px;flex:none}
+.tgm:hover,.tgt:hover{background:var(--hover)}
+.tghid{margin-top:16px}
+.tgtop{display:flex;flex-wrap:wrap;gap:0 14px}.tgtop label.f{flex:1 1 170px;min-width:0}.tgtop [hidden]{display:none}
+.tga{border:1px solid var(--line);border-radius:10px;padding:9px 10px;margin:0 0 9px}
+.tga.off .tgac,.tga.off input{opacity:.5}
+.tgah{display:flex;align-items:center;gap:8px}
+.tgah input{flex:1 1 0;min-width:0;width:auto;margin:0;font-weight:600}.tgah input::placeholder{color:var(--ink);opacity:.85}
+.tgah small{color:var(--mut);min-width:14px;text-align:center}
+.tgmv{display:flex;flex:none}
+.tgmv button{width:34px;height:38px;border:0;background:none;color:var(--ink);border-radius:6px;padding:0;display:grid;place-items:center}.tgmv button:hover{background:var(--hover)}.tgmv button:disabled{opacity:.25}
+.tgmv svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.tgac{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.tgac .rchip>span{display:inline-flex;align-items:center;gap:6px;padding:5px 10px}.tgac .rchip>span+button{padding:5px 11px 5px 3px;font-size:16px;line-height:1;color:var(--mut)}
+.tgpick button{display:flex;align-items:center;gap:10px}
+.tgpick button>span:not(.box){flex:1}.tgpick small{color:var(--mut);font-weight:400}
+.tgpick .box{width:20px;height:20px;border:2px solid var(--mut);border-radius:5px;flex:none;display:grid;place-items:center}
+.tgpick [aria-pressed=true] .box{background:var(--accent,var(--sea));border-color:var(--accent,var(--sea))}
+.tgpick [aria-pressed=true] .box::after{content:"";width:5px;height:10px;border:solid #fff;border-width:0 2.4px 2.4px 0;transform:translateY(-1px) rotate(45deg)}
 .tfilt{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 8px;padding:2px 0}
 .tfc{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:14px;font-weight:500;white-space:nowrap;max-width:100%;flex:none}
 .tfc:hover{background:var(--hover,var(--soft))}

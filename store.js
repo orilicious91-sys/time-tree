@@ -8,7 +8,7 @@
   const API = 'https://api.github.com';
   const DIR = 'time-tree/';
   const DB_NAME = 'time-tree', DB_STORE = 'kv', LS_FALLBACK = 'time-tree.v3', LS_OLD = 'time-tree.v2';
-  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry, trash: T.trash, scenes: T.scene };
+  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry, trash: T.trash, scenes: T.scene, themes: T.theme };
   const MAPS = Object.keys(CLEAN);
   const KEEP_DEAD = 400 * 86400000;   // how long a deletion is remembered
   const PUSH_GAP = 30000;              // at most one upload every 30 seconds
@@ -18,6 +18,7 @@
     nodes: new Map(), tasks: new Map(), tags: new Map(), notes: new Map(),
     sessions: new Map(), done: new Map(), running: new Map(), settings: { stop: true },
     scenes: new Map(),                    // your scenes for the background (edits of the built-in ones, and your own)
+    themes: new Map(),                    // your panel colours (edits of the built-in ones, and your own)
     trash: new Map(),                     // things you deleted, until you restore them or delete them forever
     dbs: new Map(), entries: new Map(),   // your own databases (and the properties you added to each type), their entries
     ready: false,
@@ -45,11 +46,11 @@
     if (kind === 'running') return Number.isFinite(v.s);
     if (kind === 'entries') return typeof v.db === 'string' && !!v.db;
     if (kind === 'trash') return Array.isArray(v.items);
-    if (kind === 'scenes') return typeof v.name === 'string';
+    if (kind === 'scenes' || kind === 'themes') return typeof v.name === 'string';
     return true;
   }
   function clean(kind, id, v) {
-    if (kind === 'settings') return v && typeof v === 'object' ? { stop: v.stop !== false } : null;
+    if (kind === 'settings') return v && typeof v === 'object' ? T.settings(v) : null;
     if (!CLEAN[kind] || !valid(kind, v)) return null;
     return CLEAN[kind]({ ...v, id });
   }
@@ -103,6 +104,7 @@
     if (kind === 'tasks') return DIR + 'tasks.json';
     if (kind === 'tags') return DIR + 'tags.json';
     if (kind === 'scenes') return DIR + 'scenes.json';
+    if (kind === 'themes') return DIR + 'panel-colours.json';
     if (kind === 'dbs') return DIR + 'databases.json';
     if (kind === 'entries') return DIR + 'entries/' + id + '.json';
     if (kind === 'trash') return DIR + 'trash/' + id + '.json';
@@ -201,7 +203,7 @@
   const dataRecord = () => ({
     v: 3, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()],
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()],
     U: [...U], D: [...D], N: [...NOS], clock
   });
   const syncRecord = () => ({ cfg, meta, dirty: [...dirty] });
@@ -220,7 +222,7 @@
 
   function fill(d) {
     for (const kind of MAPS) for (const x of d[kind] || []) { if (x && x.id) { const v = clean(kind, T.safeId(x.id), x); if (v) S[kind].set(v.id, v); } }
-    if (d.settings && typeof d.settings === 'object') S.settings = { stop: d.settings.stop !== false };
+    if (d.settings && typeof d.settings === 'object') S.settings = T.settings(d.settings);
   }
 
   /* ---------- GitHub connection ---------- */
@@ -310,7 +312,7 @@
     let i = 0;
     await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const x = list[i++]; await fn(x); } }));
   }
-  const README = '# Time tree data\n\nThis private repository holds the data of your Time tree app: groups, activities, sessions, tasks, notes, tags, your own databases, your scenes and the Trash.\n' +
+  const README = '# Time tree data\n\nThis private repository holds the data of your Time tree app: groups, activities, sessions, tasks, notes, tags, your own databases, your scenes and panel colours, and the Trash.\n' +
     'The app reads and writes these files by itself. Editing them by hand can break the sync.\n' +
     'Every sync is a commit, so the history of this repository keeps every earlier version of your data.\n';
 
@@ -644,7 +646,7 @@
   };
   const del = kind => id => change(kind, id, null);
   const putTimer = put('running'), delTimer = del('running');
-  function setSettings(s) { change('settings', 'main', { stop: { ...S.settings, ...s }.stop !== false }); }
+  function setSettings(s) { change('settings', 'main', T.settings({ ...S.settings, ...s })); }
 
   // Many changes at once: Simple Time Tracker import and backup restore. replace = remove what the backup doesn't have.
   async function bulk(d, replace, progress) {
@@ -666,7 +668,7 @@
   const dump = () => ({
     v: 2, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()]
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()]
   });
 
   async function init() {
@@ -697,7 +699,7 @@
     putSession: put('sessions'), delSession: del('sessions'), putDone: put('done'), delDone: del('done'),
     putTimer, delTimer, setSettings, bulk, dump,
     putDb: put('dbs'), delDb: del('dbs'), putEntry: put('entries'), delEntry: del('entries'),
-    putTrash: put('trash'), delTrash: del('trash'), putScene: put('scenes'), delScene: del('scenes'),
+    putTrash: put('trash'), delTrash: del('trash'), putScene: put('scenes'), delScene: del('scenes'), putTheme: put('themes'), delTheme: del('themes'),
     connect, disconnect, syncNow: () => syncNow(true), pairLink, readPairLink, parseRepo,
     addImage, imageURL, hasImage: id => IMG.has(id), onImage: f => imgSubs.add(f), exportImages
   };
