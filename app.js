@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.34.0';
+const APP_VERSION = '2.35.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -614,13 +614,14 @@ function stopTimer(id, at) {
 function resumeRecord(rid, v, how) {
   if (!guard()) return false;
   const r = S.sessions.get(rid); if (!r) return false;
-  const t0 = now(), cont = how === 'continue', name = runName({ a: v.a, k: r.k });
+  const K = 'k' in v ? v.k || null : r.k || null; // it may have been given another task, or none
+  const t0 = now(), cont = how === 'continue', name = runName({ a: v.a, k: K });
   if (cont && v.s > t0) { toast('This record starts later than now, so it can’t be continued.'); return false; }
-  if (runList().some(t => (t.k || null) === (r.k || null) && (t.a || null) === (v.a || null))) { toast('“' + name + '” is already running. Stop it first.'); return false; }
+  if (runList().some(t => (t.k || null) === K && (t.a || null) === (v.a || null))) { toast('“' + name + '” is already running. Stop it first.'); return false; }
   const stopped = [];
   if (S.settings.stop !== false) for (const t of runList()) { const x = stopTimer(t.id, t0); if (x) stopped.push(x); }
   const id = T.uid('t');
-  Store.putTimer({ id, a: v.a || null, k: r.k || null, s: cont ? v.s : t0, c: v.c || '', t: v.t || [], ...(cont ? { was: r } : {}) });
+  Store.putTimer({ id, a: v.a || null, k: K, s: cont ? v.s : t0, c: v.c || '', t: v.t || [], ...(cont ? { was: r } : {}) });
   if (cont) Store.delSession(rid);
   toast('“' + name + '” ' + (cont ? 'continues from ' + (T.dayStart(v.s) === T.dayStart(t0) ? '' : shortDate(v.s) + ', ') + hm(v.s) : 'started') + (stopped.length ? '; “' + runName(stopped[0].t) + '” stopped.' : '.'), 'Undo', () => {
     if (S.running.get(id)) { clearTimeout(runSaveT[id]); delete runPatch[id]; Store.delTimer(id); }
@@ -1022,7 +1023,7 @@ function drawNProps() {
   const box = $('nProps'); if (!box) return;
   const a = document.activeElement;
   if (a && box.contains(a) && a.matches('input,textarea')) return;
-  const n = S.notes.get(box.dataset.id);
+  const n = S.notes.get(box.dataset.id) || (noteDraft && noteDraft.id === box.dataset.id ? noteDraft : null);
   box.innerHTML = n ? customPropRows(n) : '';
 }
 function copyNote(id) {
@@ -1840,6 +1841,79 @@ function setDT(btn, ms) {
   btn.querySelector('.tt').textContent = fmtHMS(ms);
 }
 
+/* ---------- what a record is: an activity, a task, a project or a category (2.35) ---------- */
+const REC_KINDS = [['activity', 'Activity'], ['task', 'Task'], ['project', 'Project'], ['category', 'Category']];
+const REC_NAME = Object.fromEntries(REC_KINDS);
+const nodeKind = n => !n ? 'activity' : isProject(n) ? 'project' : isGroup(n) ? 'category' : 'activity';
+const recType = r => r.k ? 'task' : nodeKind(S.nodes.get(r.a));
+const REC_CLS = { activity: 't-act', task: 't-task', project: 't-proj', category: 't-cat' };
+const aName = k => (k === 'activity' ? 'an ' : 'a ') + k;
+// the part of the record window that says what it is and its name; an item that doesn't exist yet is made when you save
+const recWhatHTML = () => '<div class="f"><span id="rkL">What is it?</span><div class="lseg rkseg" role="group" aria-labelledby="rkL">' + REC_KINDS.map(([k, l]) => '<button type="button" data-rk="' + k + '">' + l + '</button>').join('') + '</div></div>' +
+  '<div class="f rnf"><label for="sName">Name</label><div class="rnrow"><input type="text" id="sName" maxlength="300" autocomplete="off" enterkeyhint="done"><button type="button" class="btn" id="sPick">Choose…</button></div>' +
+  '<div class="rsug" id="sSug"></div><p class="hint" id="sSay" aria-live="polite"></p></div>' +
+  '<div class="f" id="sInF" hidden><span>Parent (optional)</span><div class="multi" id="sIn"></div></div>' +
+  '<label class="chk" id="sDoneF" hidden><input type="checkbox" id="sDoneC"> This task is finished</label>';
+function recWhat(sh, cur, changed) {
+  const q = x => sh.querySelector(x), T0 = id => S.tasks.get(id) || S.done.get(id), nameOf = id => S.nodes.has(id) ? S.nodes.get(id).name : (T0(id) || {}).title || '';
+  const was = { kind: recType(cur), id: cur.k || cur.a || null }; was.name = cur.k ? nameOf(cur.k) || cur.kt || 'A task' : was.id ? nameOf(was.id) || 'Deleted item' : '';
+  let kind = was.kind, id = was.id, forced = false, typing = false, par = [];
+  const pool = k => k === 'task' ? [...S.tasks.values()] : nodes().filter(n => nodeKind(n) === k && !n.arch);
+  const label = x => x.title || x.name || '';
+  const exact = t => { const n = pkNorm(t.trim()); if (!n || forced) return null; if (was.id && kind === was.kind && pkNorm(was.name) === n) return was.id; const x = pool(kind).find(y => pkNorm(label(y).trim()) === n); return x ? x.id : null; };
+  const text = () => q('#sName').value.trim(), target = () => id || exact(text());
+  const inside = i => { const x = S.nodes.get(i) || T0(i); if (!x) return ''; const p = S.nodes.has(i) ? parentsOf(x).filter(y => S.nodes.has(y)).map(y => path(y).join(' › ')) : [...parentsOf(x).filter(T0).map(y => T0(y).title), ...actsOf(x).filter(y => S.nodes.has(y)).map(y => path(y).join(' › '))]; return p.join(' · '); };
+  const parPick = () => { par = multiPick(freshBox(), par.filter(x => parTypes().includes(isTaskId(x) ? 'task' : nodeKind(S.nodes.get(x)))), itemLabel, { title: 'Parent', types: parTypes() }, 'No parent'); };
+  const parTypes = () => kind === 'task' ? ['category', 'project', 'activity', 'task'] : kind === 'activity' ? ['category', 'project', 'activity'] : ['category', 'project'];
+  const freshBox = () => { const o = q('#sIn'), n = o.cloneNode(false); o.replaceWith(n); return n; };
+  const draw = () => {
+    for (const b of sh.querySelectorAll('[data-rk]')) b.setAttribute('aria-pressed', String(b.dataset.rk === kind));
+    const t = text(), to = target(), made = !to && !!t, x = to && (S.nodes.get(to) || T0(to));
+    q('#sName').placeholder = 'Write the name of the ' + kind;
+    q('#sSay').innerHTML = to ? (x ? 'Goes with the ' + kind + ' “' + esc(label(x)) + '”' + (inside(to) ? ', in ' + esc(inside(to)) : '') + (S.done.has(to) ? ' (finished)' : '') + '.' : 'This ' + kind + ' was deleted; the record keeps its name.') + (!id && to !== was.id ? ' <button type="button" class="linkb" data-rnew>Make a new one instead</button>' : '')
+      : made ? '<b>New:</b> ' + aName(kind) + ' named “' + esc(t) + '” is made when you save.' : 'Write a name or choose one. If it doesn’t exist yet, it’s made when you save.';
+    q('#sInF').hidden = !made; q('#sDoneF').hidden = !(kind === 'task' && (made || S.tasks.has(to)));
+    const n = pkNorm(t), sug = typing && n && !id ? pool(kind).filter(y => y.id !== to && pkNorm(label(y)).includes(n)).sort((a, b) => (pkNorm(label(a)).startsWith(n) ? 0 : 1) - (pkNorm(label(b)).startsWith(n) ? 0 : 1) || label(a).localeCompare(label(b))).slice(0, 5) : [];
+    q('#sSug').innerHTML = sug.map(y => '<button type="button" data-rs="' + esc(y.id) + '">' + (S.nodes.has(y.id) ? ico(y, true) : taskIco) + '<span>' + esc(label(y)) + (inside(y.id) ? '<small>in ' + esc(inside(y.id)) + '</small>' : '') + '</span></button>').join('');
+    changed();
+  };
+  const choose = i => { id = i; forced = false; typing = false; q('#sName').value = nameOf(i); draw(); };
+  q('#sName').value = was.name;
+  q('#sName').addEventListener('input', () => { id = null; forced = false; typing = true; draw(); });
+  sh.querySelector('.rkseg').addEventListener('click', e => { const b = e.target.closest('[data-rk]'); if (!b || b.dataset.rk === kind) return; kind = b.dataset.rk; id = null; forced = false; parPick(); draw(); });
+  sh.querySelector('.rnf').addEventListener('click', e => {
+    const s = e.target.closest('[data-rs]'); if (s) { choose(s.dataset.rs); q('#sName').focus({ preventScroll: true }); return; }
+    if (e.target.closest('[data-rnew]')) { forced = true; typing = false; draw(); return; }
+    if (e.target.closest('#sPick')) { const vals = target() ? [target()] : []; openPicker({ title: 'Choose ' + aName(kind), types: [kind], values: vals, single: true, back: () => { if (sh.isConnected && q('#sPick')) q('#sPick').focus(); }, onChange: () => { if (vals[0]) choose(vals[0]); } }); }
+  });
+  q('#sDoneC').addEventListener('change', changed);
+  parPick();
+  return {
+    draw,
+    view: () => { const to = target(), x = to && (S.nodes.get(to) || T0(to)), t = text(), n = x ? label(x) : to ? was.name : t || 'No name'; return { name: S.nodes.has(to) ? path(to).join(' › ') : n, ico: kind === 'task' && !(x && S.nodes.has(x.a)) ? taskIco : ico(S.nodes.get(kind === 'task' ? x && x.a : to) || { kind: kind === 'activity' ? 'activity' : 'group', name: n }), kind }; },
+    isNew: () => !target() && !!text(),
+    // what the record points to; makes the item if it's new. undo(): takes back what was made
+    commit(s, e) {
+      const to = target(), t = text(), fin = !q('#sDoneF').hidden && q('#sDoneC').checked;
+      if (to) {
+        if (to === was.id && kind === was.kind && !fin) return { a: cur.a || null, k: cur.k || null, kt: cur.kt || '', undo: null };
+        if (kind !== 'task') return { a: to, k: null, kt: '', undo: null };
+        const x = T0(to), o = { a: (x && x.a) || (to === was.id ? cur.a : null) || null, k: to, kt: x ? x.title : was.name, undo: null };
+        if (fin && S.tasks.has(to)) { const l = [to, ...T.descendants(to, taskKids())].map(y => S.tasks.get(y)).filter(Boolean); for (const y of l) { const r = runList().find(z => z.k === y.id); if (r) stopTimer(r.id); Store.putDone({ ...y, done: e }); Store.delTask(y.id); } o.undo = () => { for (const y of l) untick(y.id); }; o.msg = 'Task “' + x.title + '” finished.'; }
+        return o;
+      }
+      if (!t) return { a: null, k: null, kt: '', undo: null };
+      if (kind === 'task') {
+        const nid = T.uid('k'); addTask({ ...withParentIds({ acts: [] }, par), id: nid, title: t, timed: true, ps: T.dayKey(s) });
+        const x = S.tasks.get(nid); if (fin) { Store.putDone({ ...x, done: e }); Store.delTask(nid); }
+        return { a: x.a || null, k: nid, kt: x.title, undo: () => { Store.delTask(nid); if (S.done.has(nid)) Store.delDone(nid); }, msg: 'Task “' + x.title + '” made, with this record in it.' };
+      }
+      const nid = T.uid(kind === 'activity' ? 'a' : 'g');
+      putNode({ ...withParents(T.node({ id: nid, name: t, kind: kind === 'activity' ? 'activity' : 'group', nature: kind === 'activity' ? '' : kind, created: now(), color: T.PALETTE[(S.nodes.size * 5) % T.PALETTE.length], started: kind === 'project' ? T.dayKey(s) : '' }), par), o: nextOrder(par[0] || null) });
+      return { a: nid, k: null, kt: '', undo: () => Store.delNode(nid), msg: REC_NAME[kind] + ' “' + t + '” made, with this record in it.' };
+    }
+  };
+}
 function editSession(id, preset) {
   if (!guard()) return;
   const r = id ? S.sessions.get(id) : null;
@@ -1852,8 +1926,7 @@ function editSession(id, preset) {
     '<div class="prevcard" id="sPrev" aria-live="polite"></div>' +
     (r ? '<div class="resume"><button type="button" class="btn" id="sCont"><b>▶ Continue</b><small id="sContH"></small></button>' +
       '<button type="button" class="btn" id="sRep"><b>↻ Repeat</b><small>New timer from now, same details</small></button></div>' : '') +
-    '<label class="f">Activity<select id="sAct">' + nodeOptions(cur.a || '', { top: 'No activity' }) + '</select></label>' +
-    (cur.k ? '<p class="hint">Task: ' + esc(cur.kt || 'a task') + '</p>' : '') +
+    recWhatHTML() +
     dtField('sS', 'Start') + dtField('sE', 'End') +
     '<div class="f">Or set the length<div class="quick">' + DURS.map(([m, l]) => '<button type="button" class="btn sm" data-dur="' + m + '">' + l + '</button>').join('') + '</div></div>' +
     '<label class="f">Comment<textarea id="sC"></textarea></label>' +
@@ -1866,19 +1939,20 @@ function editSession(id, preset) {
     bindPicks(q('#sTags'), () => tags, v => { tags = v; });
     if (r) q('#sDel').addEventListener('click', () => confirmSheet('Delete this session?', path(r.a).join(' › ') + ', ' + hm(r.s) + ' – ' + hm(r.e) + ' on ' + dayTitle(r.s) + '.',
       [{ label: 'Delete', cls: 'warn', fn: () => { const tid = toTrash('session', path(r.a).join(' › ') + ', ' + hm(r.s) + ' – ' + hm(r.e) + ', ' + shortDay(r.s), [['sessions', S.sessions.get(r.id) || r]]); Store.delSession(r.id); trashToast(tid, 'Session moved to the Trash.'); } }]));
+    let W = null; // what it is, and its name
     const show = () => {
       setDT(q('#sS'), s); setDT(q('#sE'), e);
-      const aid = q('#sAct').value, a = S.nodes.get(aid), ok = e > s;
-      const name = cur.k ? (cur.kt || 'A task') : aid ? path(aid).join(' › ') : 'No activity';
-      q('#sPrev').innerHTML = ico(a || { name }) + '<span class="pn"><b>' + esc(name) + '</b><small>' + fmtHMS(s) + ' – ' + fmtHMS(e) +
+      const ok = e > s, V = W ? W.view() : { name: '', ico: '' }, name = V.name;
+      q('#sPrev').innerHTML = V.ico + '<span class="pn"><b>' + esc(name) + '</b><small>' + fmtHMS(s) + ' – ' + fmtHMS(e) +
         (ok && T.dayStart(s) !== T.dayStart(e) ? ' (' + esc(shortDate(e)) + ')' : '') + '</small></span><span class="pd' + (ok ? '' : ' bad') + '">' + (ok ? durText(e - s) : 'End before start') + '</span>';
       if (ok) q('#sErr').hidden = true;
       if (r) { const gap = now() - e; q('#sContH').textContent = 'Timer runs again from ' + (T.dayStart(s) === T.dayStart(now()) ? '' : shortDate(s) + ', ') + hm(s) + (gap >= 60000 ? '; adds the ' + durText(Math.floor(gap / 60000) * 60000) + ' since it ended' : ''); }
     };
     if (r) for (const [bid, how] of [['#sCont', 'continue'], ['#sRep', 'repeat']]) q(bid).addEventListener('click', () => {
-      if (resumeRecord(r.id, { a: q('#sAct').value || null, s, c: q('#sC').value, t: tags }, how)) { onCloseFn = null; closeSheet(); }
+      if (how === 'continue' && s > now()) { toast('This record starts later than now, so it can’t be continued.'); return; }
+      const o = W.commit(s, e); if (resumeRecord(r.id, { a: o.a, k: o.k, kt: o.kt, s, c: q('#sC').value, t: tags }, how)) { onCloseFn = null; closeSheet(); }
     });
-    q('#sAct').addEventListener('change', show);
+    W = recWhat(sh, cur, show); W.draw();
     const open = async which => {
       const v = await pickDateTime(which === 's' ? s : e, which === 's' ? 'Start' : 'End');
       if (v == null || !sh.isConnected) return;
@@ -1902,9 +1976,10 @@ function editSession(id, preset) {
     q('form').addEventListener('submit', ev => {
       ev.preventDefault();
       if (!(e > s)) { q('#sErr').textContent = 'The end has to be after the start.'; q('#sErr').hidden = false; return; }
-      const rec = { ...cur, id: r ? r.id : T.uid('r'), a: q('#sAct').value || null, s, e, c: q('#sC').value, t: tags };
+      const o = W.commit(s, e), rec = { ...cur, id: r ? r.id : T.uid('r'), a: o.a, k: o.k, kt: o.kt, s, e, c: q('#sC').value, t: tags };
       onCloseFn = null; closeSheet();
       Store.putSession(rec);
+      if (o.undo) toast(o.msg || 'Saved.', 'Undo', () => { if (r) Store.putSession(r); else Store.delSession(rec.id); o.undo(); toast('Undone.'); });
     });
   });
 }
@@ -2259,8 +2334,9 @@ function openNote(id, preset, back) {
   if (!guard()) return;
   const existing = id ? S.notes.get(id) : null;
   if (id && !existing) return;
-  let cur = existing ? { ...existing } : T.note({ id: T.uid('n'), title: '', body: '', links: preset && preset.link ? [preset.link] : [], created: now(), updated: now() });
-  let saved = !!existing, saveT = 0;
+  let cur = existing ? { ...existing } : T.note({ id: T.uid('n'), title: '', body: '', links: preset && preset.links ? preset.links : preset && preset.link ? [preset.link] : [], props: (preset && preset.props) || {}, created: now(), updated: now() });
+  let saved = !!existing, saveT = 0, bare = false; noteDraft = existing ? null : cur; // bare: saved only because a property was opened
+  const blank = () => { const x = S.notes.get(cur.id) || cur; return !cur.title.trim() && !cur.body.trim() && !linksOf(cur).length && Object.values(x.props || {}).every(v => v == null || v === '' || v === false || (Array.isArray(v) && !v.length)); };
   const save = () => {
     clearTimeout(saveT); saveT = 0;
     if (!saved && !cur.title.trim() && !cur.body.trim()) return;
@@ -2309,6 +2385,8 @@ function openNote(id, preset, back) {
     });
     q('#nCopy').addEventListener('click', () => { save(); if (saved) copyNote(cur.id); });
     q('#nProps').addEventListener('click', e => {
+      if (!saved && e.target.closest('[data-pg=cell]')) { clearTimeout(saveT); saveT = 0; const pid = e.target.closest('[data-pg=cell]').dataset.pid; Store.putNote(cur); saved = true; bare = true; noteDraft = null; drawNProps(); const c = q('#nProps [data-pg=cell][data-pid="' + CSS.escape(pid) + '"]'); if (c) c.click(); return; }
+      if (!S.notes.has(cur.id) && noteDraft) { const b = e.target.closest('[data-pg]'), w = b && b.dataset.pg; if (w === 'moreprops') { ui.pgMore = !ui.pgMore; drawNProps(); } else if (w === 'opendb') openDb('db-note'); else if (w === 'addprop' || w === 'pmenu') { Store.putNote(cur); saved = true; if (w === 'pmenu') propMenu('db-note', b.dataset.pid); else propEditor('db-note', null); } return; }
       const x = S.notes.get(cur.id); if (!x) return;
       const op = e.target.closest('[data-open]'); if (op) { e.preventDefault(); openItem(anyItem(op.dataset.open)); return; }
       if (e.target.closest('a.dburl')) return;
@@ -2321,7 +2399,7 @@ function openNote(id, preset, back) {
     });
     drawNProps();
     if (!existing) q('#nTitle').focus(); else ed.focus();
-  }, { noFocus: true, onClose: replaced => { if (saveT) save(); if (!replaced && back) back(); } });
+  }, { noFocus: true, onClose: replaced => { if (saveT) save(); noteDraft = null; if (!replaced && bare && blank() && S.notes.has(cur.id)) Store.delNote(cur.id); if (!replaced && back) back(); } });
 }
 
 /* ---------- databases ----------
@@ -2354,7 +2432,8 @@ const noteIco = '<span class="ico pkt" aria-hidden="true"><svg viewBox="0 0 24 2
 const isEntry = x => !!x && S.entries.has(x.id);
 const anyItem = id => S.nodes.get(id) || S.tasks.get(id) || S.done.get(id) || S.notes.get(id) || S.entries.get(id) || null;
 const itemName = x => !x ? '' : ((S.nodes.has(x.id) ? x.name : x.title) || 'Untitled');
-const dbIdOf = x => !x ? null : S.entries.has(x.id) ? x.db : S.nodes.has(x.id) ? (isGroup(x) ? (isProject(x) ? 'db-project' : 'db-category') : 'db-activity')
+let noteDraft = null; // a new note that isn't saved yet
+const dbIdOf = x => x && noteDraft && x.id === noteDraft.id && !S.notes.has(x.id) ? 'db-note' : !x ? null : S.entries.has(x.id) ? x.db : S.nodes.has(x.id) ? (isGroup(x) ? (isProject(x) ? 'db-project' : 'db-category') : 'db-activity')
   : (S.tasks.has(x.id) || S.done.has(x.id)) ? 'db-task' : S.notes.has(x.id) ? 'db-note' : null;
 const emptyView = () => T.viewDef({ id: 'v0', name: 'Table' });
 const dbDef = id => S.dbs.get(id) || (BUILTIN_DB[id] ? T.dbdef({ id, name: BUILTIN_DB[id].name, color: '#888888' }) : null);
@@ -5301,6 +5380,10 @@ const chProp = (dbId, id) => id === '$cal' ? CAL_PROP : findProp(dbId, id);
 const chPs = v => v.chart.ps || []; // views saved before 2.34 have none
 const chParams = (dbId, v) => chPs(v).filter(q => chProp(dbId, q.p));
 const cpVals = (dbId, v) => ((ui.chp || {})[dbId + '|' + v.id]) || {};
+// what holds the parameters: the view of a database, or the Notes tab (2.35)
+const cpView = (dbId, vid) => vid === '@notes' ? NOTES_VIEW() : dbDef(dbId).views.find(w => w.id === vid);
+const cpRows = (dbId, v) => v.id === '@notes' ? noteBase() : dbRows(dbId, v);
+function cpSave(dbId, vid, fn) { if (vid !== '@notes') return saveView(dbId, vid, fn); if (!guard()) return false; putNt({ ps: fn(NOTES_VIEW()).chart.ps }); return true; }
 function setCp(dbId, vid, pid, val) {
   const k = dbId + '|' + vid, m = { ...((ui.chp || {})[k] || {}) };
   if (val) m[pid] = val; else delete m[pid];
@@ -5486,8 +5569,8 @@ function chCalCats(dbId, c, rows, on, per) {
 const cpNothing = (dbId, on, vals, rows) => 'Nothing ' + on.map(q => { const p = chProp(dbId, q.p), t = cpText(dbId, p, vals[q.p], rows); return p.cal ? 'on this date (' + t + ')' : 'for ' + p.name + ': ' + t; }).join(', ') + '.';
 /* the row of parameters above the chart */
 function chParBar(dbId, v) {
-  const ps = chParams(dbId, v), vals = cpVals(dbId, v), rows = ps.length ? dbRows(dbId, v) : [];
-  return '<div class="chps" role="group" aria-label="Parameters of the chart">' + ps.map(q => {
+  const ps = chParams(dbId, v), vals = cpVals(dbId, v), rows = ps.length ? cpRows(dbId, v) : [];
+  return '<div class="chps" role="group" aria-label="Parameters">' + ps.map(q => {
     const p = chProp(dbId, q.p), val = vals[q.p], id = esc(q.p), step = val && val.m !== 'none' && (val.m || (val.k && val.k.length === 1));
     return '<span class="chp' + (val ? ' on' : '') + '" data-cp="' + id + '">' + (step ? '<button type="button" data-cpb="-1" aria-label="' + esc(p.name) + ': the one before">‹</button>' : '') +
       '<button type="button" class="chpv" data-cpo aria-haspopup="dialog"><small>' + esc(p.name) + '</small><b>' + esc(cpText(dbId, p, val, rows)) + '</b></button>' +
@@ -5495,20 +5578,20 @@ function chParBar(dbId, v) {
   }).join('') + '<button type="button" class="chpadd" data-cpadd>' + plusSVG + ' Parameter</button></div>';
 }
 function cpAdd(dbId, vid, pid, val) {
-  const w = dbDef(dbId).views.find(y => y.id === vid); if (!w) return false;
+  const w = cpView(dbId, vid); if (!w) return false;
   if (chPs(w).some(q => q.p === pid)) { if (val) setCp(dbId, vid, pid, val); return true; }
-  if (chPs(w).length >= 12) { toast('A chart can have up to 12 parameters.'); return false; }
-  if (!saveView(dbId, vid, x => ({ chart: { ...x.chart, ps: [...chPs(x), { p: pid, on: [] }] } }))) return false;
+  if (chPs(w).length >= 12) { toast('Up to 12 parameters fit here.'); return false; }
+  if (!cpSave(dbId, vid, x => ({ chart: { ...x.chart, ps: [...chPs(x), { p: pid, on: [] }] } }))) return false;
   if (val) setCp(dbId, vid, pid, val); return true;
 }
-function cpRemove(dbId, vid, pid) { if (!saveView(dbId, vid, x => ({ chart: { ...x.chart, ps: chPs(x).filter(q => q.p !== pid) } }))) return false; setCp(dbId, vid, pid, null); return true; }
+function cpRemove(dbId, vid, pid) { if (!cpSave(dbId, vid, x => ({ chart: { ...x.chart, ps: chPs(x).filter(q => q.p !== pid) } }))) return false; setCp(dbId, vid, pid, null); return true; }
 const cpBack = back => ({ noFocus: COARSE.matches, onClose: back ? replaced => { if (!replaced) back(); } : null });
 // choosing a new parameter: the calendar date, or any property
 function cpAddSheet(dbId, vid, back) {
-  const v = dbDef(dbId).views.find(w => w.id === vid); if (!v || !unlocked(dbId)) return;
+  const v = cpView(dbId, vid); if (!v || (vid !== '@notes' && !unlocked(dbId)) || !guard()) return;
   const has = new Set(chPs(v).map(q => q.p)), l = [CAL_PROP, ...allProps(dbId).filter(p => p.type !== 'button')].filter(p => !has.has(p.id));
   cpList('Add a parameter', l.map(p => ({ k: p.id, name: p.name, ico: PT_ICON[p.type] || '', sub: p.cal ? 'Any day, week, month or year, even when nothing was done' : p.id === '$title' ? 'One entry at a time' : '' })), {
-    hint: 'Then choose the value to show, above the chart.', back, pick: k => { if (cpAdd(dbId, vid, k)) cpSheet(dbId, vid, k, back); } });
+    hint: 'Then choose which value to show.', back, pick: k => { if (cpAdd(dbId, vid, k)) cpSheet(dbId, vid, k, back); } });
 }
 // a list to search and tap; several: with check marks
 function cpList(title, items, o) {
@@ -5541,8 +5624,8 @@ function cpList(title, items, o) {
 }
 // choosing the value of a parameter
 function cpSheet(dbId, vid, pid, back) {
-  const v = dbDef(dbId).views.find(w => w.id === vid), p = chProp(dbId, pid); if (!v || !p) return;
-  const rows = dbRows(dbId, v), val = cpVals(dbId, v)[pid], kind = cpKind(p, rows, dbId);
+  const v = cpView(dbId, vid), p = chProp(dbId, pid); if (!v || !p) return;
+  const rows = cpRows(dbId, v), val = cpVals(dbId, v)[pid], kind = cpKind(p, rows, dbId);
   const go = x => { setCp(dbId, vid, pid, x); if (back) back(); }, rm = () => { cpRemove(dbId, vid, pid); if (back) back(); };
   if (kind === 'date') { cpDateSheet(dbId, vid, pid, back, go, rm); return; }
   const items = cpValues(dbId, p, rows).map(e => { const y = CH_REL.includes(p.type) || p.id === '$title' ? anyItem(e.k) : null, o = OPT_TYPES.includes(p.type) ? optOf(p, e.k) : null; return { ...e, n: p.id === '$title' ? null : e.n, html: y ? itemIco(y, true) : o ? '<i class="cpdot o-' + o.color + '"></i>' : '' }; });
@@ -5553,7 +5636,7 @@ function cpSheet(dbId, vid, pid, back) {
 }
 const CP_MODES = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['range', 'Period']];
 function cpDateSheet(dbId, vid, pid, back, go, rm) {
-  const V = () => dbDef(dbId).views.find(w => w.id === vid), p = chProp(dbId, pid), cur = cpVals(dbId, V())[pid], rows = dbRows(dbId, V()), mine = new Set(rows.map(x => x.id));
+  const V = () => cpView(dbId, vid), p = chProp(dbId, pid), cur = cpVals(dbId, V())[pid], rows = cpRows(dbId, V()), mine = new Set(rows.map(x => x.id));
   let mode = cur && cur.m !== 'none' ? (cur.m === 'last' ? 'range' : cur.m) : 'day', a = '', per = cur ? chPeriod(cur) : null;
   const d0 = new Date(per ? per.t - 1 : now()); let vy = d0.getFullYear(), vm = d0.getMonth(), days = null;
   const count = () => { // how many entries each day has
@@ -5599,22 +5682,22 @@ function cpDateSheet(dbId, vid, pid, back, go, rm) {
     sh.addEventListener('change', e => { // what puts an entry on a date
       if (!e.target.dataset.way) return; const l = [...sh.querySelectorAll('[data-way]')].filter(c => c.checked).map(c => c.dataset.way);
       if (!l.length) { e.target.checked = true; toast('At least one of these has to count.'); return; }
-      if (saveView(dbId, vid, x => ({ chart: { ...x.chart, ps: chPs(x).map(y => y.p === pid ? { ...y, on: l } : y) } }))) count(); draw();
+      if (cpSave(dbId, vid, x => ({ chart: { ...x.chart, ps: chPs(x).map(y => y.p === pid ? { ...y, on: l } : y) } }))) count(); draw();
     });
     count(); draw();
   }, cpBack(back));
 }
-$('dbv').addEventListener('click', e => {
-  const b = e.target.closest('#dbWrap .chps button'); if (!b) return;
-  const dbId = dbState.id, v = curView(dbId); $('dbTip').hidden = true;
+$('dbv').addEventListener('click', e => { const b = e.target.closest('#dbWrap .chps button'); if (!b) return; $('dbTip').hidden = true; cpClick(b, dbState.id, curView(dbState.id)); });
+$('nPars').addEventListener('click', e => { const b = e.target.closest('.chps button'); if (b) cpClick(b, 'db-note', NOTES_VIEW()); });
+function cpClick(b, dbId, v) {
   if (b.hasAttribute('data-cpadd')) { cpAddSheet(dbId, v.id); return; }
   const pid = b.closest('[data-cp]').dataset.cp, p = chProp(dbId, pid), val = cpVals(dbId, v)[pid]; if (!p) return;
   if (b.hasAttribute('data-cpx')) setCp(dbId, v.id, pid, null);
   else if (b.dataset.cpb && val) {
     const dir = +b.dataset.cpb; if (val.m) { setCp(dbId, v.id, pid, cpStepDate(val, dir)); return; }
-    const l = cpValues(dbId, p, dbRows(dbId, v)), i = l.findIndex(x => x.k === val.k[0]); if (l.length) setCp(dbId, v.id, pid, { k: [l[(i + dir + l.length) % l.length].k] });
+    const l = cpValues(dbId, p, cpRows(dbId, v)), i = l.findIndex(x => x.k === val.k[0]); if (l.length) setCp(dbId, v.id, pid, { k: [l[(i + dir + l.length) % l.length].k] });
   } else cpSheet(dbId, v.id, pid);
-});
+}
 
 // works out what the chart shows: the buckets along X, the series, and a value for each
 function chartData(dbId, v) {
@@ -6940,8 +7023,9 @@ function drawTree() {
   for (const t of runList()) if (t.k) for (const id of sesActs(t)) runUp.add(id);
   const openTasks = new Map(); for (const k of S.tasks.values()) for (const x of actsOf(k)) openTasks.set(x, (openTasks.get(x) || 0) + 1);
   const where = a => parentsOf(a).filter(x => S.nodes.has(x)).map(x => path(x).join(' › ')).join(' · ');
-  const list = actList().filter(a => !hiddenBy(a) && (!q || pkNorm(a.name + ' ' + where(a)).includes(q)));
-  box.innerHTML = list.length ? list.map(a => activityRow(a, 0, 0, false, tot, runAct, runUp, openTasks, where(a), '#act')).join('')
+  const srt = srtRules('track').length > 0; srtBtn('track');
+  const list = srtList('track', actList().filter(a => !hiddenBy(a) && (!q || pkNorm(a.name + ' ' + where(a)).includes(q))));
+  box.innerHTML = list.length ? list.map(a => activityRow(a, 0, 0, false, tot, runAct, runUp, openTasks, where(a), srt ? undefined : '#act')).join('')
     : '<p class="empty">' + (q ? 'No activity matches “' + esc($('find').value.trim()) + '”.' : 'No activities yet. Use “Add an activity”. You can sort them into categories and projects from the Groups tab.') + '</p>';
   drawSelBar('a');
 }
@@ -7159,6 +7243,8 @@ function drawGroups() {
   $('gFin').setAttribute('aria-pressed', String(!!ui.fin)); $('gFin').innerHTML = 'Finished' + (nFin ? ' <span>' + nFin + '</span>' : '');
   const exp = ui.gexp || (ui.gexp = {});
   $('gAll').textContent = Object.keys(exp).length ? 'Close all' : 'Open all';
+  const srt = srtRules('groups').length > 0, by = l => srt ? srtList('groups', l) : l; srtBtn('groups');
+  document.querySelector('#v-groups .gtip').textContent = srt ? 'Sorted, so rows can’t be dragged. For your own order, tap the sort and choose “My own order”. Tap a name for its details, tasks and notes.' : 'To change the order, drag a row (on a phone, press and hold it first). Tap a name for its details, tasks and notes.';
   if (!S.ready) { box.innerHTML = ''; return; }
   const kids = kidsMap();
   const tot = totalsOnce(liveSessions(), T.weekStart(now()), now() + 1);
@@ -7173,7 +7259,7 @@ function drawGroups() {
     if (g) sub.push(groupInfo(x, kids));
     else { if (x.ps || x.pe) sub.push('Planned ' + (x.ps ? T.fmtDate(x.ps) : '…') + ' → ' + (x.pe ? T.fmtDate(x.pe) : '…')); if (openTasks.get(x.id)) sub.push(plural(openTasks.get(x.id), 'open task')); }
     return '<div class="node ' + (g ? 'grp' : 'act') + (x.arch ? ' arch' : '') + (x.finished ? ' fin' : '') + (on ? ' on' : '') + '" data-id="' + esc(x.id) + '"' +
-      (p !== null ? ' data-k="n" data-p="' + esc(p) + '" data-d="' + d + '"' : '') + (key ? ' data-key="' + esc(key) + '"' : '') + ' style="--d:' + Math.min(d, 8) + '">' +
+      (p !== null && !srt ? ' data-k="n" data-p="' + esc(p) + '" data-d="' + d + '"' : '') + (key ? ' data-key="' + esc(key) + '"' : '') + ' style="--d:' + Math.min(d, 8) + '">' +
       (nch ? '<button type="button" class="chev" data-act="chev" aria-expanded="' + open + '" aria-label="' + (open ? 'Close ' : 'Open ') + esc(x.name) + '">' + chevSVG + '</button>' : '<span class="sp"></span>') +
       '<button type="button" class="hit" data-act="det" title="Details, tasks and notes">' + ico(x) +
       '<span class="nm">' + (on ? '<span class="dot" title="Running"></span>' : '') + esc(x.name) + listNo(x) +
@@ -7191,8 +7277,8 @@ function drawGroups() {
     weekShown = true; return h;
   };
   if (q) { // a flat list of what matches
-    const hits = nodes().filter(x => gShown(x) && (!kind ? true : kind === 'project' ? isProject(x) : isCat(x)) && x.name.toLowerCase().includes(q))
-      .sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/')));
+    const hits = by(nodes().filter(x => gShown(x) && (!kind ? true : kind === 'project' ? isProject(x) : isCat(x)) && x.name.toLowerCase().includes(q))
+      .sort((a, b) => path(a.id).join('/').localeCompare(path(b.id).join('/'))));
     if (hits.length) out.push(head('Found', hits.length));
     for (const x of hits) out.push(row(x, 0, null, '', 0, false, inLine(x)));
     box.innerHTML = out.length ? out.join('') : '<p class="empty">Nothing matches “' + esc(q) + '”.</p>';
@@ -7204,7 +7290,7 @@ function drawGroups() {
     return;
   }
   const walk = (x, d, p, key, line) => {
-    const ch = (kids.get(x.id) || []).filter(gShown);
+    const ch = by((kids.get(x.id) || []).filter(gShown));
     const k = key + '/' + x.id, open = ch.length > 0 && !!exp[k];
     out.push(row(x, d, p, k, ch.length, open, line));
     if (open) for (const c of ch) walk(c, d + 1, x.id, k);
@@ -7214,10 +7300,10 @@ function drawGroups() {
     if (!list.length) out.push('<p class="gempty">' + empty + '</p>');
     for (const x of list) walk(x, 0, rootKey, sk, inLine(x));
   };
-  if (kind !== 'category') section('p', 'Projects', projRoots().filter(gShown), '#proj', 'project', 'Add a project', nFin && !ui.fin ? 'No open projects. Tap “Finished” above to see the finished ones.' : 'No projects yet.');
-  if (kind !== 'project') section('c', 'Categories', catRoots().filter(gShown), '#cat', 'category', 'Add a category', 'No categories yet.');
+  if (kind !== 'category') section('p', 'Projects', by(projRoots().filter(gShown)), '#proj', 'project', 'Add a project', nFin && !ui.fin ? 'No open projects. Tap “Finished” above to see the finished ones.' : 'No projects yet.');
+  if (kind !== 'project') section('c', 'Categories', by(catRoots().filter(gShown)), '#cat', 'category', 'Add a category', 'No categories yet.');
   if (!kind) {
-    const loose = (kids.get('') || []).filter(x => !isGroup(x) && gShown(x));
+    const loose = by((kids.get('') || []).filter(x => !isGroup(x) && gShown(x)));
     if (loose.length) { out.push(head('Not in a group', loose.length, 'activity', 'Add an activity')); for (const x of loose) walk(x, 0, '', 'l'); }
   }
   box.innerHTML = out.join('');
@@ -7239,6 +7325,181 @@ function drawToday() {
   const doneToday = [...S.done.values()].filter(t => t.done >= t0).length;
   $('today').innerHTML = '<p class="hint">' + (total ? T.fmtDur(total) + ' tracked so far today' : 'Nothing tracked yet today') + (doneToday ? ' · ' + plural(doneToday, 'task') + ' done' : '') + '.</p>' + list.map(r => sesHTML(r)).join('');
 }
+
+/* ---------- a sort for each list (2.35) ----------
+   Activities, Groups, Tasks and Notes: by any property, several one after the other. Kept on this device, like the filters.
+   With no sort, a list keeps your own order (the one you drag), which is never lost. */
+const SRT_X = { $last: { id: '$last', name: 'Last tracked', type: 'date' }, $today: { id: '$today', name: 'Time today', type: 'dur' } };
+const SRT = {
+  track: { db: ['db-activity'], x: ['$last', '$today'], word: 'activities', btn: 'aSort', own: 'My own order (drag the rows)' },
+  groups: { db: ['db-category', 'db-project', 'db-activity'], x: ['$last', '$today'], word: 'groups', btn: 'gSort', own: 'My own order (drag the rows)' },
+  tasks: { db: ['db-task'], x: ['$last'], word: 'tasks', btn: 'kSort', own: 'My own order (drag the rows)' },
+  notes: { db: ['db-note'], x: [], word: 'notes', btn: 'nSort', own: 'Last edited first (the usual order)' }
+};
+const srtSame = (p, q) => p.type === q.type && pkNorm(p.name) === pkNorm(q.name);
+function srtProps(tab) { // in the Groups tab: the properties of categories, projects and activities, each name once
+  const W = SRT[tab], out = W.x.map(id => SRT_X[id]);
+  for (const id of W.db) for (const p of allProps(id)) if (p.type !== 'button' && !out.some(q => q.id === p.id || (!p.builtin && !q.builtin && srtSame(p, q)))) out.push(p);
+  return out;
+}
+const srtRules = tab => { const l = ((ui.sorts || {})[tab]) || []; if (!l.length) return l; const ps = srtProps(tab); return l.filter(r => ps.some(p => p.id === r.p)); };
+let srtMemo = null;
+function srtTimes() { // when each thing was last tracked, and its time today
+  if (srtMemo && srtMemo.gen === dbGen && now() - srtMemo.at < 30000) return srtMemo;
+  const last = new Map(), up = new Map(), put = (id, ms) => { if (!(last.get(id) >= ms)) last.set(id, ms); };
+  const lift = id => { let s = up.get(id); if (!s) { s = T.ancestors(id, S.nodes); s.add(id); up.set(id, s); } return s; };
+  for (const r of [...S.sessions.values(), ...runList().map(x => ({ ...x, e: Math.max(now(), x.s) }))]) { if (r.k) put(r.k, r.e); for (const a of sesActs(r)) if (S.nodes.has(a)) for (const y of lift(a)) put(y, r.e); }
+  return (srtMemo = { gen: dbGen, at: now(), last, today: totalsOnce(liveSessions(), T.dayStart(now()), now() + 1) });
+}
+function srtList(tab, list) {
+  const rules = srtRules(tab); if (!rules.length) return list;
+  const all = srtProps(tab), of = rules.map(() => new Map());
+  const get = (x, i) => {
+    const id = rules[i].p;
+    if (id === '$last') return srtTimes().last.get(x.id) ?? null;
+    if (id === '$today') return srtTimes().today.get(x.id) || null;
+    const db = dbIdOf(x); // the same property, in the database of this item
+    if (!of[i].has(db)) { const src = all.find(p => p.id === id); of[i].set(db, findProp(db, id) || (src && !src.builtin && customProps(db).find(p => srtSame(p, src))) || null); }
+    const p = of[i].get(db); return p ? sortVal(x, p, db) : null;
+  };
+  const keys = new Map(list.map(x => [x.id, rules.map((r, i) => get(x, i))]));
+  return [...list].sort((a, b) => {
+    const ka = keys.get(a.id), kb = keys.get(b.id);
+    for (let i = 0; i < rules.length; i++) {
+      const x = ka[i], y = kb[i]; if (x === y) continue; if (x == null) return 1; if (y == null) return -1; // nothing there: at the end, both ways
+      const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
+      if (c) return rules[i].dir === 'desc' ? -c : c;
+    }
+    return 0;
+  });
+}
+const srtDown = p => p.id === '$last' || ['created', 'edited', 'completed', 'dur'].includes(p.type) || (p.type === 'number' && p.id !== '$no');
+const srtDirs = p => ['date', 'created', 'edited', 'completed'].includes(p.type) ? ['Oldest first', 'Newest first'] : ['number', 'dur', 'uid', 'files'].includes(p.type) ? ['Smallest first', 'Largest first'] :
+  p.type === 'check' ? ['Not ticked first', 'Ticked first'] : OPT_TYPES.includes(p.type) ? ['In the order of its options', 'In the opposite order'] : ['rollup', 'formula'].includes(p.type) ? ['Smallest or A first', 'Largest or Z first'] : ['A to Z', 'Z to A'];
+const srtSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M3.5 15.5L7 19l3.5-3.5M17 19V5M13.500 8.500L17 5l3.500 3.500"/></svg>';
+function srtBtn(tab) {
+  const b = $(SRT[tab].btn), l = srtRules(tab), p = l.length ? srtProps(tab).find(q => q.id === l[0].p) : null;
+  const h = srtSVG + '<span>' + (p ? esc(p.name) + ' ' + (l[0].dir === 'desc' ? '↓' : '↑') + (l.length > 1 ? ' +' + (l.length - 1) : '') : 'Sort') + '</span>';
+  if (b._h !== h) { b.innerHTML = h; b._h = h; b.classList.toggle('srton', !!p); b.setAttribute('aria-label', p ? 'Sort: by ' + p.name + ', ' + srtDirs(p)[l[0].dir === 'desc' ? 1 : 0].toLowerCase() : 'Sort the ' + SRT[tab].word); }
+}
+function srtSheet(tab) {
+  const W = SRT[tab], props = srtProps(tab), cur = () => srtRules(tab);
+  const set = l => { ui.sorts = { ...(ui.sorts || {}), [tab]: l }; if (!l.length) delete ui.sorts[tab]; saveUI(); render(); };
+  const opts = (sel, first) => (first ? '<option value=""' + (sel ? '' : ' selected') + '>' + esc(W.own) + '</option>' : '') + props.map(p => '<option value="' + esc(p.id) + '"' + (p.id === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
+  const html = () => {
+    const l = cur(), rows = l.length ? l : [null];
+    return '<h3 id="sheetTitle">Sort the ' + W.word + '</h3><div class="srtl">' + rows.map((r, i) => {
+      const p = r && props.find(q => q.id === r.p), d = p ? srtDirs(p) : null;
+      return '<div class="srtr"><span class="srtn">' + (i ? 'Then by' : 'Sort by') + '</span><select data-sp="' + i + '" aria-label="' + (i ? 'Then by' : 'Sort by') + '">' + opts(r && r.p, !i) + '</select>' +
+        (p ? '<select data-sd="' + i + '" aria-label="Which way"><option value="asc"' + (r.dir !== 'desc' ? ' selected' : '') + '>' + d[0] + '</option><option value="desc"' + (r.dir === 'desc' ? ' selected' : '') + '>' + d[1] + '</option></select>' : '') +
+        (l.length > 1 ? '<span class="srtm"><button type="button" class="dwtx" data-sm="' + i + '" data-dir="-1" aria-label="Move up"' + (i ? '' : ' disabled') + '>↑</button><button type="button" class="dwtx" data-sm="' + i + '" data-dir="1" aria-label="Move down"' + (i < l.length - 1 ? '' : ' disabled') + '>↓</button><button type="button" class="dwtx" data-sx="' + i + '" aria-label="Remove">×</button></span>' : '') + '</div>';
+    }).join('') + '</div>' + (l.length && l.length < 5 ? '<button type="button" class="btn sm" id="srAdd">' + plusSVG + ' Then by…</button>' : '') +
+      '<p class="hint">' + (l.length ? (tab === 'notes' ? 'What has no value goes at the end.' : 'What has no value goes at the end. Rows can’t be dragged while a sort is on; your own order is kept, and comes back when you choose it here.') : 'Choose any property. It applies straight away, on this device.') + (tab === 'groups' ? ' It sorts inside each group too.' : tab === 'tasks' ? ' It sorts inside each part of the list, and the subtasks too.' : '') + '</p>' +
+      '<div class="btns">' + (l.length ? '<button type="button" class="btn left" id="srOwn">Stop sorting</button>' : '') + '<button type="button" class="btn pri" data-x>Done</button></div>';
+  };
+  openSheet(html(), sh => {
+    const redraw = sel => { sh.innerHTML = html(); const f = sel && sh.querySelector(sel); if (f) { const b = f.matches('select') ? f.nextElementSibling && f.nextElementSibling.matches('.selb') ? f.nextElementSibling : f : f; if (b.focus) b.focus({ preventScroll: true }); } };
+    sh.addEventListener('change', e => {
+      const t = e.target, l = cur().map(r => ({ ...r }));
+      if (t.dataset.sp != null) { const i = +t.dataset.sp, p = props.find(q => q.id === t.value); if (!p) { set([]); redraw(); return; } l[i] = { p: p.id, dir: srtDown(p) ? 'desc' : 'asc' }; set(l.filter((r, j) => j === i || r.p !== p.id)); redraw('[data-sd]'); }
+      else if (t.dataset.sd != null) { l[+t.dataset.sd].dir = t.value; set(l); redraw('[data-sd="' + t.dataset.sd + '"]'); }
+    });
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('#srAdd,#srOwn,[data-sx],[data-sm]'); if (!b) return; const l = cur().map(r => ({ ...r }));
+      if (b.id === 'srOwn') set([]);
+      else if (b.id === 'srAdd') { const p = props.find(q => !l.some(r => r.p === q.id) && !SRT_X[q.id]); if (p) l.push({ p: p.id, dir: srtDown(p) ? 'desc' : 'asc' }); set(l); redraw('[data-sp="' + (l.length - 1) + '"]'); return; }
+      else if (b.dataset.sx != null) { l.splice(+b.dataset.sx, 1); set(l); }
+      else { const i = +b.dataset.sm, j = i + +b.dataset.dir; [l[i], l[j]] = [l[j], l[i]]; set(l); }
+      redraw('[data-sp]');
+    });
+  }, { noFocus: true });
+}
+
+/* ---------- the Notes tab: parameters, a filter, a sort, and properties on the cards (2.35) ----------
+   The parameters of the tab and the properties on the cards are in the settings, so they sync: S.settings.notes = { ps, show }.
+   The value chosen for a parameter, the filter and the sort stay on this device. */
+const ntSet = () => S.settings.notes || {};
+const putNt = o => { Store.setSettings({ notes: { ...ntSet(), ...o } }); render(); };
+const NOTES_VIEW = () => ({ id: '@notes', name: 'Notes', chart: { ps: ntSet().ps || [] } });
+const nTree = () => T.filterTree(ui.nTree || {});
+const setNTree = t => { ui.nTree = T.filterTree(t); saveUI(); render(); };
+function noteBase() { // what the search and the filter leave
+  const q = ui.nq.trim().toLowerCase(), tree = nTree(), n = treeCount(tree);
+  return [...S.notes.values()].filter(x => (!q || (x.title + '\n' + x.body).toLowerCase().includes(q)) && (!n || matchTree(x, tree, 'db-note', true)));
+}
+function noteRows() { // …and the parameters
+  const v = NOTES_VIEW(), vals = cpVals('db-note', v), on = chParams('db-note', v).filter(q => vals[q.p]), base = noteBase(); let l = base;
+  for (const q of on) l = l.filter(cpTest('db-note', q, vals[q.p], base));
+  return { list: l, on, vals, base };
+}
+const ntShown = () => (ntSet().show || customProps('db-note').map(p => p.id)).map(id => findProp('db-note', id)).filter(p => p && p.type !== 'button' && p.id !== '$title');
+function noteBits(n, ps) { // the filled-in properties of a note, for its card
+  const out = [];
+  for (const p of ps) {
+    const v = pval(n, p, 'db-note'); if (isEmptyV(v) || (p.type === 'check' && !v)) continue;
+    if (OPT_TYPES.includes(p.type)) out.push((Array.isArray(v) ? v : [v]).map(k => optOf(p, k)).filter(Boolean).map(pill).join(' '));
+    else if (p.type === 'check') out.push('<span class="ncv">✓ ' + esc(p.name) + '</span>');
+    else { const t = p.type === 'files' ? plural(v.length, 'picture') : valText(n, p, 'db-note', v); if (t) out.push('<span class="ncv"><i>' + esc(p.name) + '</i> ' + esc(t.length > 70 ? t.slice(0, 69) + '…' : t) + '</span>'); }
+  }
+  return out.length ? '<span class="ncps">' + out.join(' ') + '</span>' : '';
+}
+function drawNoteTools(tree) {
+  const n = treeCount(tree), b = $('nfBtn').querySelector('.nb'); b.hidden = !n; b.textContent = n || '';
+  const h = ruleChips('db-note', tree, 'nf'); if ($('nRules')._h !== h) { $('nRules').innerHTML = h; $('nRules')._h = h; }
+  const box = $('nPars'), fe = document.activeElement, fc = fe && fe.closest && fe.closest('#nPars .chp'), p = chParBar('db-note', NOTES_VIEW());
+  if (box._h !== p) {
+    const fk = fc ? '.chp[data-cp="' + CSS.escape(fc.dataset.cp) + '"] ' + (fe.dataset.cpb ? '[data-cpb="' + fe.dataset.cpb + '"]' : '[data-cpo]') : '';
+    box.innerHTML = p; box._h = p; if (fk) { const el = box.querySelector(fk) || box.querySelector('[data-cpo]'); if (el) el.focus({ preventScroll: true }); }
+  }
+}
+// the rules of a filter as chips: tap one to change them, × to take it away
+function ruleChips(dbId, tree, k) {
+  const n = treeCount(tree), simple = tree.op === 'and' && tree.rules.every(r => !r.rules); if (!n) return '';
+  return simple ? tree.rules.map((f, i) => ruleSet(f) && findProp(dbId, f.p) ? '<span class="rchip f"><button type="button" data-' + k + '="edit">' + esc(ruleText(dbId, f)) + '</button><button type="button" data-' + k + '="' + i + '" aria-label="Remove this rule">×</button></span>' : '').join('')
+    : '<span class="rchip f"><button type="button" data-' + k + '="edit">' + plural(n, 'rule') + ' (' + (tree.op === 'or' ? 'any' : 'all') + ')</button><button type="button" data-' + k + '="all" aria-label="Remove the filter">×</button></span>';
+}
+function noteFilterSheet() {
+  if (!guard()) return;
+  const tree = JSON.parse(JSON.stringify(nTree())), first = customProps('db-note').find(p => p.type !== 'button') || findProp('db-note', '$links');
+  if (!tree.rules.length) tree.rules.push({ p: first.id, op: OPS[filterKind(first)][0][0], v: '' });
+  openSheet('<h3 id="sheetTitle">Filter the notes</h3><p class="hint">Only the notes that match are shown. Join the rules with “and” or “or”. A parent also counts for everything inside it.</p><div id="fEd" class="fed"></div><p class="hint" id="fN" role="status"></p>' +
+    '<div class="btns"><button type="button" class="btn left" id="fClear">Clear all</button><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn pri" id="fSave">Apply</button></div>', sh => {
+    const count = () => { const t = T.filterTree(tree); sh.querySelector('#fN').textContent = treeCount(t) ? 'Matches ' + [...S.notes.values()].filter(x => matchTree(x, t, 'db-note', true)).length + ' of ' + plural(S.notes.size, 'note') + '.' : ''; };
+    filterEditor(sh.querySelector('#fEd'), 'db-note', tree, count); count();
+    sh.addEventListener('click', e => { const b = e.target.closest('#fClear,#fSave'); if (!b) return; closeSheet(); setNTree(b.id === 'fClear' ? {} : tree); });
+  });
+}
+function notePropsSheet() { // the properties of your notes: new ones, and which show on the cards
+  if (!guard()) return;
+  const html = () => {
+    const on = new Set(ntShown().map(p => p.id)), l = allProps('db-note').filter(p => p.id !== '$title' && p.type !== 'button').sort((a, b) => !!a.builtin - !!b.builtin);
+    return '<h3 id="sheetTitle">Properties of your notes</h3><p class="hint">Every note can have them. You fill them in when a note is open, under its title.</p>' + (customProps('db-note').length ? '' : '<p class="pgnone">You have none of your own yet: a subject, a mood, a date, a rating…</p>') +
+      '<div class="pslist">' + l.map(p => '<div class="psrow"><span class="pti" aria-hidden="true">' + PT_ICON[p.type] + '</span><span class="psn">' + esc(p.name) + (p.builtin ? '' : ' <small>' + PT_NAMES[p.type] + '</small>') + '</span>' + (p.builtin ? '' : '<button type="button" class="btn sm" data-pe="' + esc(p.id) + '">Edit</button>') +
+        '<label class="chk"><input type="checkbox" data-ns="' + esc(p.id) + '"' + (on.has(p.id) ? ' checked' : '') + ' aria-label="Show ' + esc(p.name) + ' on the cards"> On the cards</label></div>').join('') + '</div>' +
+      '<div class="btns"><button type="button" class="btn left" id="ntNew">' + plusSVG + ' New property</button><button type="button" class="btn pri" data-x>Done</button></div>';
+  };
+  openSheet(html(), sh => {
+    sh.addEventListener('change', e => { const id = e.target.dataset.ns; if (!id) return; const l = ntShown().map(p => p.id).filter(x => x !== id); if (e.target.checked) l.push(id); putNt({ show: l }); });
+    sh.addEventListener('click', e => {
+      const b = e.target.closest('[data-pe],#ntNew'); if (!b) return; onCloseFn = null; closeSheet();
+      if (b.dataset.pe) propEditor('db-note', b.dataset.pe); else propEditor('db-note', null, id => { if (ntSet().show && id) putNt({ show: [...ntSet().show, id] }); });
+    });
+  }, { noFocus: true });
+}
+// a note made while something is chosen gets it, so that it shows where you are
+function newNote() {
+  const { on, vals } = noteRows(), tree = nTree(), props = {}, links = [];
+  Object.assign(props, presetFor('db-note', { filter: tree, group: null }).props);
+  for (const q of on) {
+    const p = findProp('db-note', q.p), v = vals[q.p]; if (!p || !v) continue;
+    if (p.id === '$links' && v.k && v.k.length === 1 && v.k[0]) links.push(v.k[0]);
+    if (p.builtin || isRO(p)) continue;
+    if (v.k && v.k.length === 1 && v.k[0] !== '') { const k = v.k[0]; if (p.type === 'select' || p.type === 'status') props[p.id] = k; else if (p.type === 'multi' || (p.type === 'relation' && p.own !== false)) props[p.id] = [k]; else if (p.type === 'check') props[p.id] = k === '1'; else if (p.type === 'number' && k[0] === '=') props[p.id] = +k.slice(1); }
+    else if (p.type === 'date' && v.m === 'day') props[p.id] = cpDay(v.d);
+  }
+  openNote(null, { links, props });
+}
+function clearNotes() { ui.nq = ''; $('nq').value = ''; ui.nTree = {}; if (ui.chp) delete ui.chp['db-note|@notes']; saveUI(); render(); }
 
 /* ---------- the groups of the Tasks tab, arranged your way (2.33) ----------
    “Group by” cuts the tasks into parts: the parts of the date (overdue, today…), the categories, or the values of any
@@ -7454,6 +7715,7 @@ function drawTFilter(fit) { // fit: the ids that pass the filter on properties, 
 function drawTasks() {
   const tree = tkTree(), fit = treeCount(tree) ? new Set([...S.tasks.values()].filter(t => tkPass(t, tree)).map(t => t.id)) : null;
   drawTFilter(fit); drawTkFilter(tree); tvFill('tgBy', tgBy(), tgByOptions()); $('tgArr').hidden = tgBy() === 'none';
+  const srt = srtRules('tasks').length > 0; srtBtn('tasks');
   $('showDone').checked = !!ui.showDone;
   const filterIds = ui.tFilter && S.nodes.has(ui.tFilter) ? new Set([ui.tFilter, ...T.descendants(ui.tFilter, kidsMap())]) : null;
   const pass = t => (!filterIds || actsOf(t).some(x => filterIds.has(x))) && (!fit || !S.done.has(t.id) || tkPass(t, tree));
@@ -7469,8 +7731,8 @@ function drawTasks() {
   const n = now();
   // inside each group the tasks keep the order you give them (drag them, or Alt+↑/↓)
   const part = t => { const p = parentsOf(t).map(x => S.tasks.get(x)).filter(Boolean); return p.length ? p.map(x => x.title).join(', ') : ''; }; // its parent task is left out of the list
-  const rows = (t, d, p) => { const ch = kids.get(t.id) || []; return taskRow(t, d, tt, ch.length > 0, false, p, d ? '' : part(t)) + (ch.length && !ui.tclosed[t.id] ? ch.map(c => rows(c, d + 1, t.id)).join('') : ''); };
-  const M = tgModel(tgBy()), tops = (kids.get('') || []).map(t => [t, M.keysOf(t)]);
+  const rows = (t, d, p) => { const ch = srtList('tasks', kids.get(t.id) || []); return taskRow(t, d, tt, ch.length > 0, false, srt ? undefined : p, d ? '' : part(t)) + (ch.length && !ui.tclosed[t.id] ? ch.map(c => rows(c, d + 1, t.id)).join('') : ''); };
+  const M = tgModel(tgBy()), tops = srtList('tasks', kids.get('') || []).map(t => [t, M.keysOf(t)]);
   let html = '', nh = 0, th = 0;
   for (const g of tgLayout(M)) {
     const list = tops.filter(([, ks]) => ks.some(k => g.keys.includes(k))).map(x => x[0]); if (!list.length) continue;
@@ -7494,14 +7756,15 @@ function drawTasks() {
 }
 
 function drawNotes() {
-  const q = ui.nq.trim().toLowerCase();
-  const list = [...S.notes.values()].filter(n => !q || (n.title + '\n' + n.body).toLowerCase().includes(q)).sort((a, b) => b.updated - a.updated);
+  const tree = nTree(), { list: l0, base, on } = noteRows(), ps = ntShown(), q = ui.nq.trim(), some = !!(q || treeCount(tree) || on.length);
+  const list = srtList('notes', l0.sort((a, b) => b.updated - a.updated));
+  drawNoteTools(tree); srtBtn('notes');
   $('nlist').innerHTML = list.length ? '<div class="ncards">' + list.map(n => {
     const ls = parentIds(n), l = ls.length ? anyItem(ls[0]) : null;
     const cover = T.noteImages(n.body)[0];
-    return '<button type="button" class="ncard" data-note="' + esc(n.id) + '"' + (ui.nsel ? ' aria-pressed="' + ui.nsel.has(n.id) + '"' : '') + '><span class="nbox" aria-hidden="true"></span>' + (cover ? '<img class="ncover" data-img="' + esc(cover) + '" alt="">' : '') + '<b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' +
+    return '<button type="button" class="ncard" data-note="' + esc(n.id) + '"' + (ui.nsel ? ' aria-pressed="' + ui.nsel.has(n.id) + '"' : '') + '><span class="nbox" aria-hidden="true"></span>' + (cover ? '<img class="ncover" data-img="' + esc(cover) + '" alt="">' : '') + '<b>' + esc(n.title || 'Untitled note') + '</b><p>' + esc(T.notePreview(n.body, 160) || 'Empty') + '</p>' + noteBits(n, ps) +
       '<small>' + (l ? '<span class="tag" style="--c:' + T.safeColor(S.nodes.has(l.id) ? l.color : '#78909c') + '">' + esc(itemName(l)) + '</span> ' + (ls.length > 1 ? '+' + (ls.length - 1) + ' ' : '') : '') + esc(shortDay(n.updated)) + '</small></button>';
-  }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : q ? 'No note matches “' + esc(q) + '”.' : 'No notes yet. A note can stand alone, or have a parent: a category, a project, an activity or a task.') + '</p>';
+  }).join('') + '</div>' : '<p class="empty">' + (!S.ready ? 'Loading…' : some && S.notes.size ? 'No note matches' + (q ? ' “' + esc(q) + '”' : '') + (treeCount(tree) || on.length ? ' what you chose' : '') + '. <button type="button" class="btn sm" data-nclear>Show all the notes</button>' : 'No notes yet. A note can stand alone, or have a parent: a category, a project, an activity or a task.') + '</p>';
   fillImages($('nlist'));
   drawSelBar('n');
 }
@@ -7612,12 +7875,12 @@ function trashSheet(id) {
 // Records: every session (of an activity, or of a task with a timer), and every task ticked off without a timer.
 function records() {
   const out = [], withSes = new Set();
-  for (const r of S.sessions.values()) { out.push({ key: 's:' + r.id, kind: 's', type: r.k ? 'task' : 'activity', at: r.s, a: r.a, r }); if (r.k) withSes.add(r.k); }
+  for (const r of S.sessions.values()) { out.push({ key: 's:' + r.id, kind: 's', type: recType(r), at: r.s, a: r.a, r }); if (r.k) withSes.add(r.k); }
   for (const t of S.done.values()) if (!withSes.has(t.id)) out.push({ key: 'd:' + t.id, kind: 'd', type: 'task', at: t.done, a: t.a, t });
   return out.sort((x, y) => y.at - x.at);
 }
 function recHTML(x, sel) {
-  const typ = x.type === 'task' ? 'Task' : 'Activity', tcls = x.type === 'task' ? 't-task' : 't-act';
+  const typ = REC_NAME[x.type], tcls = REC_CLS[x.type];
   let name, sub, time, dur, extra, icon;
   if (x.kind === 's') {
     const r = x.r, p = path(r.a), a = S.nodes.get(r.a);
@@ -7631,7 +7894,7 @@ function recHTML(x, sel) {
   } else {
     const t = x.t, a = S.nodes.get(t.a);
     name = t.title; sub = actsOf(t).filter(x => S.nodes.has(x)).map(x => path(x).join(' › ')).join(' · ') || 'No activity';
-    time = 'Done at ' + hm(t.done); dur = '—';
+    time = 'Done at ' + hm(t.done); dur = sel ? '—' : '<span class="addt">+ time</span>';
     extra = t.note ? esc(T.notePreview(t.note, 120)) : '';
     icon = ico(a || { name }, true);
   }
@@ -7642,7 +7905,7 @@ function recHTML(x, sel) {
 }
 /* ---------- running timers at the top of the records (2.31) ---------- */
 function liveHTML(raw, off) {
-  const t = runView(raw), k = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null, a = S.nodes.get(t.a), p = path(t.a), typ = t.k ? 'Task' : 'Activity', tcls = t.k ? 't-task' : 't-act';
+  const t = runView(raw), k = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null, a = S.nodes.get(t.a), p = path(t.a), typ = REC_NAME[recType(t)], tcls = REC_CLS[recType(t)];
   const name = t.k ? (k ? k.title : 'A task') : p[p.length - 1], sub = t.k ? (t.a ? p.join(' › ') : 'No activity') : p.slice(0, -1).join(' › ');
   return '<div class="livew"><button type="button" class="rec live" data-live="' + esc(t.id) + '"' + (off ? ' disabled' : '') + '><span class="box"></span><span class="ty ' + tcls + '">' + typ + '</span>' + ico(a || { name }, true) +
     '<span class="nm">' + esc(name) + '<small><span class="ty2 ' + tcls + '">' + typ + '</span>' + (sub ? ' ' + esc(sub) : '') + '</small></span>' +
@@ -7688,7 +7951,7 @@ function drawHist() {
   if (ui.hType) list = list.filter(x => x.type === ui.hType);
   let live = runList().sort((x, y) => y.s - x.s);
   if (ui.hAct && S.nodes.has(ui.hAct)) { const ids = new Set([ui.hAct, ...T.descendants(ui.hAct, kidsMap())]); live = live.filter(t => sesActs(t).some(y => ids.has(y))); }
-  if (ui.hType) live = live.filter(t => (t.k ? 'task' : 'activity') === ui.hType);
+  if (ui.hType) live = live.filter(t => recType(t) === ui.hType);
   const days = new Map(); let more = false;
   for (const x of list) {
     const k = T.dayKey(x.at);
@@ -7724,33 +7987,49 @@ function drawHist() {
   }
 }
 
-/* ---------- a task ticked off without a timer ---------- */
+/* ---------- a finished task: when it was finished, and the time it took if you want it (2.35) ---------- */
 function doneSheet(id) {
   const t = S.done.get(id); if (!t) return;
-  let at = t.done;
-  openSheet('<h3 id="sheetTitle">Finished task' + (t.no ? ' ' + idNo(t) : '') + '</h3><form novalidate><p style="margin:0 0 4px"><b>' + esc(t.title) + '</b> <span class="ty2 t-task">Task</span></p>' +
-    '<p class="hint">' + esc(actsOf(t).filter(x => S.nodes.has(x)).map(x => path(x).join(' › ')).join(' · ') || 'No activity') + '</p>' +
-    dtField('dAt', 'Finished at') +
-    '<p class="hint" style="margin-top:-4px">It’s the moment you ticked the task, unless you change it here.</p>' +
+  let at = t.done, len = 0; const had = [...S.sessions.values()].filter(r => r.k === id), hadT = had.reduce((n, r) => n + r.e - r.s, 0), a0 = S.nodes.get(t.a);
+  openSheet('<h3 id="sheetTitle">Finished task' + (t.no ? ' ' + idNo(t) : '') + '</h3><form novalidate><div class="prevcard" id="dPrev" aria-live="polite"></div>' +
+    '<p class="hint" style="margin-top:-6px">' + esc(actsOf(t).filter(x => S.nodes.has(x)).map(x => path(x).join(' › ')).join(' · ') || 'No activity') + (had.length ? ' · ' + T.fmtDur(hadT) + ' already tracked in ' + plural(had.length, 'record') : '') + '</p>' +
+    dtField('dAt', 'Finished at (end)') +
+    '<div class="f">' + (had.length ? 'Add more time' : 'How long it took') + '<div class="quick dlen"><button type="button" class="btn sm" data-dlen="0">Not timed</button>' + DURS.map(([m, l]) => '<button type="button" class="btn sm" data-dlen="' + m + '">' + l + '</button>').join('') + '</div>' +
+      '<div class="durin"><label><input type="text" inputmode="numeric" id="dH" maxlength="3" aria-label="Hours"> h</label><label><input type="text" inputmode="numeric" id="dM" maxlength="4" aria-label="Minutes"> min</label></div></div>' +
+    dtField('dSt', 'Started at') +
+    '<p class="hint" style="margin-top:-4px">Give the length or the start: the other follows. The time then counts in its activity and in Totals.</p>' +
     (t.note ? '<p>' + esc(t.note) + '</p>' : '') +
     '<p class="err" id="dErr" hidden></p>' +
     '<div class="btns"><button type="button" class="btn warn left" id="dDel">Delete</button><button type="button" class="btn" id="dUn">Mark as not done</button><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">Save</button></div></form>', sh => {
     const q = x => sh.querySelector(x);
-    const late = () => at > now() + 60000;
-    const show = () => { setDT(q('#dAt'), at); q('#dErr').textContent = 'That time is in the future.'; q('#dErr').hidden = !late(); };
+    const bad = () => at > now() + 60000 ? 'That time is in the future.' : len < 0 ? 'The start has to be before the end.' : '';
+    const show = src => {
+      setDT(q('#dAt'), at);
+      if (len) setDT(q('#dSt'), at - len); else { q('#dSt .dd').textContent = 'Not set'; q('#dSt .tt').textContent = ''; }
+      for (const b of sh.querySelectorAll('[data-dlen]')) b.setAttribute('aria-pressed', String(+b.dataset.dlen * 60000 === len));
+      if (src !== 'typed') { const m = Math.max(0, Math.round(len / 60000)); q('#dH').value = len > 0 ? Math.floor(m / 60) : ''; q('#dM').value = len > 0 ? m % 60 : ''; }
+      q('#dPrev').innerHTML = (a0 ? ico(a0) : taskIco) + '<span class="pn"><b>' + esc(t.title) + '</b><small>' + (len > 0 ? (T.dayStart(at - len) === T.dayStart(at) ? '' : esc(shortDate(at - len)) + ', ') + fmtHMS(at - len) + ' – ' + fmtHMS(at) : 'Done at ' + fmtHMS(at)) + '</small></span><span class="pd' + (len < 0 ? ' bad' : '') + '">' + (len > 0 ? durText(len) : len < 0 ? 'Start after end' : 'No time') + '</span>';
+      q('#dErr').textContent = bad(); q('#dErr').hidden = !bad();
+    };
     q('#dAt').addEventListener('click', async () => { const v = await pickDateTime(at, 'Finished at'); if (v == null || !sh.isConnected) return; at = v; show(); });
+    q('#dSt').addEventListener('click', async () => { const v = await pickDateTime(at - (len || 30 * 60000), 'Started at'); if (v == null || !sh.isConnected) return; len = at - v; show(); });
     q('form').addEventListener('click', ev => {
-      const b = ev.target.closest('.qrow button'); if (!b) return;
-      if (b.dataset.qm) at += (+b.dataset.qm) * 60000; else if (b.hasAttribute('data-qnow')) at = now();
+      const d = ev.target.closest('[data-dlen]'); if (d) { len = +d.dataset.dlen * 60000; show(); return; }
+      const b = ev.target.closest('.qrow button'); if (!b) return; const st = b.closest('.qrow').dataset.q === 'dSt';
+      if (st) len = b.dataset.qm ? len - (+b.dataset.qm) * 60000 : at - now(); // the start moves, the end stays
+      else if (b.dataset.qm) at += (+b.dataset.qm) * 60000; else if (b.hasAttribute('data-qnow')) at = now();
       show();
     });
+    for (const i of ['#dH', '#dM']) q(i).addEventListener('input', () => { const n = s => { const x = parseFloat(String(s).replace(',', '.')); return Number.isFinite(x) && x > 0 ? x : 0; }; len = Math.round((n(q('#dH').value) * 60 + n(q('#dM').value)) * 60000); show('typed'); });
     q('form').addEventListener('submit', ev => {
       ev.preventDefault();
-      if (late()) { show(); return; }
+      if (bad()) { show(); return; }
       onCloseFn = null; closeSheet();
-      const cur = S.done.get(id); if (!cur || at === cur.done) return;
-      Store.putDone({ ...cur, done: at });
-      toast('Finished time changed to ' + dayTitle(at) + ' at ' + hm(at) + '.', 'Undo', () => Store.putDone(cur));
+      const cur = S.done.get(id); if (!cur || (at === cur.done && !len)) return;
+      if (at !== cur.done) Store.putDone({ ...cur, done: at });
+      if (!len) { toast('Finished time changed to ' + dayTitle(at) + ' at ' + hm(at) + '.', 'Undo', () => Store.putDone(cur)); return; }
+      const rid = T.uid('r'); Store.putSession({ id: rid, a: cur.a || null, k: id, kt: cur.title, s: at - len, e: at, c: '', t: [] });
+      toast(durText(len) + ' added to “' + cur.title + '”, ' + hm(at - len) + ' – ' + hm(at) + '.', 'Undo', () => { Store.delSession(rid); if (S.done.has(id)) Store.putDone(cur); toast('The time is gone again.'); });
     });
     show();
     sh.querySelector('#dUn').addEventListener('click', () => { onCloseFn = null; closeSheet(); untick(id); toast('Back in your tasks: ' + t.title, 'Undo', () => tick(id)); });
@@ -9040,7 +9319,12 @@ $('xEmpty').addEventListener('click', () => {
   const n = S.trash.size; if (!n) return;
   confirmSheet('Empty the Trash?', plural(n, 'thing') + ' will be deleted forever, on every device. This can’t be undone.', [{ label: 'Delete forever', cls: 'warn', fn: () => { forgetTrash([...S.trash.keys()]); toast('The Trash is empty.'); } }]);
 });
-$('addNote').addEventListener('click', () => openNote(null, null));
+$('addNote').addEventListener('click', () => newNote());
+$('nfBtn').addEventListener('click', () => noteFilterSheet());
+$('nSort').addEventListener('click', () => srtSheet('notes')); $('aSort').addEventListener('click', () => srtSheet('track')); $('gSort').addEventListener('click', () => srtSheet('groups')); $('kSort').addEventListener('click', () => srtSheet('tasks'));
+$('nPropB').addEventListener('click', () => notePropsSheet());
+$('nRules').addEventListener('click', e => { const b = e.target.closest('[data-nf]'); if (!b) return; const w = b.dataset.nf, t = nTree(); if (w === 'edit') noteFilterSheet(); else setNTree(w === 'all' ? {} : { op: t.op, rules: t.rules.filter((x, i) => i !== +w) }); });
+$('nlist').addEventListener('click', e => { if (e.target.closest('[data-nclear]')) clearNotes(); });
 
 $('hAct').addEventListener('change', e => { ui.hAct = e.target.value; ui.hDays = 14; saveUI(); render(); });
 $('hType').addEventListener('change', e => { ui.hType = e.target.value; ui.hDays = 14; saveUI(); render(); });

@@ -520,6 +520,12 @@
         sets[by] = l.slice(0, 400).filter(g => g && typeof g === 'object' && key(g.id) && Array.isArray(g.keys)).map(g => ({ id: g.id, name: str(g.name, 80).trim(), keys: g.keys.filter(key).slice(0, 600), ...(g.hide ? { hide: true } : {}) })).filter(g => g.keys.length);
       if (Object.keys(sets).length) o.tg = { sets };
     }
+    const nt = x.notes && typeof x.notes === 'object' ? x.notes : null, id = k => typeof k === 'string' && /^[\w$-]{1,100}$/.test(k); // the Notes tab (2.35)
+    if (nt) {
+      const seen = new Set(), ps = (Array.isArray(nt.ps) ? nt.ps : []).map(q => q && id(q.p) && !seen.has(q.p) && seen.add(q.p) ? { p: q.p, on: (Array.isArray(q.on) ? q.on : []).filter(id).slice(0, 80) } : null).filter(Boolean).slice(0, 12);
+      const show = Array.isArray(nt.show) ? [...new Set(nt.show.filter(id))].slice(0, 80) : null;
+      if (ps.length || show) o.notes = { ps, ...(show ? { show } : {}) };
+    }
     return o;
   }
 
@@ -899,7 +905,7 @@
     return '\ufeff' + rows.join('\n') + '\n';
   }
 
-  // Records for Notion, one row each: sessions (Type "Activity", or "Task" for a task's timer), tasks ticked off without
+  // Records for Notion, one row each: sessions (Type "Activity", "Project" or "Category", or "Task" for a task's timer), tasks ticked off without
   // a timer, and (o.open) tasks with no time yet. Status says where a task is: "Not started", "In Progress" (time has
   // been measured) or "Done". Parent and Child: the direct parents and children of the row's activity or task, with
   // their ID numbers, in numbered columns (Parent 1, Parent ID 1, Parent 2…) or, with o.joined, one column each with
@@ -909,6 +915,7 @@
     const taskNo = id => taskNoOf ? taskNoOf(id) : null;
     const hm = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
     const aNo = a => (nodesById.get(a) || {}).no || '';
+    const kindName = a => { const n = nodesById.get(a); return n && n.kind === 'group' ? (n.nature === 'project' ? 'Project' : 'Category') : 'Activity'; }; // a record can belong to a project itself (2.35)
     const names = a => { const p = a ? pathNames(a, nodesById) : []; const name = p.length ? p[p.length - 1] : a ? 'Unknown activity' : 'No activity'; return [name, p.join(' / ') || name]; };
     const tagNames = l => (l || []).map(id => (tagsById.get(id) || {}).name || '').filter(Boolean).join(', ');
     const status = id => (id && o.statusOf ? o.statusOf(id) : '') || '';
@@ -917,7 +924,7 @@
     const open = [...(o.open || [])].sort((x, y) => (x.created || 0) - (y.created || 0));
     const rows = [];
     for (const { r, t } of items) {
-      if (r) rows.push({ f: r.k ? fam('task', r.k) : fam('node', r.a), c: [r.k ? 'Task' : 'Activity', r.no || '', r.k ? (taskNo(r.k) || '') : '', r.k ? status(r.k) : '', aNo(r.a), ...names(r.a), r.kt || '',
+      if (r) rows.push({ f: r.k ? fam('task', r.k) : fam('node', r.a), c: [r.k ? 'Task' : kindName(r.a), r.no || '', r.k ? (taskNo(r.k) || '') : '', r.k ? status(r.k) : '', aNo(r.a), ...names(r.a), r.kt || '',
         dayKey(r.s), dayKey(r.s) + ' ' + hm(r.s), dayKey(r.e) + ' ' + hm(r.e), ((r.e - r.s) / 60000).toFixed(2), fmtClock(r.e - r.s), r.c || '', tagNames(r.t)] });
       else rows.push({ f: fam('task', t.id), c: ['Task', '', t.no || '', status(t.id) || 'Done', aNo(t.a), ...names(t.a), t.title || '', dayKey(t.done), '', dayKey(t.done) + ' ' + hm(t.done), '', '', t.note || '', ''] });
     }

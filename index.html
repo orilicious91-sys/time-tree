@@ -139,6 +139,7 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
       <div class="tools">
         <input id="find" type="search" placeholder="Find an activity" aria-label="Find an activity">
         <button id="addNode" class="btn pri" type="button">Add an activity</button>
+        <button id="aSort" class="btn sortb" type="button">Sort</button>
         <button id="aSelBtn" class="btn" type="button">Select</button>
       </div>
       <p class="hint" id="aSelHelp" hidden>Tap activities to select them. On a computer, Shift-click selects everything between two activities.</p>
@@ -164,7 +165,7 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
   <div class="chips" role="toolbar" aria-label="What to show">
     <span id="gKind" class="chipg" role="group" aria-label="Show"><button type="button" data-k="">All</button><button type="button" data-k="project">Projects</button><button type="button" data-k="category">Categories</button></span>
     <span class="chipsep" aria-hidden="true"></span>
-    <button type="button" id="gArch" aria-pressed="false">Archived</button><button type="button" id="gFin" aria-pressed="false">Finished</button><button type="button" id="gAll">Open all</button>
+    <button type="button" id="gSort" class="sortb">Sort</button><button type="button" id="gArch" aria-pressed="false">Archived</button><button type="button" id="gFin" aria-pressed="false">Finished</button><button type="button" id="gAll">Open all</button>
   </div>
   <div id="gtree" class="tree"></div>
   <p class="hint gtip">To change the order, drag a row (on a phone, press and hold it first). Tap a name for its details, tasks and notes.</p>
@@ -202,6 +203,7 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
     <button id="tfBtn" class="btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filter<span class="nb" hidden></span></button>
     <select id="tgBy" aria-label="Group by"></select>
     <button id="tgArr" class="btn" type="button">Arrange</button>
+    <button id="kSort" class="btn sortb" type="button">Sort</button>
     <label class="chk"><input type="checkbox" id="showDone"> Show finished tasks</label>
     <button id="kSelBtn" class="btn" type="button">Select</button>
   </div>
@@ -239,9 +241,16 @@ h2{font-size:20px;margin:0 0 10px;font-weight:700}
 <section id="v-notes" class="view" hidden>
   <div class="tools">
     <input id="nq" type="search" placeholder="Search your notes" aria-label="Search your notes">
-    <button id="nSelBtn" class="btn" type="button">Select</button>
     <button id="addNote" class="btn pri" type="button">New note</button>
   </div>
+  <div class="tools tktools ntools2">
+    <button id="nfBtn" class="btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filter<span class="nb" hidden></span></button>
+    <button id="nSort" class="btn sortb" type="button">Sort</button>
+    <button id="nPropB" class="btn" type="button">Properties</button>
+    <button id="nSelBtn" class="btn" type="button">Select</button>
+  </div>
+  <div class="dbrules" id="nRules"></div>
+  <div id="nPars"></div>
   <p class="hint" id="nSelHelp" hidden>Tap notes to select them. On a computer, Shift-click selects everything between two notes.</p>
   <div id="nlist"></div>
   <div id="nBar" class="selbar" role="toolbar" aria-label="Selected notes" hidden></div>
@@ -311,7 +320,7 @@ html[data-lk-cards="1"] .livew{margin-bottom:var(--lkcardgap,6px)}
 <section id="v-history" class="view" hidden>
   <div class="row">
     <select id="hAct" aria-label="Show records of"></select>
-    <select id="hType" aria-label="Type of records"><option value="">All types</option><option value="activity">Activities</option><option value="task">Tasks</option></select>
+    <select id="hType" aria-label="Type of records"><option value="">All types</option><option value="activity">Activities</option><option value="task">Tasks</option><option value="project">Projects</option><option value="category">Categories</option></select>
     <button id="hAdd" class="btn pri" type="button">Add a session</button>
     <button id="hSel" class="btn" type="button">Select</button>
   </div>
@@ -453,7 +462,7 @@ table.pj td small{display:block;color:var(--mut);font-size:13px}
     </div>
     <div class="card">
       <h2>Export for Notion</h2>
-      <p>A CSV file with one row per record. The Type column says whether it’s an activity or a task: sessions of activities, sessions of tasks with a timer, tasks you ticked off, and tasks with no time yet. Status says where each task is: Not started, In Progress (time has been measured) or Done. It also has the activity, its full path, the task, date, start, end, duration, comment and tags, and the direct parents and children of the row’s activity or task, with their IDs. In Notion, import it as a new database or merge it into one.</p>
+      <p>A CSV file with one row per record. The Type column says whether it’s an activity, a task, a project or a category: sessions of activities, sessions of tasks with a timer, tasks you ticked off, and tasks with no time yet. Status says where each task is: Not started, In Progress (time has been measured) or Done. It also has the activity, its full path, the task, date, start, end, duration, comment and tags, and the direct parents and children of the row’s activity or task, with their IDs. In Notion, import it as a new database or merge it into one.</p>
       <select id="csvRange" aria-label="Records to export">
         <option value="all">All records</option>
         <option value="month">This month</option>
@@ -1634,6 +1643,18 @@ select.natsel{position:absolute!important;width:1px!important;height:1px!importa
 .tools .chk input{flex:none}
 .pglate{color:var(--coralink);font-weight:600;margin:4px 0 0;font-size:14px}
 .tktools{align-items:center}
+.sortb{display:inline-flex;align-items:center;gap:7px;max-width:100%}.sortb svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.sortb span,.chips .sortb span{color:inherit;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sortb.srton,.chips .sortb.srton{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--bg))}
+.srtl{display:grid;gap:12px;margin:6px 0 12px}.srtr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.srtr .srtn{flex:0 0 62px;color:var(--mut);font-size:14px}.srtr .selb{flex:1 1 170px;width:auto;min-width:0}.srtr .srtm{display:inline-flex;gap:2px}
+#v-notes .ntools2 #nfBtn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#v-notes .ntools2{margin-bottom:8px}#nPars .chps{margin-bottom:14px}
+.ncps{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;font-size:13px}.ncps .ncv{color:var(--ink);overflow-wrap:anywhere}.ncps .ncv i{font-style:normal;color:var(--mut)}
+.rkseg button{min-height:42px;font-size:14.5px}.rnrow{display:flex;gap:8px;margin-top:4px}.rnrow input{flex:1;min-width:0}.rnf .hint{margin:6px 0 0}
+.rsug{display:grid;gap:1px}.rsug:not(:empty){margin-top:6px}.rsug button{display:flex;align-items:center;gap:10px;min-height:44px;border:0;background:var(--soft);color:var(--ink);font:inherit;text-align:start;padding:5px 10px;border-radius:8px}.rsug button:hover{background:var(--hover)}.rsug button span:last-child{min-width:0;overflow-wrap:anywhere}.rsug small{display:block;color:var(--mut);font-size:12.5px;font-weight:400}
+.linkb{border:0;background:none;padding:4px 0;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer}
+.dlen button[aria-pressed=true]{background:var(--accent);color:#fff;border-color:transparent}.durin{display:flex;gap:12px;margin-top:10px}.durin label{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-weight:400}.durin input{width:74px;text-align:end}
+.t-proj{background:color-mix(in srgb,#7c4dff 18%,transparent);color:light-dark(#5b34c9,#c9b8ff)}.t-cat{background:color-mix(in srgb,#2e9e6b 18%,transparent);color:light-dark(#1f7a51,#9fe0c0)}
+.addt{color:var(--accent);font-weight:600;font-size:14px}
+@media (max-width:600px){main .tktools{gap:6px}main .tktools .btn{padding-inline:11px;font-size:14.5px;gap:6px}main .tktools .chk{gap:7px;font-size:14px}.srtr .srtn{flex:1 0 100%}}
 .tktools .btn{display:inline-flex;align-items:center;gap:7px}.tktools .btn[hidden]{display:none}
 .tktools #tfBtn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .tktools .nb{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:9px;background:var(--accent,var(--sea));color:#fff;font-size:11px;padding:0 4px}.tktools .nb[hidden]{display:none}
