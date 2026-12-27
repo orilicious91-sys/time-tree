@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.36.0';
+const APP_VERSION = '2.36.1';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
