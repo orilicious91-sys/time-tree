@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.36.1';
+const APP_VERSION = '2.37.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -989,34 +989,74 @@ function copyNode(id, deep) {
   }
   const g = [...map.keys()].filter(x => x !== a.id).map(x => S.nodes.get(x)).filter(Boolean);
   const bits = [plural(g.filter(x => isGroup(x)).length, 'group'), plural(g.filter(x => !isGroup(x)).length, 'activity', 'activities'), plural(tmap.size, 'open task')].filter(x => !/^0 /.test(x));
-  copyDone('Copy made: “' + root.name + '”' + (bits.length ? ', with ' + bits.join(', ') + ' inside.' : '.'), [...map.values()], [...tmap.values()]);
+  copyDone('Duplicated: “' + root.name + '”' + (bits.length ? ', with ' + bits.join(', ') + ' inside.' : '.'), [...map.values()], [...tmap.values()]);
   return root.id;
 }
 function askCopyNode(id) {
   const a = S.nodes.get(id); if (!a) return;
   const inside = T.descendants(id, kidsMap()).size + [...S.tasks.values()].filter(t => actsOf(t).includes(id)).length;
   if (!inside) { copyNode(id, false); return; }
-  menuSheet('Copy “' + a.name + '”', [['Just “' + a.name + '”', () => copyNode(id, false)], ['With everything inside (no time)', () => copyNode(id, true)]]);
+  menuSheet('Duplicate “' + a.name + '”', [['Just “' + a.name + '”', () => copyNode(id, false)], ['With everything inside (no time)', () => copyNode(id, true)]]);
 }
-function copyTask(id, deep) {
-  const t = S.tasks.get(id); if (!t || !guard()) return null;
-  const tmap = new Map([[t.id, T.uid('k')]]);
+// A duplicated task is a task you make today (2.37): a planned start already past becomes today, and a due date already past isn't kept.
+// Dates to come stay. A finished task can be duplicated too: its copy is open.
+function copyDates(t) {
+  const td = todayStr(), c = { ...t, done: null };
+  if (c.ps && c.ps < td) { c.ps = td; if (T.isHM(c.pst) && T.atHM(td, c.pst) < now()) c.pst = ''; }
+  if (c.pe && c.pe < td) { c.pe = ''; c.pet = ''; }
+  return c;
+}
+// “Hands (copy)”, then “Hands (copy 2)”, “Hands (copy 3)”…
+const freeCopyName = v => { const used = new Set([...S.tasks.values()].map(x => x.title)); let n = copyName(v), i = 0; while (used.has(n) && i++ < 200) n = copyName(n); return n; };
+const anyTask = id => S.tasks.get(id) || S.done.get(id);
+function copyTask(id, deep, many) { // many: one of several, the message comes after the last
+  const t = anyTask(id); if (!t || !guard()) return null;
+  const tmap = new Map([[t.id, T.uid('k')]]), here = ui.view === 'page' && pg.id === t.id, open = S.tasks.has(id);
   if (deep) for (const d of T.descendants(t.id, taskKids())) if (S.tasks.has(d)) tmap.set(d, T.uid('k'));
-  putTask({ ...fresh(t), id: tmap.get(t.id), title: copyName(t.title), ord: {} });
-  afterOriginal('k', tmap.get(t.id), t);
-  for (const [oid, nid] of tmap) {
+  const nid = tmap.get(t.id), title = freeCopyName(t.title);
+  putTask({ ...withParents(copyDates(fresh(t)), parentsOf(t).filter(p => S.tasks.has(p))), id: nid, title, ord: {}, ...(open ? {} : { o: Math.max(-1, ...[...S.tasks.values()].map(x => x.o || 0)) + 1 }) });
+  if (open) afterOriginal('k', nid, t);
+  for (const [oid, n] of tmap) {
     if (oid === t.id) continue;
     const x = S.tasks.get(oid), ps = parentsOf(x).filter(p => tmap.has(p));
-    putTask({ ...withParents(fresh(x), ps.map(p => tmap.get(p))), id: nid, ord: mapOrd(x, tmap, ps) });
+    putTask({ ...withParents(copyDates(fresh(x)), ps.map(p => tmap.get(p))), id: n, ord: mapOrd(x, tmap, ps) });
   }
-  copyDone('Copy made: “' + copyName(t.title) + '”' + (tmap.size > 1 ? ', with ' + plural(tmap.size - 1, 'subtask') + '.' : '.'), [], [...tmap.values()]);
-  return tmap.get(t.id);
+  if (many) return nid;
+  if (here) { pageFlush(); openPage(nid); } // from its own page, the copy opens
+  const hid = here || ui.view !== 'tasks' ? '' : tkHidden(S.tasks.get(nid));
+  toast('Duplicated: “' + title + '”' + (tmap.size > 1 ? ', with ' + plural(tmap.size - 1, 'subtask') : '') + '.' + (hid ? ' ' + hid : ''), 'Undo', () => {
+    if (ui.view === 'page' && tmap.size && [...tmap.values()].includes(pg.id)) pageBack();
+    for (const x of tmap.values()) Store.delTask(x); toast('The copy is gone.');
+  });
+  if (!here && !hid) showRow(nid);
+  return nid;
+}
+// a task that the filter or a hidden group of the Tasks tab doesn't show: why, in a few words
+function tkHidden(t) {
+  const tree = tkTree(), M = tgModel(tgBy()), ks = M.keysOf(t), hid = tgLayout(M).filter(g => g.keys.some(x => ks.includes(x)));
+  return treeCount(tree) && !tkPass(t, tree) ? 'The filter hides it.' : hid.length && hid.every(g => g.hide) ? 'It’s in “' + hid[0].title + '”, which is hidden.' : '';
+}
+// brings a new row into view and lights it up for a moment
+function showRow(id) {
+  setTimeout(() => {
+    const el = [...document.querySelectorAll('.task[data-id="' + CSS.escape(id) + '"]')].find(x => x.offsetParent); if (!el) return;
+    el.scrollIntoView({ block: 'nearest' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600);
+  }, 120);
 }
 function askCopyTask(id) {
-  const t = S.tasks.get(id); if (!t) return;
+  const t = anyTask(id); if (!t) return;
   const n = [...T.descendants(id, taskKids())].filter(x => S.tasks.has(x)).length;
   if (!n) { copyTask(id, false); return; }
-  menuSheet('Copy “' + t.title + '”', [['Just this task', () => copyTask(id, false)], ['With its ' + plural(n, 'subtask'), () => copyTask(id, true)]]);
+  menuSheet('Duplicate “' + t.title + '”', [['Just this task', () => copyTask(id, false)], ['With its ' + plural(n, 'subtask'), () => copyTask(id, true)]]);
+}
+// several tasks at once, each with its subtasks (a subtask whose task is also chosen comes along with it)
+function copyTasks(ids) {
+  const kk = taskKids(), inside = new Set(); for (const id of ids) for (const d of T.descendants(id, kk)) inside.add(d);
+  const tops = ids.filter(id => anyTask(id) && !inside.has(id)), before = new Set(S.tasks.keys()); if (!tops.length || !guard()) return;
+  for (const id of tops) copyTask(id, true, true);
+  const made = [...S.tasks.keys()].filter(id => !before.has(id));
+  copyDone('Duplicated ' + plural(tops.length, 'task') + (made.length > tops.length ? ' with ' + plural(made.length - tops.length, 'subtask') : '') + '.', [], made);
+  if (made.length) showRow(made[0]);
 }
 // a note: the copy opens, so you can change it right away (pictures are shared, not duplicated)
 function drawNProps() {
@@ -1032,7 +1072,7 @@ function copyNote(id) {
   delete c.no;
   Store.putNote(c);
   openNote(c.id);
-  toast('Copy made: “' + c.title + '”.', 'Undo', () => { if ($('sheet').querySelector('#nEd') && S.notes.get(c.id)) { onCloseFn = null; closeSheet(); } Store.delNote(c.id); toast('The copy is gone.'); });
+  toast('Duplicated: “' + c.title + '”.', 'Undo', () => { if ($('sheet').querySelector('#nEd') && S.notes.get(c.id)) { onCloseFn = null; closeSheet(); } Store.delNote(c.id); toast('The copy is gone.'); });
 }
 
 /* ---------- groups and activities ---------- */
@@ -1267,7 +1307,7 @@ function nodeMenu(id, row) {
   if (isGroup(a)) items.push(['Choose its activities', () => chooseActivities(id)], ['Choose its tasks', () => chooseTasks(id)]);
   items.push(['Add a note', () => openNote(null, { link: id })]);
   items.push(['Edit', () => editNode(id)]);
-  items.push(['Make a copy', () => askCopyNode(id)]);
+  items.push(['Duplicate', () => askCopyNode(id)]);
   if (isProject(a)) items.push([a.finished ? 'Reopen the project' : 'Mark the project as finished', () => putNode({ ...a, finished: a.finished ? null : now() })]);
   if (mv && mv.up) items.push(['Move up', () => reorder(kind, id, p, mv.up[0], mv.up[1])]);
   if (mv && mv.down) items.push(['Move down', () => reorder(kind, id, p, mv.down[0], mv.down[1])]);
@@ -1363,6 +1403,7 @@ function showDetailsSheet(id) {
       else if (d === 'note') openNote(x, null, back);
       else if (d === 'tick') tick(x);
       else if (d === 'play') toggleTaskTimer(x);
+      else if (d === 'tmenu') { onCloseFn = null; closeSheet(); taskMenu(x); }
       else if (d === 'task') editTask(x, null, back);
       else if (d === 'menu') nodeMenu(id);
       else if (d === 'pickacts') chooseActivities(id, back);
@@ -1465,7 +1506,7 @@ function editTask(id, preset, back) {
     '<label class="chk" style="color:var(--ink);font-weight:600"><input type="checkbox" id="kDone"> It’s done</label>' +
     '<div id="kDoneBox" hidden>' + dtField('kAt', 'Finished at') + '<p class="hint" style="margin-top:-4px">Saving ticks the task' + (k && T.descendants(k.id, taskKids()).size ? ' and its subtasks' : '') + ' at this time.</p></div>' +
     '<p class="err" id="kErr" hidden></p>' +
-    '<div class="btns">' + (k ? '<button type="button" class="btn warn left" id="kDel">Delete</button><button type="button" class="btn" id="kSub">Add a subtask</button><button type="button" class="btn" id="kCopy">Make a copy</button>' : '') +
+    '<div class="btns">' + (k ? '<button type="button" class="btn warn left" id="kDel">Delete</button><button type="button" class="btn" id="kSub">Add a subtask</button><button type="button" class="btn" id="kCopy">Duplicate</button>' : '') +
     '<button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn pri">' + (k ? 'Save' : 'Add') + '</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     q('#kNote').value = cur.note || '';
@@ -1560,6 +1601,7 @@ function planWire(sh, id, label, onChange) {
   show();
 }
 
+const tmoreBtn = t => '<button type="button" class="tmore" data-do="tmenu" data-id="' + esc(t.id) + '" aria-label="Options for “' + esc(t.title) + '”: duplicate, delete and more">' + dotsSVG + '</button>';
 function taskRow(t, depth, tt, hasKids, noSel, p, partOf) {
   const run = runList().find(r => r.k === t.id);
   const first = taskFirst().get(t.id), st = T.dueStatus(t, now(), first);
@@ -1583,7 +1625,7 @@ function taskRow(t, depth, tt, hasKids, noSel, p, partOf) {
       : '<button type="button" class="tick" data-do="tick" data-id="' + esc(t.id) + '" aria-label="Mark “' + esc(t.title) + '” as done"><i></i></button>') +
     (hasKids ? '<button type="button" class="chev" data-do="tchev" data-id="' + esc(t.id) + '" aria-expanded="' + !closed + '" aria-label="Show subtasks">' + chevSVG + '</button>' : '') +
     '<button type="button" class="tb" data-do="' + (sel ? 'ksel' : 'task') + '" data-id="' + esc(t.id) + '"><span class="tt">' + esc(t.title) + listNo(t) + '</span>' + (meta.length ? '<span class="tm">' + meta.join(' · ') + '</span>' : '') + '</button>' +
-    (t.timed && !sel ? '<button type="button" class="play' + (run ? ' on' : '') + '" data-do="play" data-id="' + esc(t.id) + '" data-run="' + (run ? esc(run.id) : '') + '">' + (run ? '■ ' + T.fmtClock(now() - run.s) : '▶ Start') + '</button>' : '') +
+    (t.timed && !sel ? '<button type="button" class="play' + (run ? ' on' : '') + '" data-do="play" data-id="' + esc(t.id) + '" data-run="' + (run ? esc(run.id) : '') + '">' + (run ? '■ ' + T.fmtClock(now() - run.s) : '▶ Start') + '</button>' : '') + (sel ? '' : tmoreBtn(t)) +
     '</div>';
 }
 
@@ -2377,7 +2419,7 @@ function openNote(id, preset, back) {
     '<button type="button" class="btn sm" data-tk="chk">☐ Checkbox</button><button type="button" class="btn sm" data-tk="h1">Heading</button>' +
     '<button type="button" class="btn sm" data-pic>🖼 Picture</button><input type="file" id="nPic" accept="image/*" multiple hidden></div>' +
     '<div id="nEd" data-ph="Write here. Web addresses become links, and pictures sit in the text."></div>' +
-    '<div class="btns"><button type="button" class="btn warn left" id="nDel"' + (saved ? '' : ' hidden') + '>Delete</button><button type="button" class="btn" id="nCopy"' + (saved ? '' : ' hidden') + '>Make a copy</button><button type="button" class="btn pri" data-x>Done</button></div></form>', sh => {
+    '<div class="btns"><button type="button" class="btn warn left" id="nDel"' + (saved ? '' : ' hidden') + '>Delete</button><button type="button" class="btn" id="nCopy"' + (saved ? '' : ' hidden') + '>Duplicate</button><button type="button" class="btn pri" data-x>Done</button></div></form>', sh => {
     const q = s => sh.querySelector(s);
     const ed = noteEditor(q('#nEd'), cur.body, text => { cur.body = text; later(); });
     const addPics = async files => {
@@ -4316,6 +4358,7 @@ function drawBulk(dbId) {
   const mine = !BUILTIN_DB[dbId];
   box.innerHTML = '<b>' + sel.size + ' selected</b><button type="button" class="btn sm" data-bulk="edit">Change a property</button>' +
     (mine ? '<button type="button" class="btn sm" data-bulk="dup">Duplicate</button><button type="button" class="btn sm warn" data-bulk="del">Delete</button>' : '') +
+    (dbId === 'db-task' ? '<button type="button" class="btn sm" data-bulk="tdup">Duplicate</button>' : '') +
     '<button type="button" class="btn sm" data-bulk="none">Clear</button>';
 }
 function bulkEdit(dbId, ids) {
@@ -4485,7 +4528,7 @@ function dbMenu(dbId) {
   const items = [['Properties', () => propsSheet(dbId)], ['New property', () => propEditor(dbId, null)], ['View options…', () => viewOptions(dbId, curView(dbId).id)]];
   if (mine) items.push([d.sub ? 'Turn off sub-items' : 'Turn on sub-items', () => toggleSubs(dbId)], ['Templates…', () => tplSheet(dbId)]);
   items.push([d.lock ? 'Unlock the database' : 'Lock the database', () => saveDb(dbId, { lock: !d.lock })], ['Save this view as a CSV file', () => exportDb(dbId)]);
-  if (mine) items.push(['Change the icon', () => dbIcon(dbId)], ['Make a copy (with its entries)', () => copyDb(dbId)], ['Delete the database', () => {
+  if (mine) items.push(['Change the icon', () => dbIcon(dbId)], ['Duplicate (with its entries)', () => copyDb(dbId)], ['Delete the database', () => {
     const n = dbItems(dbId).length;
     confirmSheet('Delete “' + dbName(dbId) + '”?', 'It goes to the Trash with its ' + plural(n, 'entry', 'entries') + ' and their pages. Relations pointing to it stop working until you restore it.', [{ label: 'Delete', cls: 'warn', fn: () => {
       const ents = [...S.entries.values()].filter(e => e.db === dbId), refs = [];
@@ -4535,7 +4578,7 @@ $('dbv').addEventListener('click', e => {
     render(); return;
   }
   const bk = e.target.closest('[data-bulk]');
-  if (bk) { const ids = [...dbState.sel], k = bk.dataset.bulk; if (k === 'none') { dbState.sel = new Set(); render(); } else if (k === 'edit') bulkEdit(dbId, ids); else if (k === 'del') dbBulkDelete(dbId, ids); else if (k === 'dup') bulkDup(dbId, ids); return; }
+  if (bk) { const ids = [...dbState.sel], k = bk.dataset.bulk; if (k === 'none') { dbState.sel = new Set(); render(); } else if (k === 'edit') bulkEdit(dbId, ids); else if (k === 'del') dbBulkDelete(dbId, ids); else if (k === 'dup') bulkDup(dbId, ids); else if (k === 'tdup') { if (ids.length === 1) askCopyTask(ids[0]); else copyTasks(ids); dbState.sel = new Set(); render(); } return; }
   const gt = e.target.closest('[data-gtog]');
   if (gt) { const k = gt.dataset.gtog; saveView(dbId, v.id, x => { const c = new Set(x.group ? x.group.closed : []); if (c.has(k)) c.delete(k); else c.add(k); return { group: { ...x.group, closed: [...c] } }; }) || (locked(dbId) && null); return; }
   const st = e.target.closest('[data-subtog]');
@@ -5164,6 +5207,7 @@ function cellMenu() {
   if (mine && x && n === 1) items.push(['Insert a row above', () => insertRow(dbId, v, x, -1)], ['Insert a row below', () => insertRow(dbId, v, x, 1)]);
   if (mine) items.push([n > 1 ? 'Duplicate these rows' : 'Duplicate the row', () => bulkDup(dbId, [...new Set(b.rows.slice(b.r0, b.r1 + 1).map(r => r.dataset.id))])],
     [n > 1 ? 'Delete these rows' : 'Delete the row', () => dbBulkDelete(dbId, [...new Set(b.rows.slice(b.r0, b.r1 + 1).map(r => r.dataset.id))]), 'warn']);
+  if (dbId === 'db-task' && x) items.push([n > 1 ? 'Duplicate these tasks' : 'Duplicate the task', () => { const ids = [...new Set(b.rows.slice(b.r0, b.r1 + 1).map(r => r.dataset.id))]; if (ids.length > 1) copyTasks(ids); else askCopyTask(ids[0]); }]);
   items.push(['Undo', () => undoCells(false)], ['Redo', () => undoCells(true)]);
   menuSheet(n > 1 || b.c0 !== b.c1 ? (n * (b.c1 - b.c0 + 1)) + ' cells' : (findProp(dbId, b.cols[b.ca]) || {}).name || 'Cell', items);
 }
@@ -6750,11 +6794,12 @@ function drawPage() {
   const box = $('pg'), x = pageItem(pg.id);
   if (!x) {
     pg.built = null; pg.ed = null;
-    $('pgCrumbs').innerHTML = '';
+    $('pgCrumbs').innerHTML = ''; $('pgDup').hidden = true;
     box.innerHTML = '<div class="pgw"><p class="empty">This page doesn’t exist any more.</p><p style="text-align:center"><button type="button" class="btn" data-pg="home">Go back</button></p></div>';
     return;
   }
   const task = isTaskItem(x);
+  $('pgDup').hidden = !task;
   if (pg.built !== x.id) buildPage(x);
   const name = rawName(x), ti = $('pgTitle');
   if (document.activeElement !== ti && !pg.titleT && ti.value !== name) { ti.value = name; fitTitle(); }
@@ -6797,7 +6842,7 @@ function taskMenu(id) {
   if (open) items.push(['Mark as done', () => tick(id)]); else items.push(['Put back in open tasks', () => { untick(id); toast('Back in your open tasks.'); }]);
   if (open && t.timed) items.push([runList().some(r => r.k === id) ? 'Stop the timer' : 'Start the timer', () => toggleTaskTimer(id)]);
   if (open) items.push(['Add a subtask', () => newTask({ parents: [id], parent: id, acts: actsOf(t), a: t.a, timed: t.timed })]);
-  if (open) items.push(['Make a copy', () => askCopyTask(id)]);
+  items.push(['Duplicate', () => askCopyTask(id)]);
   if (open) items.push(['Edit in a window', () => editTask(id)]);
   items.push(['Delete', () => {
     if (!open) { confirmSheet('Delete “' + t.title + '”?', 'It’s a finished task; it goes to the Trash. Time tracked on it stays in your history.', [{ label: 'Delete', cls: 'warn', fn: () => deleteDone(id) }]); return; }
@@ -6837,6 +6882,7 @@ $('pgTop').addEventListener('click', e => {
   const d = b.dataset.pg;
   if (d === 'home' || d === 'back') pageBack();
   else if (d === 'open') { pageFlush(); openPage(b.dataset.id); }
+  else if (d === 'dup') { pageFlush(); askCopyTask(pg.id); }
   else if (d === 'panelbtn') pagePanelButton();
   else if (d === 'menu') { const x = pageItem(pg.id); if (x) { menuFirst = [['Customize page', () => customizePage()]]; try { if (isTaskItem(x)) taskMenu(x.id); else if (isEntry(x)) entryMenu(x.id); else nodeMenu(x.id); } finally { menuFirst = null; } } }
   else if (d === 'opendb') { const x = pageItem(pg.id); if (x) { pageFlush(); openDb(dbIdOf(x)); } }
@@ -6847,13 +6893,13 @@ function entryMenu(id) {
     const d = dbDef(e.db), def = d && d.defTpl === id;
     menuSheet(e.title || 'Untitled template', [[def ? 'Stop being the default' : 'Make it the default template', () => saveDb(e.db, { defTpl: def ? '' : id })],
       ['New entry from this template', () => { const n = newEntry(e.db, '', { tpl: id }); openPage(n.id); }],
-      ['Make a copy', () => { const c = copyEntry(e, { title: copyName(e.title || 'Template') }); toast('Copy made.', 'Undo', () => Store.delEntry(c.id)); }],
+      ['Duplicate', () => { const c = copyEntry(e, { title: copyName(e.title || 'Template') }); toast('Duplicated.', 'Undo', () => Store.delEntry(c.id)); }],
       ['Open the database', () => openDb(e.db)],
       ['Delete the template', () => { const tid = toTrash('template', e.title || 'Untitled template', [['entries', e]]); Store.delEntry(id); if (def) saveDb(e.db, { defTpl: '' }); pageBack(); trashToast(tid, 'Template moved to the Trash.'); }, 'warn']]);
     return;
   }
   menuSheet(e.title || 'Untitled', [
-    ['Make a copy', () => { const c = T.entry({ ...e, id: T.uid('e'), title: copyName(e.title || 'Untitled'), created: now(), updated: now(), ord: { ...(e.ord || {}), '#db': okey(e, '#db') + 0.5 } }); Store.putEntry(c); toast('Copy made: “' + c.title + '”.', 'Undo', () => Store.delEntry(c.id)); }],
+    ['Duplicate', () => { const c = T.entry({ ...e, id: T.uid('e'), title: copyName(e.title || 'Untitled'), created: now(), updated: now(), ord: { ...(e.ord || {}), '#db': okey(e, '#db') + 0.5 } }); Store.putEntry(c); toast('Duplicated: “' + c.title + '”.', 'Undo', () => Store.delEntry(c.id)); }],
     ['Open the database', () => openDb(e.db)],
     ['Delete', () => confirmSheet('Delete “' + (e.title || 'Untitled') + '”?', 'It goes to the Trash with its page.', [{ label: 'Delete', cls: 'warn', fn: () => { const tid = toTrash('entry', e.title || 'Untitled', [['entries', e]]); Store.delEntry(id); trashToast(tid, 'Moved to the Trash.'); } }]), 'warn']]);
 }
@@ -6862,7 +6908,7 @@ $('pg').addEventListener('click', e => {
   const t = e.target.closest('[data-do]');
   if (t && !t.closest('.sheet')) { // task rows on the page
     const d = t.dataset.do, id = t.dataset.id;
-    if (d === 'tick') tick(id); else if (d === 'play') toggleTaskTimer(id); else if (d === 'task') { pageFlush(); openPage(id); }
+    if (d === 'tick') tick(id); else if (d === 'play') toggleTaskTimer(id); else if (d === 'tmenu') taskMenu(id); else if (d === 'task') { pageFlush(); openPage(id); }
     return;
   }
   const op = e.target.closest('[data-open]');
@@ -7073,12 +7119,12 @@ function drawSelBar(k) {
     '<button type="button" class="btn sm" data-sb="all">Select all</button><button type="button" class="btn sm" data-sb="none"' + off + '>Deselect all</button>';
   if (k === 'a') {
     const allArch = n && [...sel].every(id => (S.nodes.get(id) || {}).arch);
-    h += '<button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>' +
+    h += '<button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Duplicate</button>' +
       '<button type="button" class="btn sm" data-sb="arch"' + off + '>' + (allArch ? 'Unarchive' : 'Archive') + '</button>';
   } else if (k === 'n') {
-    h += '<button type="button" class="btn sm" data-sb="parent"' + off + '>Parent…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>';
+    h += '<button type="button" class="btn sm" data-sb="parent"' + off + '>Parent…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Duplicate</button>';
   } else {
-    h += '<button type="button" class="btn sm" data-sb="tick"' + off + '>Mark as done</button><button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Copy</button>' +
+    h += '<button type="button" class="btn sm" data-sb="tick"' + off + '>Mark as done</button><button type="button" class="btn sm" data-sb="move"' + off + '>Move to…</button><button type="button" class="btn sm" data-sb="copy"' + off + '>Duplicate</button>' +
       '<button type="button" class="btn sm" data-sb="dates"' + off + '>Dates</button>';
   }
   h += '<button type="button" class="btn sm warn" data-sb="del"' + off + '>Delete</button><button type="button" class="btn sm pri" data-sb="close">Close</button>';
@@ -7112,7 +7158,7 @@ function bulkNotes(w) {
     const made = [];
     for (const x of list) { const c = { ...x, id: T.uid('n'), title: copyName(x.title || 'Untitled note'), created: now(), updated: now() }; delete c.no; Store.putNote(c); made.push(c.id); }
     ui.nsel.clear();
-    toast('Copied ' + what + '.', 'Undo', () => { for (const id of made) Store.delNote(id); toast('The copies are gone.'); });
+    toast('Duplicated ' + what + '.', 'Undo', () => { for (const id of made) Store.delNote(id); toast('The copies are gone.'); });
   } else if (w === 'parent') {
     const before = list.map(x => ({ ...x })), values = parentIds(list[0]).filter(id => list.every(x => parentIds(x).includes(id)));
     let changed = false;
@@ -7135,7 +7181,7 @@ function bulkActs(w) {
   if (w === 'copy') { // each one, just itself, right after the original
     const made = []; for (const a of list) { const c = copyNode(a.id, false); if (c) made.push(c); }
     ui.asel.clear();
-    copyDone('Copied ' + what + '.', made, []);
+    copyDone('Duplicated ' + what + '.', made, []);
   } else if (w === 'arch') {
     const to = !list.every(a => a.arch), before = list.map(a => ({ ...a }));
     for (const a of list) putNode({ ...a, arch: to });
@@ -7171,12 +7217,7 @@ function bulkTasks(w) {
   const n = list.length, what = plural(n, 'task');
   const withSubs = () => { const all = new Set(); const kk = taskKids(); for (const t of list) { all.add(t.id); for (const d of T.descendants(t.id, kk)) all.add(d); } return [...all].map(id => S.tasks.get(id)).filter(Boolean); };
   if (w === 'copy') { // each one with its subtasks (a subtask whose task is also selected comes along with it)
-    const kk = taskKids(), inSel = new Set(); for (const t of list) for (const d of T.descendants(t.id, kk)) inSel.add(d);
-    const tops = list.filter(t => !inSel.has(t.id)), before = new Set(S.tasks.keys());
-    for (const t of tops) copyTask(t.id, true);
-    ui.ksel.clear();
-    const made = [...S.tasks.keys()].filter(id => !before.has(id));
-    copyDone('Copied ' + plural(tops.length, 'task') + (made.length > tops.length ? ' with ' + plural(made.length - tops.length, 'subtask') : '') + '.', [], made);
+    copyTasks(list.map(t => t.id)); ui.ksel.clear(); render();
   } else if (w === 'tick') {
     const all = withSubs(), at = now();
     for (const t of all) { const r = runList().find(q => q.k === t.id); if (r) stopTimer(r.id, at); Store.putDone({ ...t, done: at }); Store.delTask(t.id); }
@@ -7773,7 +7814,7 @@ function drawTasks() {
     $('tdone').innerHTML = '<div class="sec">Finished <span>' + done.length + '</span></div>' + (done.length ? done.slice(0, ui.doneN).map(t =>
       '<div class="task done"><button type="button" class="tick" data-do="untick" data-id="' + esc(t.id) + '" aria-label="Mark “' + esc(t.title) + '” as not done"><i></i></button>' +
       '<button type="button" class="tb" data-do="donesheet" data-id="' + esc(t.id) + '"><span class="tt">' + esc(t.title) + listNo(t) + '</span><span class="tm">Done ' + esc(shortDay(t.done)) + ' at ' + esc(hm(t.done)) + (actsOf(t).some(x => S.nodes.has(x)) ? ' · ' + esc(actsOf(t).filter(x => S.nodes.has(x)).map(x => path(x).join(' › ')).join(' · ')) : '') +
-      (tt.get(t.id) ? ' · ⏱ ' + T.fmtDur(tt.get(t.id)) : '') + '</span></button></div>').join('') +
+      (tt.get(t.id) ? ' · ⏱ ' + T.fmtDur(tt.get(t.id)) : '') + '</span></button>' + tmoreBtn(t) + '</div>').join('') +
       (done.length > ui.doneN ? '<button type="button" class="btn" data-do="moredone" style="margin-top:10px">Show more</button>' : '') : '<p class="hint">None yet.</p>');
   } else $('tdone').innerHTML = '';
   drawSelBar('k');
@@ -9296,11 +9337,15 @@ const taskClicks = e => {
   else if (d === 'untick') { untick(id); toast('Back in your open tasks.'); }
   else if (d === 'donesheet') doneSheet(id);
   else if (d === 'play') toggleTaskTimer(id);
+  else if (d === 'tmenu') taskMenu(id);
   else if (d === 'task') openPage(id);
   else if (d === 'tchev') { ui.tclosed[id] = !ui.tclosed[id]; saveUI(); render(); }
   else if (d === 'moredone') { ui.doneN += 40; render(); }
 };
 $('tlist').addEventListener('click', taskClicks);
+for (const id of ['tlist', 'tdone']) $(id).addEventListener('contextmenu', e => { // the right button of a mouse opens the same menu
+  const x = e.target.closest('.task[data-id],.task [data-id]'); if (!x || e.pointerType !== 'mouse' || ui.ksel) return; e.preventDefault(); taskMenu(x.dataset.id);
+});
 $('tlist').addEventListener('click', e => {
   const t = e.target.closest('[data-tgt]'), m = e.target.closest('[data-tgm]');
   if (t) { const id = t.dataset.tgt, k = tgModel(tgBy()).id + '/' + id; ui.tgc = { ...(ui.tgc || {}) }; if (ui.tgc[k]) delete ui.tgc[k]; else ui.tgc[k] = true; saveUI(); render(); const b = $('tlist').querySelector('[data-tgt="' + CSS.escape(id) + '"]'); if (b) b.focus({ preventScroll: true }); }
