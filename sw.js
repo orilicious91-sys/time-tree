@@ -1,7 +1,7 @@
 /* Time tree service worker: keeps the app on the device so it opens without internet.
    Change VERSION whenever you upload new app files, so devices pick up the update.
    Requests to GitHub (your data) are never stored here: they always go to GitHub. */
-const VERSION = 'time-tree-2.37.0';
+const VERSION = 'time-tree-2.38.0';
 const CDN = 'time-tree-cdn-3'; // Google's fonts (renamed in 1.9.0 to drop copies that may be broken)
 const SHELL = ['./', 'index.html', 'app.js', 'store.js', 'logic.js', 'icons.js', 'qr.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
@@ -19,6 +19,17 @@ self.addEventListener('activate', e => {
     // only Time tree's own old copies: another app of yours may live on the same web address
     for (const k of await caches.keys()) if (k.startsWith('time-tree-') && k !== VERSION && k !== CDN && k !== FONTS) await caches.delete(k);
     await self.clients.claim();
+  })());
+});
+// a sprint's message in the corner: its buttons, or a click on it, bring Time tree to the front
+self.addEventListener('notificationclick', e => {
+  if (e.notification.tag !== 'time-tree-sprint') return;
+  e.notification.close();
+  e.waitUntil((async () => {
+    const l = await self.clients.matchAll({ type: 'window' }), c = l.find(x => x.focused) || l[0];
+    if (!c) return self.clients.openWindow('./#sprint');
+    for (const x of l) x.postMessage({ sprint: x === c ? e.action || 'open' : 'open' });
+    return c.focus().catch(() => {});
   })());
 });
 self.addEventListener('message', e => { if (e.data === 'skipWaiting') self.skipWaiting(); });

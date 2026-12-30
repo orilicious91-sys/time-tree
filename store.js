@@ -7,8 +7,11 @@
   const T = window.TT;
   const API = 'https://api.github.com';
   const DIR = 'time-tree/';
+  // Versions before 2.38 empty a .json file of a kind they don't know. They leave any other file alone, so sprints have one of those.
+  const SPRINTS = DIR + 'sprints.data';
+  const KINDS_V = 2;                   // goes up with each new kind: the repository is then read once more in full
   const DB_NAME = 'time-tree', DB_STORE = 'kv', LS_FALLBACK = 'time-tree.v3', LS_OLD = 'time-tree.v2';
-  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry, trash: T.trash, scenes: T.scene, themes: T.theme };
+  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry, trash: T.trash, scenes: T.scene, themes: T.theme, sprints: T.sprint };
   const MAPS = Object.keys(CLEAN);
   const KEEP_DEAD = 400 * 86400000;   // how long a deletion is remembered
   const PUSH_GAP = 30000;              // at most one upload every 30 seconds
@@ -19,6 +22,7 @@
     sessions: new Map(), done: new Map(), running: new Map(), settings: { stop: true },
     scenes: new Map(),                    // your scenes for the background (edits of the built-in ones, and your own)
     themes: new Map(),                    // your panel colours (edits of the built-in ones, and your own)
+    sprints: new Map(),                   // your sprints: the plans, and how each one went
     trash: new Map(),                     // things you deleted, until you restore them or delete them forever
     dbs: new Map(), entries: new Map(),   // your own databases (and the properties you added to each type), their entries
     ready: false,
@@ -46,7 +50,7 @@
     if (kind === 'running') return Number.isFinite(v.s);
     if (kind === 'entries') return typeof v.db === 'string' && !!v.db;
     if (kind === 'trash') return Array.isArray(v.items);
-    if (kind === 'scenes' || kind === 'themes') return typeof v.name === 'string';
+    if (kind === 'scenes' || kind === 'themes' || kind === 'sprints') return typeof v.name === 'string';
     return true;
   }
   function clean(kind, id, v) {
@@ -105,6 +109,7 @@
     if (kind === 'tags') return DIR + 'tags.json';
     if (kind === 'scenes') return DIR + 'scenes.json';
     if (kind === 'themes') return DIR + 'panel-colours.json';
+    if (kind === 'sprints') return SPRINTS;
     if (kind === 'dbs') return DIR + 'databases.json';
     if (kind === 'entries') return DIR + 'entries/' + id + '.json';
     if (kind === 'trash') return DIR + 'trash/' + id + '.json';
@@ -203,7 +208,7 @@
   const dataRecord = () => ({
     v: 3, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()],
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()], sprints: [...S.sprints.values()],
     U: [...U], D: [...D], N: [...NOS], clock
   });
   const syncRecord = () => ({ cfg, meta, dirty: [...dirty] });
@@ -227,7 +232,7 @@
 
   /* ---------- GitHub connection ---------- */
   let cfg = null;      // { owner, repo, branch, token }
-  let meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] };
+  let meta = { head: null, tree: null, shas: {}, imgs: {}, old: [], k: KINDS_V };
   const dirty = new Map(); // file path -> change number
   let gen = 0;
   function markDirty(p) { if (p) dirty.set(p, ++gen); }
@@ -236,8 +241,9 @@
   async function loadLink() {
     const r = await kvGet('sync');
     cfg = r && r.cfg && r.cfg.token ? r.cfg : null;
-    meta = (r && r.meta) || { head: null, tree: null, shas: {}, imgs: {}, old: [] };
+    meta = (r && r.meta) || { head: null, tree: null, shas: {}, imgs: {}, old: [], k: KINDS_V };
     if (!meta.imgs) meta.imgs = {};
+    if (meta.k !== KINDS_V) { meta.head = null; meta.old = []; meta.k = KINDS_V; }
     dirty.clear();
     for (const [p, g] of (r && r.dirty) || []) { dirty.set(p, g); gen = Math.max(gen, g); }
     S.link = cfg ? { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch } : null;
@@ -411,7 +417,7 @@
     catch (e) {
       if (e.status === 404) {
         const info = await gh('GET', base); // throws 404 if the repository itself is gone
-        if (info.default_branch && info.default_branch !== cfg.branch) { cfg.branch = info.default_branch; S.link = { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch }; meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] }; return 'retry'; }
+        if (info.default_branch && info.default_branch !== cfg.branch) { cfg.branch = info.default_branch; S.link = { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch }; meta = { head: null, tree: null, shas: {}, imgs: {}, old: [], k: KINDS_V }; return 'retry'; }
       }
       if (e.status === 409 || e.status === 404) { // the repository is still empty: add a first file
         try { await gh('PUT', base + '/contents/' + DIR + 'README.md', { message: 'Start Time tree data', content: textToB64(README) }); }
@@ -437,7 +443,7 @@
         if (t.type !== 'blob' || !t.path.startsWith(DIR)) continue;
         const im = /^time-tree\/images\/([A-Za-z0-9_-]{1,64})\.(webp|jpg|png|gif)$/.exec(t.path);
         if (im) imgs[im[1]] = { p: t.path, sha: t.sha };
-        else if (t.path.endsWith('.json')) shas[t.path] = t.sha;
+        else if (t.path.endsWith('.json') || t.path === SPRINTS) shas[t.path] = t.sha;
       }
       meta.imgs = imgs;
       const changedPaths = Object.keys(shas).filter(p => shas[p] !== meta.shas[p]);
@@ -446,6 +452,8 @@
         const entries = parseFile(texts.get(p));
         if (!entries) continue;
         for (const [k, e] of Object.entries(entries)) if (mergeEntry(k, e, p)) gotRemote = true;
+        // something a newer version keeps there: leave that file alone, and read it again after an update
+        if (Object.keys(entries).some(k => { const x = splitKey(k)[0]; return x !== 'settings' && !CLEAN[x]; })) { delete shas[p]; cand.delete(p); continue; }
         cand.add(p);
       }
       for (const p of Object.keys(meta.shas)) if (!(p in shas)) cand.add(p); // a file removed on GitHub gets written again
@@ -468,7 +476,7 @@
       ups.push({ id, p: DIR + 'images/' + id + '.' + EXT[blob.type], sha: r.sha });
     }
     const finish = (h, tr, sh) => {
-      meta = { head: h, tree: tr, shas: sh, imgs: meta.imgs, old: meta.old };
+      meta = { head: h, tree: tr, shas: sh, imgs: meta.imgs, old: meta.old, k: KINDS_V };
       for (const [p, g] of snap) if (dirty.get(p) === g) dirty.delete(p);
     };
     if (!writes.length && !ups.length) { finish(head, treeSha, shas); return 'done'; }
@@ -481,7 +489,7 @@
     try { await gh('PATCH', base + '/git/refs/heads/' + branchPath(), { sha: cm.sha, force: false }); }
     catch (e) {
       if (e.status === 422 || e.status === 409) { // another device uploaded first: merge its changes, then try again
-        meta = { head, tree: treeSha, shas, imgs: meta.imgs, old: meta.old };
+        meta = { head, tree: treeSha, shas, imgs: meta.imgs, old: meta.old, k: KINDS_V };
         for (const w of writes) markDirty(w.p);
         return 'retry';
       }
@@ -596,7 +604,7 @@
     if (!info.private) return { ok: false, error: r.owner + '/' + r.repo + ' is public, so anyone could read your data. Use a private repository (see the setup guide).' };
     if (syncing) { try { await syncing; } catch (e) { /* ignore */ } }
     cfg = { owner: info.owner.login, repo: info.name, branch: info.default_branch || 'main', token };
-    meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] };
+    meta = { head: null, tree: null, shas: {}, imgs: {}, old: [], k: KINDS_V };
     problem = null; waitUntil = 0;
     S.link = { repo: cfg.owner + '/' + cfg.repo, branch: cfg.branch };
     markAllDirty();
@@ -607,7 +615,7 @@
     return { ok: true, synced: ok, message: ok ? '' : S.syncMsg };
   }
   async function disconnect() {
-    cfg = null; meta = { head: null, tree: null, shas: {}, imgs: {}, old: [] }; dirty.clear(); problem = null;
+    cfg = null; meta = { head: null, tree: null, shas: {}, imgs: {}, old: [], k: KINDS_V }; dirty.clear(); problem = null;
     clearTimeout(syncT); S.link = null; S.lastSync = 0;
     await saveNow();
     if (bc) bc.postMessage({ t: 'link' });
@@ -668,7 +676,7 @@
   const dump = () => ({
     v: 2, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()]
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()], sprints: [...S.sprints.values()]
   });
 
   async function init() {
@@ -699,7 +707,7 @@
     putSession: put('sessions'), delSession: del('sessions'), putDone: put('done'), delDone: del('done'),
     putTimer, delTimer, setSettings, bulk, dump,
     putDb: put('dbs'), delDb: del('dbs'), putEntry: put('entries'), delEntry: del('entries'),
-    putTrash: put('trash'), delTrash: del('trash'), putScene: put('scenes'), delScene: del('scenes'), putTheme: put('themes'), delTheme: del('themes'),
+    putTrash: put('trash'), delTrash: del('trash'), putScene: put('scenes'), delScene: del('scenes'), putTheme: put('themes'), delTheme: del('themes'), putSprint: put('sprints'), delSprint: del('sprints'),
     connect, disconnect, syncNow: () => syncNow(true), pairLink, readPairLink, parseRepo,
     addImage, imageURL, hasImage: id => IMG.has(id), onImage: f => imgSubs.add(f), exportImages
   };
