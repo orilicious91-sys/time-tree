@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.38.0';
+const APP_VERSION = '2.38.1';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -154,7 +154,7 @@ function openPicker(o) {
     return r;
   };
   let chip = '', stack = [], q = '', items = [];
-  const W = () => chip ? [chip] : o.types;
+  const W = () => chip && !o.flat ? [chip] : o.types; // o.flat: a filter lists every item of that kind, and opening one shows all it holds
   const can = e => o.types.includes(typeOf(e)) && W().includes(typeOf(e)) && !ex.has(e.x.id);
   const inside = e => kidsOf(e).filter(shows);
   const holds = e => [...reachOf(e)].some(t => W().includes(t));
@@ -167,6 +167,18 @@ function openPicker(o) {
     if (wantTasks) out.push(sec('Tasks with no parent', looseTasks.map(K)));
     return out.filter(x => x.items.length);
   };
+  const flatList = () => {
+    if (chip === 'task') {
+      const td = todayStr(), all = [...S.tasks.values()].sort(byKey('')).map(K).filter(e => can(e) && live(e)), due = e => (e.x.pe && e.x.pe <= td) || (e.x.ps && e.x.ps <= td);
+      const today = all.filter(due).sort((x, y) => (x.x.pe || '9').localeCompare(y.x.pe || '9') || (x.x.ps || '9').localeCompare(y.x.ps || '9'));
+      return [{ head: 'For today', items: today }, { head: today.length ? 'Other tasks' : '', items: all.filter(e => !due(e)) }].filter(x => x.items.length);
+    }
+    const seen = new Set(), out = []; // in the order of your groups
+    const walk = (n, d) => { const e = N(n); if (seen.has(n.id) || d > 80 || !live(e)) return; seen.add(n.id); if (typeOf(e) === chip) out.push(e); for (const c of kids.get(n.id) || []) walk(c, d + 1); };
+    for (const n of [...projRoots(), ...catRoots(), ...(kids.get('') || [])]) walk(n, 0);
+    return out.length ? [{ head: '', items: out }] : [];
+  };
+  const flatLine = e => { const l = where(e).split(' · '), n = inside(e).length; return [l.slice(1).join(' · ') || l[0], ...(n ? [n + ' inside'] : [])].join(' · '); };
   const where = e => {
     const ps = e.t === 'k' ? [...parentsOf(e.x).filter(x => S.tasks.has(x)).map(x => S.tasks.get(x).title), ...actsOf(e.x).filter(x => S.nodes.has(x)).map(x => path(x).join(' › '))]
       : parentsOf(e.x).filter(x => S.nodes.has(x)).map(x => path(x).join(' › '));
@@ -183,7 +195,7 @@ function openPicker(o) {
   };
   const ov = document.createElement('div');
   ov.className = 'dtp pkov';
-  const types = o.types.filter(t => t !== 'task');
+  const types = o.flat ? o.types : o.types.filter(t => t !== 'task');
   ov.innerHTML = '<div class="pkbox" role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '" tabindex="-1">' +
     '<div class="pkhead"><h3>' + esc(o.title) + '</h3><button type="button" class="pkx" data-pk="done" aria-label="Close">×</button></div>' +
     '<label class="findbox pkfind"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input type="search" placeholder="Search ' + esc(o.types.map(t => PK[t][0].toLowerCase()).join(', ')) + '" aria-label="Search"></label>' +
@@ -205,14 +217,15 @@ function openPicker(o) {
     let h = '';
     if (q) {
       const nq = pkNorm(q);
-      const hits = [...nodes().map(N), ...(wantTasks ? [...S.tasks.values()].map(K) : [])].filter(e => can(e) && pkNorm(nameOf(e)).includes(nq))
+      const hits = [...nodes().map(N), ...(wantTasks ? [...S.tasks.values()].map(K) : [])].filter(e => can(e) && (!o.flat || (live(e) && (!chip || typeOf(e) === chip))) && pkNorm(nameOf(e)).includes(nq))
         .sort((a, b) => (pkNorm(nameOf(a)).startsWith(nq) ? 0 : 1) - (pkNorm(nameOf(b)).startsWith(nq) ? 0 : 1) || nameOf(a).localeCompare(nameOf(b)));
-      h = hits.length ? '<div class="pksec">' + plural(hits.length, 'result') + '</div>' + hits.map(e => row(e, where(e))).join('') : '<p class="pkempty">Nothing called “' + esc(q) + '”.</p>';
+      h = hits.length ? '<div class="pksec">' + plural(hits.length, 'result') + '</div>' + hits.map(e => row(e, where(e))).join('') : '<p class="pkempty">' + (o.flat && chip ? 'No ' + PK[chip][1].toLowerCase() : 'Nothing') + ' called “' + esc(q) + '”.</p>';
     } else if (!stack.length) {
       if (o.none) h += '<div class="pkrow pknone' + (values.length ? '' : ' on') + '"><button type="button" class="pkck" data-pk="none" aria-pressed="' + !values.length + '" aria-label="Choose ' + esc(o.none) + '">' + checkSVG + '</button>' +
         '<button type="button" class="pkmain" data-pk="none" aria-pressed="' + !values.length + '"><span class="pknm"><span class="pkn">' + esc(o.none) + '</span><small>No filter</small></span></button></div>';
-      for (const sct of roots()) h += (sct.head ? '<div class="pksec">' + sct.head + '</div>' : '') + sct.items.map(e => row(e)).join('');
-      if (!h) h = '<p class="pkempty">Nothing to choose yet.</p>';
+      const flat = o.flat && chip;
+      for (const sct of flat ? flatList() : roots()) h += (sct.head ? '<div class="pksec">' + sct.head + '</div>' : '') + sct.items.map(e => flat ? row(e, flatLine(e)) : row(e)).join('');
+      if (!h) h = '<p class="pkempty">' + (flat ? 'No ' + PK[chip][0].toLowerCase() + ' yet.' : 'Nothing to choose yet.') + '</p>';
     } else {
       const top = stack[stack.length - 1];
       if (can(top)) {
@@ -254,7 +267,7 @@ function openPicker(o) {
     const rm = e.target.closest('[data-rm]');
     if (rm) { toggle(rm.dataset.rm); return; }
     const c = e.target.closest('[data-chip]');
-    if (c) { chip = c.dataset.chip; stack = []; draw('pk-in'); return; }
+    if (c) { chip = c.dataset.chip; stack = []; if (o.flat) input.placeholder = 'Search ' + (chip ? [chip] : o.types).map(t => PK[t][0].toLowerCase()).join(', '); draw('pk-in'); return; }
     const cb = e.target.closest('[data-crumb]');
     if (cb) { stack = stack.slice(0, +cb.dataset.crumb + 1); draw('pk-back'); return; }
     const b = e.target.closest('[data-pk]'); if (!b) return;
@@ -1303,7 +1316,7 @@ function nodeMenu(id, row) {
   if (!isGroup(a)) items.push([runList().some(t => t.a === id && !t.k) ? 'Stop the timer' : 'Start the timer', () => toggleActivity(id)]);
   if (!(ui.view === 'page' && pg.id === id)) items.unshift(['Open page', () => openPage(id)]);
   items.push(['Add a task', () => newTask({ a: id })]);
-  if (!isGroup(a)) items.push(['Add to a sprint', () => spAddItem(id)]);
+  items.push(['Add to a sprint', () => spAddItem(id)]);
   items.push(['Add inside…', () => chooseNew(id)]);
   if (isGroup(a)) items.push(['Choose its activities', () => chooseActivities(id)], ['Choose its tasks', () => chooseTasks(id)]);
   items.push(['Add a note', () => openNote(null, { link: id })]);
@@ -9649,7 +9662,7 @@ const spEdit = fn => { const p = JSON.parse(JSON.stringify(spPlan())); fn(p); re
 const spBlock = (p, items, n) => ({ id: T.uid('b'), n: n || 1, items, fun: !p.blocks.length, step: '' });
 function spPick(title, values, then) {
   const v = [...values];
-  openPicker({ title, types: ['activity', 'task'], values: v, onChange: () => {}, back: () => then(v) });
+  openPicker({ title, types: ['task', 'activity', 'project', 'category'], flat: true, values: v, onChange: () => {}, back: () => then(v) });
 }
 function spFull(p) { toast('All ' + spSlots(p) + ' slots are taken. Make the total longer, or give a row fewer slots.'); }
 function spAdd() {
@@ -9918,7 +9931,7 @@ function spPlanHTML() {
     '<div class="spstrip" role="group" aria-label="The slots">' + strip + '</div>' +
     (free < 0 ? '<p class="err">' + spMin(-free * p.slot) + ' more than the total. The sprint will just last longer.</p>' : '') +
     (p.blocks.length ? '<div class="spbs" id="spRows">' + p.blocks.map(row).join('') + '</div>' : '<p class="spempty">Put tasks or activities in the slots. Start with something you enjoy: it gets you going.</p>') +
-    '<div class="acts spacts"><button type="button" class="btn" data-sp="add">+ Add tasks or activities</button>' + (today ? '<button type="button" class="btn" data-sp="fill">Fill with today’s tasks</button>' : '') + '</div>' +
+    '<div class="acts spacts"><button type="button" class="btn" data-sp="add">+ Add to the sprint</button>' + (today ? '<button type="button" class="btn" data-sp="fill">Fill with today’s tasks</button>' : '') + '</div>' +
     (p.blocks.length ? '<p class="hint"><b>Fun</b> ends with a loud alarm, no snooze. <b>Hard</b> ends with a soft chime: you stay or move on.</p>' : '') +
     '<button type="button" class="btn pri spgo" data-sp="start"' + (p.blocks.length ? '' : ' disabled') + '>▶ Start' + (used ? ' · ' + spMin(used * p.slot) : '') + '</button></div>' +
     spAlertsHTML() +
