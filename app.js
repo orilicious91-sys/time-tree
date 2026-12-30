@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.39.0';
+const APP_VERSION = '2.41.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -610,12 +610,12 @@ function startTimer(a, k) {
     toast(stopped.length ? 'Cancelled. “' + runName(stopped[0].t) + '” is running again.' : 'Cancelled. No time was saved.');
   });
 }
-function stopTimer(id, at) {
+function stopTimer(id, at, rid) {
   const raw = S.running.get(id); if (!raw) return null;
   clearTimeout(runSaveT[id]);
   const t = runView(raw); delete runPatch[id];
   const task = t.k ? (S.tasks.get(t.k) || S.done.get(t.k)) : null;
-  const sid = T.uid('r');
+  const sid = rid || T.uid('r');
   const no = t.was && t.was.no && ![...S.sessions.values()].some(r => r.no === t.was.no) ? { no: t.was.no } : {}; // a continued record keeps its number
   Store.putSession({ id: sid, ...no, a: t.a, k: t.k, kt: task ? task.title : (t.was && t.was.kt) || '', s: t.s, e: Math.max(at ?? now(), t.s), c: t.c, t: t.t });
   Store.delTimer(id);
@@ -9635,9 +9635,13 @@ try {
 /* ---------- Sprint (2.38) ----------
    A length (say an hour) cut into slots (say 4 minutes). Each row of the plan takes one slot or several, with one task or
    activity or several in it. A Fun row ends with a loud alarm and no snooze; a Hard row ends with a soft chime and a
-   question: stay or move on. The time goes to normal records. The plans sync (kind "sprints"); the sprint that is running
-   belongs to the device it was started on, which is the one that rings. */
+   question: stay or move on. The time goes to normal records. The plans sync (kind "sprints"), and so does the sprint that
+   is running (2.40, kind "live"): each thing you do writes it, so every device shows it. What the clock brings by itself
+   (the alarm, the question, the end) each device works out alone and never writes: a phone that wakes up late can't undo
+   what you did on the computer. Only the device where you last did something rings. */
 const SP_KEY = 'time-tree.sprint';
+const SP_ME = (() => { try { let v = localStorage.getItem('time-tree.device'); if (!v) { v = T.uid('d'); localStorage.setItem('time-tree.device', v); } return v; } catch (e) { return T.uid('d'); } })();
+let spReady = false, spPT = 0, spSeen = 0, spWait = 0, spPolled = 0, spBusy = false;
 let spAheadK = '', sp = null, spMine = false, spFree = null, spShown = '', spDown = false, spBeat = 0, spTitle0 = null, spTitle1 = '', spAC = null, spLock = null;
 const spLive = id => S.nodes.has(id) || S.tasks.has(id);
 const spName = id => S.nodes.has(id) ? nodeName(id) : (S.tasks.get(id) || S.done.get(id) || {}).title || 'Deleted item';
@@ -9718,6 +9722,7 @@ function spPlanMenu() {
   const p = spPlan(), l = [['New sprint', () => spNew()]];
   if (p.id !== 'new') {
     l.push(['Duplicate this sprint', () => spNew(p)]);
+    if (p.blocks.some(b => b.items.some(x => S.done.has(x)))) l.push(['Take out what’s done', () => { const g = spClear(p.id); render(); toast(plural(g.length, 'finished task') + ' taken out.', 'Undo', () => Store.putSprint(p)); }]);
     if (p.blocks.length) l.push(['Empty its slots', () => { spEdit(q => { q.blocks = []; }); toast('The slots are empty.', 'Undo', () => Store.putSprint(p)); }]);
     l.push(['Delete this sprint', () => { Store.delSprint(p.id); render(); toast('“' + p.name + '” is deleted.', 'Undo', () => { Store.putSprint(p); ui.spPlan = p.id; render(); }); }, 'warn']);
   }
@@ -9750,8 +9755,7 @@ async function spQuiet() { try { const reg = await navigator.serviceWorker.getRe
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
   const w = e.data && e.data.sprint; if (!w) return;
   if (location.hash !== '#sprint') location.hash = '#sprint';
-  if (!sp) return;
-  if (w === 'next') spNext(); else if (w === 'stay' && sp.over) spStay();
+  if (w === 'next') spDo(spNext); else if (w === 'stay') spDo(() => { if (sp.over) spStay(); });
 });
 
 /* the clock: a worker ticks at the right time even when the window is minimized, where the page's own timers get slow */
@@ -9768,12 +9772,12 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 function spHold() {
   if (spMine || spLock) return;
   if (!navigator.locks) { spMine = true; return; }
-  spLock = navigator.locks.request('time-tree-sprint', () => { if (!sp) { spLock = null; return; } spMine = true; return new Promise(res => { spFree = res; }); }).catch(() => { spMine = true; });
+  spLock = navigator.locks.request('time-tree-sprint', () => { if (!spHere()) { spLock = null; return; } spMine = true; return new Promise(res => { spFree = res; }); }).catch(() => { spMine = true; });
 }
 function spRelease() { spMine = false; spLock = null; if (spFree) { spFree(); spFree = null; } }
 let spWL = null;
 async function spWake() { // keeps a phone's screen on while a sprint runs
-  const want = sp && sp.ph !== 'pause' && ui.spAwake !== false && spPhone() && !document.hidden;
+  const want = spHere() && sp.ph !== 'pause' && ui.spAwake !== false && spPhone() && !document.hidden;
   try {
     if (want && !spWL && navigator.wakeLock) { spWL = await navigator.wakeLock.request('screen'); spWL.addEventListener('release', () => { spWL = null; }); }
     else if (!want && spWL) { const l = spWL; spWL = null; await l.release(); }
@@ -9784,10 +9788,44 @@ document.addEventListener('visibilitychange', () => { if (sp) { spWake(); spTick
 /* running it */
 const spKeep = () => { try { if (sp) localStorage.setItem(SP_KEY, JSON.stringify(sp)); else localStorage.removeItem(SP_KEY); } catch (e) { /* only in memory */ } };
 const spB = () => sp.blocks[sp.i];
+const spHere = () => !!sp && sp.by === SP_ME;
+const spWhere = () => sp.on === (spPhone() ? 'phone' : 'computer') ? 'another device' : 'your ' + sp.on;
+const spNet = () => !!S.link && navigator.onLine;
+// when the timer of this row stops: now, or on time if the row (or the whole sprint) was already over
+const spStopAt = () => sp.ph !== 'ring' ? now() : sp.fin && !spB().fun ? sp.stop : Math.min(sp.end, sp.stop || Infinity);
+function spShare() { // you did something here: every device gets it, and this one rings from now on
+  if (sp.ph === 'ring') spStop(spStopAt());
+  sp.by = SP_ME; sp.on = spPhone() ? 'phone' : 'computer'; sp.rev = (sp.rev || 0) + 1; sp.gone = 0;
+  Store.putLive(T.live(sp)); spHold();
+  clearTimeout(spPT); if (S.link) spPT = setTimeout(() => Store.poll(), 500);
+  spDone();
+}
+const spFrom = x => ({ ...JSON.parse(JSON.stringify(x)), over: false, ask: 0, gone: 0 });
+function spPull() { // what another device (or another window) did with it
+  const all = [...S.live.values()].sort((x, y) => y.at - x.at), x = all[0];
+  if (x && x.by === SP_ME) for (const o of all.slice(1)) { if (o.tid && S.running.has(o.tid)) stopTimer(o.tid, now(), 'r' + o.tid); Store.delLive(o.id); } // two devices started one at the same time: the last one stays
+  if (!x) { if (sp) { sp = null; spKeep(); spRelease(); spQuiet(); spWake(); spPaint(); render(); toast('The sprint has ended.'); } return; }
+  if (sp && sp.id === x.id && sp.rev === x.rev && sp.by === x.by) return;
+  const was = spHere(); sp = spFrom(x);
+  if (spHere()) spHold(); else { spRelease(); spQuiet(); if (was && !document.hidden) toast('The sprint now runs on ' + spWhere() + '.'); }
+  spDone();
+}
+// a button of the sprint: when another device may have done something meanwhile, look there first
+async function spDo(fn) {
+  if (!sp || spBusy) return;
+  if (spNet() && (!spHere() || now() < spWait)) {
+    const id = sp.id, rev = sp.rev, by = sp.by; spBusy = true; document.body.classList.add('spbusy');
+    try { spPolled = now(); await Promise.race([Store.poll(), new Promise(res => setTimeout(res, 4000))]); } catch (e) { /* the state here is the best there is */ }
+    spBusy = false; document.body.classList.remove('spbusy'); spPull();
+    if (!sp) return;
+    if (sp.id !== id || sp.rev !== rev || sp.by !== by) { toast('It had already changed on ' + (spHere() ? 'this device' : spWhere()) + '. This is where it is now.'); return; }
+  }
+  fn();
+}
 function spStop(at) { // the time so far goes to a normal record (under ten seconds is a slip, not a record)
   if (!sp || !sp.tid) return;
   const r = S.running.get(sp.tid), ms = Math.max(0, at - (r ? r.s : sp.ts));
-  if (r) { if (ms < 10000) { clearTimeout(runSaveT[r.id]); delete runPatch[r.id]; Store.delTimer(r.id); } else stopTimer(r.id, at); }
+  if (r) { if (ms < 10000) { clearTimeout(runSaveT[r.id]); delete runPatch[r.id]; Store.delTimer(r.id); } else stopTimer(r.id, at, 'r' + r.id); } // the same record, should two devices stop it
   spB().spent += ms; sp.tid = null;
 }
 function spTimer(item, t) {
@@ -9804,7 +9842,8 @@ function spStart(plan) {
   spAudio();
   if (spCanAsk() && Notification.permission === 'default') { try { Notification.requestPermission().then(() => render()); } catch (e) { /* asked another way */ } }
   const t0 = now();
-  sp = { plan: p.id, name: p.name, slot: p.slot, blocks, at: t0, stop: p.fix ? t0 + p.len * 60000 : 0, i: 0, ph: 'run' };
+  for (const x of [...S.live.values()]) Store.delLive(x.id);
+  sp = { id: T.uid('v'), by: SP_ME, rev: 0, plan: p.id, name: p.name, slot: p.slot, blocks, at: t0, stop: p.fix ? t0 + p.len * 60000 : 0, i: 0, ph: 'run' };
   spHold(); if (ui.view !== 'sprint') location.hash = '#sprint';
   spBegin(0); window.scrollTo(0, 0);
 }
@@ -9838,35 +9877,36 @@ function spBegin(i) {
   const t = now(), got = spAhead(i, t)[0]; if (!got) { spFinish(); return; }
   sp.i = i; sp.ph = 'run'; sp.all = got.ms; sp.end = t + got.ms; sp.over = false; sp.ask = 0; sp.cur = null; sp.tid = null;
   spTimer(spB().items.find(spLive), t);
-  spDone();
+  spShare();
 }
 const spDone = () => { spKeep(); spWake(); spPaint(); render(); };
 function spNext() { // move on, from a Hard row, from the alarm, or before the time is up
   if (!sp) return;
-  spQuiet(); if (sp.ph === 'run') spStop(now());
+  spQuiet(); spStop(spStopAt());
   if (sp.fin || sp.i + 1 >= sp.blocks.length) spFinish(); else spBegin(sp.i + 1);
 }
-function spStay() { if (!sp || sp.ph !== 'run') return; spQuiet(); sp.over = false; sp.ask = 0; sp.all = spStayMs(); sp.end = now() + sp.all; spDone(); }
-function spPause() { if (!sp || sp.ph !== 'run') return; spQuiet(); sp.left = Math.max(0, sp.end - now()); spStop(now()); sp.ph = 'pause'; sp.over = false; spDone(); }
+function spStay() { if (!sp || sp.ph !== 'run') return; spQuiet(); sp.over = false; sp.ask = 0; sp.all = spStayMs(); sp.end = now() + sp.all; spShare(); }
+function spPause() { if (!sp || sp.ph !== 'run') return; spQuiet(); sp.left = Math.max(0, sp.end - now()); spStop(now()); sp.ph = 'pause'; sp.over = false; spShare(); }
 function spResume() {
   if (!sp || sp.ph !== 'pause') return;
   spAudio(); const t = now(), b = spB(), it = b.items.includes(sp.cur) && spLive(sp.cur) ? sp.cur : b.items.find(spLive);
-  sp.ph = 'run'; sp.end = Math.min(sp.stop || Infinity, t + Math.max(30000, sp.left || 0)); sp.ask = 0; sp.over = false; if (it) spTimer(it, t); spDone();
+  sp.ph = 'run'; sp.end = Math.min(sp.stop || Infinity, t + Math.max(30000, sp.left || 0)); sp.ask = 0; sp.over = false; if (it) spTimer(it, t); spShare();
 }
-function spSwitch(id) { if (!sp || !spLive(id)) return; if (sp.ph === 'pause') { sp.cur = id; spResume(); return; } if (sp.ph !== 'run' || (sp.cur === id && sp.tid)) return; spTimer(id, now()); spDone(); }
-function spRing() { // a Fun row is over: its time stops by itself, on time
-  const late = now() - sp.end, b = spB(), nx = spNextB(); spStop(sp.end); sp.ph = 'ring'; sp.rung = now(); sp.mute = late > 600000; spBeat = 0;
+function spSwitch(id) { if (!sp || !spLive(id)) return; if (sp.ph === 'pause') { sp.cur = id; spResume(); return; } if (sp.ph !== 'run' || (sp.cur === id && sp.tid)) return; spTimer(id, now()); spShare(); }
+function spRing(quiet) { // a Fun row is over: its time stops by itself, on time
+  const late = now() - sp.end, b = spB(), nx = spNextB(); if (!quiet) spStop(sp.end); sp.ph = 'ring'; sp.rung = now(); sp.mute = quiet || late > 600000; spBeat = 0;
   if (!sp.mute) { spBeep(); spNotify('Time’s up: ' + spNames(b.items), nx ? 'Next: ' + spNames(nx.items) + (nx.step ? '. First step: ' + nx.step : '') : 'That was the last one.', true, [{ action: 'next', title: nx ? 'Start the next one' : 'Finish' }]); }
   spDone();
 }
-function spOver() { // the fixed end: everything stops, whatever is running
-  const late = now() - sp.stop; if (sp.ph === 'run') spStop(spB().fun ? Math.min(sp.end, sp.stop) : sp.stop);
-  sp.ph = 'ring'; sp.fin = true; sp.over = false; sp.rung = now(); sp.mute = late > 600000; spBeat = 0;
+function spOver(quiet) { // the fixed end: everything stops, whatever is running
+  const late = now() - sp.stop; if (!quiet && sp.ph === 'run') spStop(spB().fun ? Math.min(sp.end, sp.stop) : sp.stop);
+  sp.ph = 'ring'; sp.fin = true; sp.over = false; sp.rung = now(); sp.mute = quiet || late > 600000; spBeat = 0;
   if (!sp.mute) { spBeep(); spNotify('The sprint is over', 'It’s ' + hm(sp.stop) + ', the end you set.', true, [{ action: 'next', title: 'Finish' }]); }
   spDone();
 }
-function spNudge() { // a Hard row is over: a soft chime, then again after each slot while you stay
-  const nx = spNextB(), first = !sp.over; sp.over = true; sp.ask = now() + sp.slot * 60000; spChime();
+function spNudge(quiet) { // a Hard row is over: a soft chime, then again after each slot while you stay
+  const nx = spNextB(), first = !sp.over; sp.over = true; sp.ask = now() + sp.slot * 60000; if (quiet) { spDone(); return; }
+  spChime();
   spNotify('Stay or move on?', (first ? 'The time for ' : 'You’re still on ') + spNames(spB().items) + (first ? ' is up.' : '.') + (nx ? ' Next: ' + spNames(nx.items) + (nx.step ? '. First step: ' + nx.step : '') : ' It’s the last one.') + (spCost() ? ' ' + spCost() : ''), true,
     [{ action: 'stay', title: 'Stay ' + spMs(spStayMs()) }, { action: 'next', title: nx ? 'Move on' : 'Finish' }]);
   spDone();
@@ -9874,27 +9914,36 @@ function spNudge() { // a Hard row is over: a soft chime, then again after each 
 const spNextB = () => { const x = spAhead(sp.i + 1, spThen())[0]; return x ? x.b : null; };
 // the timer was stopped somewhere else: a ticked task hands over to the next one of the row, anything else pauses the sprint
 function spWatch() {
-  if (!sp || !spMine || !S.ready || sp.ph !== 'run' || !sp.tid || S.running.has(sp.tid)) return;
+  if (!spHere() || !spMine || !S.ready || sp.ph !== 'run' || !sp.tid || S.running.has(sp.tid)) return;
   const ticked = S.done.has(sp.cur);
   if (!ticked) { sp.gone = sp.gone || now(); if (now() - sp.gone < 1500) return; }
   const t = ticked ? Math.max(sp.ts, S.done.get(sp.cur).done) : sp.gone; spB().spent += Math.max(0, t - sp.ts); sp.tid = null; sp.gone = 0;
   if (ticked) { const nx = spB().items.find(spLive); if (nx) spTimer(nx, now()); else sp.cur = null; }
   else { sp.left = Math.max(0, sp.end - t); sp.ph = 'pause'; sp.over = false; toast('The sprint is paused, because its timer was stopped.'); }
-  spDone();
+  spShare();
+}
+// the tasks you ticked off leave the plan, and a row with nothing left in it gives its slots back (2.41). Gives the names of what left
+function spClear(id) {
+  const p = S.sprints.get(id); if (!p || p.type !== 'plan') return [];
+  const gone = [...new Set(p.blocks.flatMap(b => b.items.filter(x => S.done.has(x))))]; if (!gone.length) return [];
+  Store.putSprint({ ...p, blocks: p.blocks.map(b => ({ ...b, items: b.items.filter(x => !S.done.has(x)) })).filter(b => b.items.length) });
+  return gone.map(spName);
 }
 function spFinish(early) {
   if (!sp) return;
-  if (sp.ph === 'run') spStop(now());
-  const s = sp, run = T.sprint({ id: T.uid('p'), type: 'run', name: s.name, plan: s.plan, at: s.at, end: now(), early: !!early,
+  spStop(spStopAt());
+  const s = sp, run = T.sprint({ id: 'p' + sp.id, type: 'run', name: s.name, plan: s.plan, at: s.at, end: now(), early: !!early,
     blocks: s.blocks.map(b => ({ name: spNames(b.items), fun: b.fun, plan: b.n * s.slot * 60000, spent: Math.round(b.spent), ticked: b.items.filter(x => (S.done.get(x) || {}).done >= s.at).length })) });
-  sp = null; spKeep(); spRelease(); spQuiet(); spWake();
+  sp = null; spKeep(); spRelease(); spQuiet(); spWake(); Store.delLive(s.id); clearTimeout(spPT); if (S.link) spPT = setTimeout(() => Store.poll(), 500);
   if (run.blocks.some(b => b.spent)) { Store.putSprint(run); for (const x of spRuns().slice(200)) Store.delSprint(x.id); }
-  spPaint(); render(); spRunSheet(run, true);
+  const gone = spClear(s.plan);
+  spPaint(); render(); spRunSheet(run, true, gone);
 }
-function spRunSheet(r, fresh) {
-  const spent = r.blocks.reduce((n, b) => n + b.spent, 0), ticked = r.blocks.reduce((n, b) => n + b.ticked, 0), plan = S.sprints.get(r.plan);
+function spRunSheet(r, fresh, gone) {
+  const spent = r.blocks.reduce((n, b) => n + b.spent, 0), ticked = r.blocks.reduce((n, b) => n + b.ticked, 0), p0 = S.sprints.get(r.plan), plan = p0 && p0.blocks.some(b => b.items.some(spLive)) ? p0 : null;
   openSheet('<h3 id="sheetTitle">' + (fresh ? (r.early ? 'Sprint ended' : 'Sprint finished') : esc(r.name)) + '</h3><p>' + esc(shortDate(r.at) + ', ' + hm(r.at) + '–' + hm(r.end) + '. ' + T.fmtDur(spent) + ' recorded' + (ticked ? ', ' + plural(ticked, 'task') + ' ticked off' : '') + '.') + '</p>' +
     '<table class="sptab"><thead><tr><th></th><th>Planned</th><th>Spent</th></tr></thead><tbody>' + r.blocks.map(b => '<tr class="' + (b.fun ? 'fun' : 'hard') + '"><td><i class="spdot" aria-hidden="true"></i>' + esc(b.name) + (b.ticked ? ' <span class="spok">✓</span>' : '') + '</td><td>' + T.fmtDur(b.plan) + '</td><td>' + (b.spent ? T.fmtDur(b.spent) : '–') + '</td></tr>').join('') + '</tbody></table>' +
+    (gone && gone.length ? '<p class="spgone">' + esc(gone.length > 3 ? gone.length + ' finished tasks' : gone.map(x => '“' + x + '”').join(gone.length === 2 ? ' and ' : ', ')) + (gone.length > 1 ? ' are out of the sprint.' : ' is out of the sprint.') + (p0 ? ' Free slots now: ' + Math.max(0, spSlots(p0) - spUsed(p0)) + '.' : '') + '</p>' : '') +
     '<div class="btns">' + (fresh ? '' : '<button type="button" class="btn left" data-del>Delete</button>') + (plan ? '<button type="button" class="btn" data-again>Do it again</button>' : '') + '<button type="button" class="btn pri" data-x>Close</button></div>', sh => {
     const g = sh.querySelector('[data-again]'), d = sh.querySelector('[data-del]');
     if (g) g.addEventListener('click', () => { closeSheet(); if (sp) toast('A sprint is already running.'); else spStart(plan); });
@@ -9902,12 +9951,18 @@ function spRunSheet(r, fresh) {
   }, { noFocus: true });
 }
 function spTick() {
+  if (!spReady) return;
+  const t = now(), gap = t - spSeen, net = spNet(), look = () => { spPolled = t; return Store.poll(); }; spSeen = t;
+  if (net && !document.hidden && (sp || ui.view === 'sprint') && t - spPolled > 15000) look(); // what your other devices did
   if (!sp) return;
-  if (spMine && S.ready) {
-    const t = now(); spWatch(); if (!sp) return;
-    if (sp.stop && t >= sp.stop && !sp.fin) spOver();
-    else if (sp.ph === 'run' && t >= sp.end) { if (spB().fun) spRing(); else if (!sp.over || t >= sp.ask) spNudge(); }
-    else if (sp.ph === 'ring' && !sp.mute && t - spBeat >= 1500 && t - sp.rung < 300000) spBeep();
+  if (net && gap > 15000) { spWait = t + 6000; look().finally(() => { spWait = 0; }); } // just woken up: first see whether it went on elsewhere
+  const here = spHere(), act = here && spMine;
+  if (act && net && sp.ph === 'run' && t < sp.end && t >= sp.end - 8000 && sp.chk !== sp.end) { sp.chk = sp.end; look(); }
+  if (t >= spWait && (act || !here)) {
+    if (act) spWatch(); if (!sp) return;
+    if (sp.stop && t >= sp.stop && !sp.fin) spOver(!act);
+    else if (sp.ph === 'run' && t >= sp.end) { if (spB().fun) spRing(!act); else if (!sp.over || t >= sp.ask) spNudge(!act); }
+    else if (act && sp.ph === 'ring' && !sp.mute && t - spBeat >= 1500 && t - sp.rung < 300000) spBeep();
   }
   // with a fixed end, the time left for what follows melts while you stay or pause: the tab shows it minute by minute
   if (sp.stop && ui.view === 'sprint') { const k = spAhead(sp.i + 1, spThen()).map(x => x.i + ':' + spMs(x.ms)).join(); if (k !== spAheadK) { spAheadK = k; render(); } }
@@ -9920,7 +9975,7 @@ function spPaint() {
   if (run) { if (document.title !== spTitle1) spTitle0 = document.title; spTitle1 = (sp.ph === 'pause' ? 'Paused' : left) + ' · ' + spNames(sp.cur && sp.ph !== 'ring' ? [sp.cur] : spB().items); if (document.title !== spTitle1) document.title = spTitle1; }
   else if (spTitle0 !== null) { if (document.title === spTitle1) document.title = spTitle0; spTitle0 = null; spTitle1 = ''; }
   const unmet = run && sp.fin ? sp.blocks.slice(sp.i + 1).flatMap(x => x.items.filter(spLive)) : [];
-  const ring = run && sp.ph === 'ring', ask = run && sp.ph === 'run' && sp.over, nx = ring || ask ? spNextB() : null;
+  const ring = run && sp.ph === 'ring' && spHere(), ask = run && sp.ph === 'run' && sp.over && (spHere() || ui.view === 'sprint'), nx = ring || ask ? spNextB() : null;
   const step = nx && nx.step ? '<p class="spstep1">First step: <b>' + esc(nx.step) + '</b></p>' : '';
   const put = (el, on, h) => { if (el.hidden === on) el.hidden = !on; h = on ? h : ''; if (el._h !== h) { el.innerHTML = h; el._h = h; return on; } return false; };
   if (put($('spOv'), ring, !ring ? '' : '<div class="spovb" role="alertdialog" aria-modal="true" aria-labelledby="spOvT" tabindex="-1"><p class="spk">Time’s up' + (sp.fin ? ' · ' + hm(sp.stop) : '') + '</p><h2 id="spOvT">' + (sp.fin ? 'The sprint is over' : esc(spNames(spB().items)) + ' is over') + '</h2>' +
@@ -9979,6 +10034,7 @@ function spPlanHTML() {
 function spAlertsHTML() {
   const ph = spPhone(), perm = spCanAsk() ? Notification.permission : 'none';
   return '<div class="card"><h2>Alerts on this ' + (ph ? 'phone' : 'computer') + '</h2><p>' + (ph ? 'A locked phone can silence Time tree, so set your own alarm too: each slot shows the time it ends.' : 'Keep Time tree open. It can be minimized or behind other windows, and it still rings. If you close it, it can’t ring.') + '</p>' +
+    (S.link ? '<p>A sprint shows on all your devices. It rings on the one where you last tapped a button.</p>' : '') +
     (perm === 'granted' ? '<p>Notifications are on.' + (ph ? '' : ' If you don’t see them, check “Do not disturb” in Windows.') + '</p>' : perm === 'denied' ? '<p class="err">Notifications are blocked for Time tree. ' + (ph ? 'Allow them in the phone’s settings for the app.' : 'Allow them in the site settings of the app’s window (⋮ at the top, then App info).') + ' The sound still works.</p>' : '') +
     '<div class="acts">' + (perm === 'default' ? '<button type="button" class="btn" data-sp="allow">Allow notifications</button>' : '') + '<button type="button" class="btn" data-sp="loud">Hear the loud alarm</button><button type="button" class="btn" data-sp="soft">Hear the soft chime</button></div>' +
     (ph && navigator.wakeLock ? '<label class="chk"><input type="checkbox" data-f="awake"' + (ui.spAwake !== false ? ' checked' : '') + '> Keep the screen on during a sprint</label>' : '') + '</div>';
@@ -9993,13 +10049,14 @@ function spRunHTML() {
     return '<li class="' + (done ? 'done' : on ? 'on' : '') + '">' + (task ? '<button type="button" class="tick" data-sp="' + (done ? 'untick' : 'tick') + '" data-id="' + esc(id) + '" aria-label="' + (done ? 'Put back' : 'Tick off') + ' “' + esc(spName(id)) + '”"><i>' + (done ? checkSVG : '') + '</i></button>' : '<span class="tick" aria-hidden="true"></span>') +
       '<span class="spin">' + esc(spName(id)) + '</span>' + (on ? '<span class="spon">now</span>' : !done && spLive(id) && b.items.length > 1 && !ring ? '<button type="button" class="btn sm" data-sp="switch" data-id="' + esc(id) + '">Switch to this</button>' : !on && !done && spLive(id) && sp.ph === 'run' ? '<button type="button" class="btn sm" data-sp="switch" data-id="' + esc(id) + '">Start</button>' : '') + '</li>';
   }).join('');
-  return '<div class="card sprun ' + (b.fun ? 'fun' : 'hard') + '"><div class="spbar" role="img" aria-label="Part ' + (sp.i + 1) + ' of ' + sp.blocks.length + '">' + bar + '</div>' +
+  const away = spHere() ? '' : '<div class="spaway"><span>' + (pause ? 'Paused on ' + spWhere() + '. You can go on here.' : 'It’s running on ' + spWhere() + ', and rings there.') + '</span>' + (pause ? '' : '<button type="button" class="btn sm" data-sp="here">Go on here</button>') + '</div>';
+  return '<div class="card sprun ' + (b.fun ? 'fun' : 'hard') + '">' + away + '<div class="spbar" role="img" aria-label="Part ' + (sp.i + 1) + ' of ' + sp.blocks.length + '">' + bar + '</div>' +
     '<p class="spk">' + (b.fun ? 'Fun' : 'Hard') + ' · ' + (sp.i + 1) + ' of ' + sp.blocks.length + (pause ? ' · paused' : '') + '</p><h2 class="spnow">' + esc(live.length ? sp.cur && spLive(sp.cur) ? spName(sp.cur) : spNames(live) : 'All ticked off') + '</h2>' +
     '<div class="spclock' + (sp.over ? ' over' : '') + '" id="spClock" role="timer"></div>' +
     '<p class="spends">' + (pause ? 'Paused' : ring ? 'Time’s up' : (sp.over ? 'The time was up at ' : b.fun || (sp.stop && sp.end >= sp.stop - 1000) ? 'The alarm rings at ' : 'Until ') + hm(sp.end)) + (sp.stop ? (ring ? '' : '. The sprint stops at <b>' + hm(sp.stop) + '</b>.') : rest && !pause && !ring && !sp.over ? ', the whole sprint until about ' + hm(sp.end + rest) : '') + '</p>' +
     (b.step ? '<p class="spstep1">First step: <b>' + esc(b.step) + '</b></p>' : '') +
     (b.items.length > 1 || b.items.some(isTaskId) ? '<ul class="splist">' + list + '</ul>' : '') +
-    '<div class="spbtns">' + (pause ? '<button type="button" class="btn pri" data-sp="resume">▶ Go on</button>' : '<button type="button" class="btn' + (live.length ? '' : ' pri') + '" data-sp="next">' + (nx ? 'Move on' : 'Finish') + '</button><button type="button" class="btn" data-sp="pause">Pause</button>') + (nx || pause ? '<button type="button" class="btn spend" data-sp="end" aria-label="End the sprint">End</button>' : '') + '</div></div>' +
+    '<div class="spbtns">' + (pause ? '<button type="button" class="btn pri" data-sp="resume">▶ Go on</button>' : '<button type="button" class="btn' + (live.length ? '' : ' pri') + '" data-sp="next">' + (!nx ? 'Finish' : ring ? 'Start the next one' : 'Move on') + '</button>' + (ring ? '' : '<button type="button" class="btn" data-sp="pause">Pause</button>')) + (nx || pause ? '<button type="button" class="btn spend" data-sp="end" aria-label="End the sprint">End</button>' : '') + '</div></div>' +
     (nx ? '<div class="card spnextc ' + (nx.fun ? 'fun' : 'hard') + '"><button type="button" class="tmore" data-sp="later" data-b="' + sp.blocks.indexOf(nx) + '" aria-label="Options for what’s next">' + dotsSVG + '</button><p class="spk">Next · ' + spMs(get.get(nx)) + (cut(nx) ? ' instead of ' + spMs(plan(nx)) : '') + '</p><h2>' + esc(spNames(nx.items, 4)) + '</h2>' + (nx.step ? '<p class="spstep1">First step: <b>' + esc(nx.step) + '</b></p>' : '') + '</div>' : '') +
     (after.length ? '<div class="card"><h2>' + (nx ? 'After that' : 'Not reached') + '</h2><div class="spruns">' + after.map(x => '<button type="button" class="sprow ' + (x.fun ? 'fun' : 'hard') + '" data-sp="later" data-b="' + sp.blocks.indexOf(x) + '"><span><b><i class="spdot" aria-hidden="true"></i>' + esc(spNames(x.items, 3)) + '</b></span><span class="spr2">' + (get.has(x) ? spMs(get.get(x)) + (cut(x) ? '<small>instead of ' + spMs(plan(x)) + '</small>' : '') : '<small>no time left</small>') + '</span></button>').join('') + '</div></div>' : '');
 }
@@ -10012,8 +10069,8 @@ function spEnd() {
 function spLater(i) {
   const b = sp && sp.blocks[i]; if (!b || i <= sp.i) return;
   const l = [];
-  if (b !== spNextB()) l.push(['Do it next', () => { if (!sp || sp.blocks[i] !== b) return; sp.blocks.splice(i, 1); sp.blocks.splice(sp.i + 1, 0, b); spDone(); }]);
-  l.push(['Skip it this time', () => { const j = sp ? sp.blocks.indexOf(b) : -1; if (j > sp.i) { sp.blocks.splice(j, 1); spDone(); } }]);
+  if (b !== spNextB()) l.push(['Do it next', () => { if (!sp || sp.blocks[i] !== b) return; sp.blocks.splice(i, 1); sp.blocks.splice(sp.i + 1, 0, b); spShare(); }]);
+  l.push(['Skip it this time', () => { const j = sp ? sp.blocks.indexOf(b) : -1; if (j > sp.i) { sp.blocks.splice(j, 1); spShare(); } }]);
   menuSheet(spNames(b.items), l);
 }
 function spClick(e) {
@@ -10023,8 +10080,11 @@ function spClick(e) {
   else if (w === 'less') spEdit(p => { if (p.blocks[i]) p.blocks[i].n--; }); else if (w === 'plus') { const p = spPlan(); if (spUsed(p) >= spSlots(p)) spFull(p); else spEdit(q => { if (q.blocks[i]) q.blocks[i].n++; }); }
   else if (w === 'fun' || w === 'hard') spEdit(p => { if (p.blocks[i]) p.blocks[i].fun = w === 'fun'; });
   else if (w === 'plan') { ui.spPlan = id; saveUI(); render(); } else if (w === 'new') spNew(); else if (w === 'pmenu') spPlanMenu();
-  else if (w === 'start') spStart(); else if (w === 'next') spNext(); else if (w === 'stay') spStay(); else if (w === 'pause') spPause(); else if (w === 'resume') spResume(); else if (w === 'end') spEnd();
-  else if (w === 'switch') spSwitch(id); else if (w === 'tick') tick(id); else if (w === 'untick') untick(id); else if (w === 'later') spLater(i);
+  else if (w === 'start') spStart(); else if (['next', 'stay', 'pause', 'resume', 'end', 'switch', 'tick', 'later', 'here'].includes(w)) {
+    spAudio(); const row = sp && sp.blocks[i];
+    spDo({ next: spNext, stay: spStay, pause: spPause, resume: spResume, end: spEnd, switch: () => spSwitch(id), later: () => spLater(sp.blocks.indexOf(row)),
+      tick: () => { if (!spHere()) spShare(); tick(id); }, here: () => { spShare(); toast('The sprint goes on here, and rings here.'); } }[w]);
+  } else if (w === 'untick') untick(id);
   else if (w === 'loud') { spAudio(); spBeep(); } else if (w === 'soft') spChime(); else if (w === 'allow') Notification.requestPermission().then(() => render());
   else if (w === 'past') { const r = S.sprints.get(id); if (r) spRunSheet(r); } else if (w === 'more') { ui.spMore = true; render(); }
 }
@@ -10056,14 +10116,21 @@ $('spBox').addEventListener('keydown', e => {
   const i = +g.dataset.b, to = i + (e.key === 'ArrowUp' ? -1 : 1); if (to < 0 || to >= spPlan().blocks.length) return;
   spMove(i, to); setTimeout(() => { const x = $('spBox').querySelector('.spgrip[data-b="' + to + '"]'); if (x) x.focus(); }, 60);
 });
-// the sprint carries on after the app was closed, reloaded or updated; another window of the app follows along
+// the sprint carries on after the app was closed, reloaded or updated. What this device worked out by itself (the alarm, the
+// question) is kept in the browser; the sprint itself is in the store, like everything else
 const spRead = t => { try { const x = JSON.parse(t || 'null'); return x && Array.isArray(x.blocks) && x.blocks[x.i] ? x : null; } catch (e) { return null; } };
-function spLoad() { let t = null; try { t = localStorage.getItem(SP_KEY); } catch (e) { /* none */ } sp = spRead(t);
-  // closed right after a tap, before the timer was written down: it's put back from its own start
-  if (sp && sp.ph === 'run' && sp.tid && !S.running.has(sp.tid) && spLive(sp.cur) && ![...S.sessions.values()].some(r => r.s === sp.ts)) { const k = S.tasks.get(sp.cur); Store.putTimer({ id: sp.tid, a: k ? k.a || null : sp.cur, k: k ? sp.cur : null, s: sp.ts, c: '', t: [] }); }
-  if (sp) { spHold(); addEventListener('pointerdown', () => spAudio(), { once: true, capture: true }); spWake(); } spPaint(); }
-addEventListener('storage', e => { if (e.key !== SP_KEY) return; sp = spRead(e.newValue); if (sp) { sp.gone = 0; spHold(); } else spRelease(); spPaint(); render(); });
-Store.on(() => { if (sp && S.ready) spWatch(); });
+function spLoad() {
+  let t = null; try { t = localStorage.getItem(SP_KEY); } catch (e) { /* none */ }
+  const mine = spRead(t), x = [...S.live.values()].sort((p, q) => q.at - p.at)[0]; spReady = true;
+  if (mine && !mine.rev) { sp = mine; sp.id = T.uid('v'); spShare(); } // started before 2.40, when a sprint stayed on its own device
+  else if (mine && mine.by === SP_ME && !Store.gone('live/' + mine.id) && (!x || (x.id === mine.id && x.rev < mine.rev))) { sp = mine; Store.putLive(T.live(sp)); } // closed right after a tap
+  else if (x) sp = mine && mine.id === x.id && mine.rev === x.rev && mine.by === x.by ? mine : spFrom(x);
+  // the same for its timer: it's put back from its own start
+  if (spHere() && sp.ph === 'run' && sp.tid && !S.running.has(sp.tid) && spLive(sp.cur) && ![...S.sessions.values()].some(r => r.s === sp.ts)) { const k = S.tasks.get(sp.cur); Store.putTimer({ id: sp.tid, a: k ? k.a || null : sp.cur, k: k ? sp.cur : null, s: sp.ts, c: '', t: [] }); }
+  if (sp) { if (spHere()) spHold(); addEventListener('pointerdown', () => spAudio(), { once: true, capture: true }); }
+  spKeep(); spWake(); spPaint(); render();
+}
+Store.on(() => { if (!S.ready || !spReady) return; spPull(); if (sp) spWatch(); });
 
 /* ---------- routing and start ---------- */
 const VIEWS = ['groups', 'track', 'tasks', 'sprint', 'history', 'notes', 'dbs', 'totals', 'completed', 'trash', 'data'];

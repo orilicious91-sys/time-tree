@@ -8,10 +8,10 @@
   const API = 'https://api.github.com';
   const DIR = 'time-tree/';
   // Versions before 2.38 empty a .json file of a kind they don't know. They leave any other file alone, so sprints have one of those.
-  const SPRINTS = DIR + 'sprints.data';
-  const KINDS_V = 2;                   // goes up with each new kind: the repository is then read once more in full
+  const SPRINTS = DIR + 'sprints.data', LIVE = DIR + 'live.data';
+  const KINDS_V = 3;                   // goes up with each new kind: the repository is then read once more in full
   const DB_NAME = 'time-tree', DB_STORE = 'kv', LS_FALLBACK = 'time-tree.v3', LS_OLD = 'time-tree.v2';
-  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry, trash: T.trash, scenes: T.scene, themes: T.theme, sprints: T.sprint };
+  const CLEAN = { nodes: T.node, tasks: T.task, tags: T.tag, notes: T.note, sessions: T.session, done: T.task, running: T.timer, dbs: T.dbdef, entries: T.entry, trash: T.trash, scenes: T.scene, themes: T.theme, sprints: T.sprint, live: T.live };
   const MAPS = Object.keys(CLEAN);
   const KEEP_DEAD = 400 * 86400000;   // how long a deletion is remembered
   const PUSH_GAP = 30000;              // at most one upload every 30 seconds
@@ -23,6 +23,7 @@
     scenes: new Map(),                    // your scenes for the background (edits of the built-in ones, and your own)
     themes: new Map(),                    // your panel colours (edits of the built-in ones, and your own)
     sprints: new Map(),                   // your sprints: the plans, and how each one went
+    live: new Map(),                      // the sprint that is running
     trash: new Map(),                     // things you deleted, until you restore them or delete them forever
     dbs: new Map(), entries: new Map(),   // your own databases (and the properties you added to each type), their entries
     ready: false,
@@ -50,6 +51,7 @@
     if (kind === 'running') return Number.isFinite(v.s);
     if (kind === 'entries') return typeof v.db === 'string' && !!v.db;
     if (kind === 'trash') return Array.isArray(v.items);
+    if (kind === 'live') return Array.isArray(v.blocks) && v.blocks.length > 0;
     if (kind === 'scenes' || kind === 'themes' || kind === 'sprints') return typeof v.name === 'string';
     return true;
   }
@@ -110,6 +112,7 @@
     if (kind === 'scenes') return DIR + 'scenes.json';
     if (kind === 'themes') return DIR + 'panel-colours.json';
     if (kind === 'sprints') return SPRINTS;
+    if (kind === 'live') return LIVE;
     if (kind === 'dbs') return DIR + 'databases.json';
     if (kind === 'entries') return DIR + 'entries/' + id + '.json';
     if (kind === 'trash') return DIR + 'trash/' + id + '.json';
@@ -208,7 +211,7 @@
   const dataRecord = () => ({
     v: 3, nodes: [...S.nodes.values()], tasks: [...S.tasks.values()], tags: [...S.tags.values()], notes: [...S.notes.values()],
     sessions: [...S.sessions.values()], done: [...S.done.values()], running: [...S.running.values()], settings: S.settings,
-    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()], sprints: [...S.sprints.values()],
+    dbs: [...S.dbs.values()], entries: [...S.entries.values()], trash: [...S.trash.values()], scenes: [...S.scenes.values()], themes: [...S.themes.values()], sprints: [...S.sprints.values()], live: [...S.live.values()],
     U: [...U], D: [...D], N: [...NOS], clock
   });
   const syncRecord = () => ({ cfg, meta, dirty: [...dirty] });
@@ -443,7 +446,7 @@
         if (t.type !== 'blob' || !t.path.startsWith(DIR)) continue;
         const im = /^time-tree\/images\/([A-Za-z0-9_-]{1,64})\.(webp|jpg|png|gif)$/.exec(t.path);
         if (im) imgs[im[1]] = { p: t.path, sha: t.sha };
-        else if (t.path.endsWith('.json') || t.path === SPRINTS) shas[t.path] = t.sha;
+        else if (t.path.endsWith('.json') || t.path === SPRINTS || t.path === LIVE) shas[t.path] = t.sha;
       }
       meta.imgs = imgs;
       const changedPaths = Object.keys(shas).filter(p => shas[p] !== meta.shas[p]);
@@ -508,11 +511,12 @@
     return /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iPhone or iPad' : /Windows/i.test(ua) ? 'Windows' : /Mac/i.test(ua) ? 'Mac' : 'a device';
   }
 
-  let mergedNew = false;
+  let mergedNew = false, quiet = false;
+  const poll = () => { if (!syncing) quiet = !dirty.size; return syncNow(); }; // a look for changes from other devices, without “Syncing…” each time
   let syncing = null, again = false, syncT = 0, pushedAt = 0, waitUntil = 0, problem = null, lastTry = 0;
   function status() {
     const prev = S.sync;
-    S.sync = !cfg ? 'local' : problem && problem.kind === 'blocked' ? 'blocked' : !navigator.onLine ? 'offline' : syncing ? 'saving'
+    S.sync = !cfg ? 'local' : problem && problem.kind === 'blocked' ? 'blocked' : !navigator.onLine ? 'offline' : syncing && !quiet ? 'saving'
       : problem ? problem.kind : dirty.size ? 'pending' : 'synced';
     S.syncMsg = problem ? problem.msg : '';
     if (prev !== S.sync) changed();
@@ -564,7 +568,7 @@
     })();
     status();
     return syncing.finally(() => {
-      syncing = null;
+      syncing = null; quiet = false;
       // number items after the first sync (so both devices number the same, merged data), and after merging
       // changes from another device, in case both added items while offline
       if (cfg && (!numbered || mergedNew)) { mergedNew = false; ensureNumbers(); }
@@ -707,7 +711,7 @@
     putSession: put('sessions'), delSession: del('sessions'), putDone: put('done'), delDone: del('done'),
     putTimer, delTimer, setSettings, bulk, dump,
     putDb: put('dbs'), delDb: del('dbs'), putEntry: put('entries'), delEntry: del('entries'),
-    putTrash: put('trash'), delTrash: del('trash'), putScene: put('scenes'), delScene: del('scenes'), putTheme: put('themes'), delTheme: del('themes'), putSprint: put('sprints'), delSprint: del('sprints'),
+    putTrash: put('trash'), delTrash: del('trash'), putScene: put('scenes'), delScene: del('scenes'), putTheme: put('themes'), delTheme: del('themes'), putSprint: put('sprints'), delSprint: del('sprints'), putLive: put('live'), delLive: del('live'), poll, gone: k => D.has(k),
     connect, disconnect, syncNow: () => syncNow(true), pairLink, readPairLink, parseRepo,
     addImage, imageURL, hasImage: id => IMG.has(id), onImage: f => imgSubs.add(f), exportImages
   };

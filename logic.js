@@ -553,6 +553,14 @@
       blocks: l.map(b => ({ id: safeId(b.id), n: whole(b.n, 1, 600, 1), items: strIds(b.items).slice(0, 50), fun: !!b.fun, step: str(b.step, 300) })) };
   }
 
+  // the sprint that is running (2.40): where it is, and the device where you last did something with it
+  function live(x) {
+    const n = v => Number.isFinite(v) && v > 0 ? Math.round(v) : 0, id = v => typeof v === 'string' && v ? safeId(v) : null, whole = (v, lo, hi, d) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d;
+    const blocks = (Array.isArray(x.blocks) ? x.blocks : []).filter(b => b && typeof b === 'object').slice(0, 200).map(b => ({ n: whole(b.n, 1, 600, 1), items: strIds(b.items).slice(0, 50), fun: !!b.fun, step: str(b.step, 300), spent: n(b.spent), ...(b.skip ? { skip: true } : {}) }));
+    return { id: safeId(x.id), name: str(x.name, 120).trim() || 'My sprint', plan: id(x.plan) || '', slot: whole(x.slot, 1, 120, 4), at: n(x.at), stop: n(x.stop), i: whole(x.i, 0, Math.max(0, blocks.length - 1), 0),
+      ph: x.ph === 'pause' ? 'pause' : 'run', end: n(x.end), left: n(x.left), all: n(x.all), cur: id(x.cur), tid: id(x.tid), ts: n(x.ts), by: id(x.by) || '', on: x.on === 'phone' ? 'phone' : 'computer', rev: n(x.rev), blocks };
+  }
+
   // something you deleted, kept in the Trash until you restore it or delete it forever (2.17)
   const TRASH_KINDS = ['nodes', 'tasks', 'done', 'notes', 'sessions', 'tags', 'dbs', 'entries'];
   function trash(x) {
@@ -1087,6 +1095,6 @@
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, startedLate, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
     escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
-    propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, scene, SCENE_FX, theme, sprint, settings, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
+    propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, scene, SCENE_FX, theme, sprint, live, settings, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);
