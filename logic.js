@@ -549,7 +549,7 @@
     const o = { id: safeId(x.id), type: x.type === 'run' ? 'run' : 'plan', name: str(x.name, 120).trim() || 'My sprint' };
     if (o.type === 'run') return { ...o, plan: typeof x.plan === 'string' ? safeId(x.plan) : '', at: ms(x.at), end: ms(x.end), early: !!x.early,
       blocks: l.map(b => ({ name: str(b.name, 300) || 'Nothing', fun: !!b.fun, plan: ms(b.plan), spent: ms(b.spent), ticked: whole(b.ticked, 0, 999, 0) })) };
-    return { ...o, len: whole(x.len, 1, 600, 60), slot: whole(x.slot, 1, 120, 4), created: ms(x.created),
+    return { ...o, len: whole(x.len, 1, 600, 60), slot: whole(x.slot, 1, 120, 4), fix: !!x.fix, created: ms(x.created),
       blocks: l.map(b => ({ id: safeId(b.id), n: whole(b.n, 1, 600, 1), items: strIds(b.items).slice(0, 50), fun: !!b.fun, step: str(b.step, 300) })) };
   }
 

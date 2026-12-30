@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.38.1';
+const APP_VERSION = '2.39.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -9638,7 +9638,7 @@ try {
    question: stay or move on. The time goes to normal records. The plans sync (kind "sprints"); the sprint that is running
    belongs to the device it was started on, which is the one that rings. */
 const SP_KEY = 'time-tree.sprint';
-let sp = null, spMine = false, spFree = null, spShown = '', spDown = false, spBeat = 0, spTitle0 = null, spTitle1 = '', spAC = null, spLock = null;
+let spAheadK = '', sp = null, spMine = false, spFree = null, spShown = '', spDown = false, spBeat = 0, spTitle0 = null, spTitle1 = '', spAC = null, spLock = null;
 const spLive = id => S.nodes.has(id) || S.tasks.has(id);
 const spName = id => S.nodes.has(id) ? nodeName(id) : (S.tasks.get(id) || S.done.get(id) || {}).title || 'Deleted item';
 const spNames = (ids, max) => { const l = ids.map(spName); return !l.length ? 'Nothing' : l.length <= (max || 2) ? l.join(' + ') : l[0] + ' + ' + (l.length - 1) + ' more'; };
@@ -9712,7 +9712,7 @@ function spRowMenu(i) {
 function spNew(from) {
   const l = spPlans(), used = new Set(l.map(x => x.name)); let name = from ? copyName(from.name) : 'Sprint ' + (l.length + 1), n = l.length + 1;
   while (used.has(name)) name = from ? copyName(name) : 'Sprint ' + (++n);
-  spSave({ ...(from ? JSON.parse(JSON.stringify(from)) : { type: 'plan', len: spPlan().len, slot: spPlan().slot, blocks: [] }), id: 'new', name });
+  spSave({ ...(from ? JSON.parse(JSON.stringify(from)) : { type: 'plan', len: spPlan().len, slot: spPlan().slot, fix: spPlan().fix, blocks: [] }), id: 'new', name });
 }
 function spPlanMenu() {
   const p = spPlan(), l = [['New sprint', () => spNew()]];
@@ -9803,14 +9803,40 @@ function spStart(plan) {
   if (!blocks.length) { toast(p.blocks.length ? 'Everything in this sprint is already done. Put something new in it.' : 'Put something in the slots first.'); return; }
   spAudio();
   if (spCanAsk() && Notification.permission === 'default') { try { Notification.requestPermission().then(() => render()); } catch (e) { /* asked another way */ } }
-  sp = { plan: p.id, name: p.name, slot: p.slot, blocks, at: now(), i: 0, ph: 'run' };
+  const t0 = now();
+  sp = { plan: p.id, name: p.name, slot: p.slot, blocks, at: t0, stop: p.fix ? t0 + p.len * 60000 : 0, i: 0, ph: 'run' };
   spHold(); if (ui.view !== 'sprint') location.hash = '#sprint';
   spBegin(0); window.scrollTo(0, 0);
+}
+/* What comes from row "from" on when it starts at t, each with the time it gets. With a fixed end (2.39), the time you took
+   extra comes out of it: free slots go first, then the longest row gives a slot, and so on. Each keeps one slot while there
+   is room for it, then the last ones drop out. */
+function spAhead(from, t) {
+  const one = sp.slot * 60000, out = sp.fin ? [] : sp.blocks.map((b, i) => ({ b, i, ms: b.n * one })).filter(x => x.i >= from && x.b.items.some(spLive));
+  if (!sp.stop) return out;
+  let lack = out.reduce((n, x) => n + x.ms, 0) - Math.max(0, sp.stop - t);
+  while (lack > 0 && out.length) {
+    const big = out.reduce((m, x) => x.ms >= m.ms ? x : m), last = out[out.length - 1];
+    if (big.ms > one) { const c = Math.min(lack, one, big.ms - one); big.ms -= c; lack -= c; }
+    else if (last.ms - lack >= one / 2) { last.ms -= lack; lack = 0; }
+    else { lack -= last.ms; out.pop(); }
+  }
+  return out;
+}
+const spThen = () => sp.ph === 'run' && !sp.over ? sp.end : sp.ph === 'pause' ? now() + sp.left : now(); // when the next row can start
+const spMs = ms => spMin(Math.max(1, Math.round(ms / 60000)));
+const spStayMs = () => sp.stop ? Math.max(0, Math.min(sp.slot * 60000, sp.stop - now())) : sp.slot * 60000;
+function spCost() { // with a fixed end: what staying takes from the rows that follow
+  if (!sp.stop) return '';
+  const t = now(), is = spAhead(sp.i + 1, t), then = spAhead(sp.i + 1, t + spStayMs()), get = x => then.find(y => y.i === x.i), gone = is.filter(x => !get(x));
+  if (gone.length) return 'If you stay, there’s no time left for “' + spNames(gone.map(x => x.b.items).flat(), 1) + '”.';
+  const less = is.find(x => spMs(get(x).ms) !== spMs(x.ms)); return less ? 'If you stay, “' + spNames(less.b.items) + '” gets ' + spMs(get(less).ms) + ' instead of ' + spMs(less.ms) + '.' : '';
 }
 function spBegin(i) {
   while (i < sp.blocks.length && !sp.blocks[i].items.some(spLive)) { sp.blocks[i].skip = true; i++; }
   if (i >= sp.blocks.length) { spFinish(); return; }
-  const t = now(); sp.i = i; sp.ph = 'run'; sp.end = t + spB().n * sp.slot * 60000; sp.over = false; sp.ask = 0; sp.cur = null; sp.tid = null;
+  const t = now(), got = spAhead(i, t)[0]; if (!got) { spFinish(); return; }
+  sp.i = i; sp.ph = 'run'; sp.all = got.ms; sp.end = t + got.ms; sp.over = false; sp.ask = 0; sp.cur = null; sp.tid = null;
   spTimer(spB().items.find(spLive), t);
   spDone();
 }
@@ -9818,14 +9844,14 @@ const spDone = () => { spKeep(); spWake(); spPaint(); render(); };
 function spNext() { // move on, from a Hard row, from the alarm, or before the time is up
   if (!sp) return;
   spQuiet(); if (sp.ph === 'run') spStop(now());
-  if (sp.i + 1 >= sp.blocks.length) spFinish(); else spBegin(sp.i + 1);
+  if (sp.fin || sp.i + 1 >= sp.blocks.length) spFinish(); else spBegin(sp.i + 1);
 }
-function spStay() { if (!sp || sp.ph !== 'run') return; spQuiet(); sp.over = false; sp.ask = 0; sp.end = now() + sp.slot * 60000; spDone(); }
+function spStay() { if (!sp || sp.ph !== 'run') return; spQuiet(); sp.over = false; sp.ask = 0; sp.all = spStayMs(); sp.end = now() + sp.all; spDone(); }
 function spPause() { if (!sp || sp.ph !== 'run') return; spQuiet(); sp.left = Math.max(0, sp.end - now()); spStop(now()); sp.ph = 'pause'; sp.over = false; spDone(); }
 function spResume() {
   if (!sp || sp.ph !== 'pause') return;
   spAudio(); const t = now(), b = spB(), it = b.items.includes(sp.cur) && spLive(sp.cur) ? sp.cur : b.items.find(spLive);
-  sp.ph = 'run'; sp.end = t + Math.max(30000, sp.left || 0); sp.ask = 0; sp.over = false; if (it) spTimer(it, t); spDone();
+  sp.ph = 'run'; sp.end = Math.min(sp.stop || Infinity, t + Math.max(30000, sp.left || 0)); sp.ask = 0; sp.over = false; if (it) spTimer(it, t); spDone();
 }
 function spSwitch(id) { if (!sp || !spLive(id)) return; if (sp.ph === 'pause') { sp.cur = id; spResume(); return; } if (sp.ph !== 'run' || (sp.cur === id && sp.tid)) return; spTimer(id, now()); spDone(); }
 function spRing() { // a Fun row is over: its time stops by itself, on time
@@ -9833,13 +9859,19 @@ function spRing() { // a Fun row is over: its time stops by itself, on time
   if (!sp.mute) { spBeep(); spNotify('Time’s up: ' + spNames(b.items), nx ? 'Next: ' + spNames(nx.items) + (nx.step ? '. First step: ' + nx.step : '') : 'That was the last one.', true, [{ action: 'next', title: nx ? 'Start the next one' : 'Finish' }]); }
   spDone();
 }
-function spNudge() { // a Hard row is over: a soft chime, then again after each slot while you stay
-  const nx = spNextB(), first = !sp.over; sp.over = true; sp.ask = now() + sp.slot * 60000; spChime();
-  spNotify('Stay or move on?', (first ? 'The time for ' : 'You’re still on ') + spNames(spB().items) + (first ? ' is up.' : '.') + (nx ? ' Next: ' + spNames(nx.items) + (nx.step ? '. First step: ' + nx.step : '') : ' It’s the last one.'), true,
-    [{ action: 'stay', title: 'Stay ' + spMin(sp.slot) }, { action: 'next', title: nx ? 'Move on' : 'Finish' }]);
+function spOver() { // the fixed end: everything stops, whatever is running
+  const late = now() - sp.stop; if (sp.ph === 'run') spStop(spB().fun ? Math.min(sp.end, sp.stop) : sp.stop);
+  sp.ph = 'ring'; sp.fin = true; sp.over = false; sp.rung = now(); sp.mute = late > 600000; spBeat = 0;
+  if (!sp.mute) { spBeep(); spNotify('The sprint is over', 'It’s ' + hm(sp.stop) + ', the end you set.', true, [{ action: 'next', title: 'Finish' }]); }
   spDone();
 }
-const spNextB = () => { for (let i = sp.i + 1; i < sp.blocks.length; i++) if (sp.blocks[i].items.some(spLive)) return sp.blocks[i]; return null; };
+function spNudge() { // a Hard row is over: a soft chime, then again after each slot while you stay
+  const nx = spNextB(), first = !sp.over; sp.over = true; sp.ask = now() + sp.slot * 60000; spChime();
+  spNotify('Stay or move on?', (first ? 'The time for ' : 'You’re still on ') + spNames(spB().items) + (first ? ' is up.' : '.') + (nx ? ' Next: ' + spNames(nx.items) + (nx.step ? '. First step: ' + nx.step : '') : ' It’s the last one.') + (spCost() ? ' ' + spCost() : ''), true,
+    [{ action: 'stay', title: 'Stay ' + spMs(spStayMs()) }, { action: 'next', title: nx ? 'Move on' : 'Finish' }]);
+  spDone();
+}
+const spNextB = () => { const x = spAhead(sp.i + 1, spThen())[0]; return x ? x.b : null; };
 // the timer was stopped somewhere else: a ticked task hands over to the next one of the row, anything else pauses the sprint
 function spWatch() {
   if (!sp || !spMine || !S.ready || sp.ph !== 'run' || !sp.tid || S.running.has(sp.tid)) return;
@@ -9873,9 +9905,12 @@ function spTick() {
   if (!sp) return;
   if (spMine && S.ready) {
     const t = now(); spWatch(); if (!sp) return;
-    if (sp.ph === 'run' && t >= sp.end) { if (spB().fun) spRing(); else if (!sp.over || t >= sp.ask) spNudge(); }
+    if (sp.stop && t >= sp.stop && !sp.fin) spOver();
+    else if (sp.ph === 'run' && t >= sp.end) { if (spB().fun) spRing(); else if (!sp.over || t >= sp.ask) spNudge(); }
     else if (sp.ph === 'ring' && !sp.mute && t - spBeat >= 1500 && t - sp.rung < 300000) spBeep();
   }
+  // with a fixed end, the time left for what follows melts while you stay or pause: the tab shows it minute by minute
+  if (sp.stop && ui.view === 'sprint') { const k = spAhead(sp.i + 1, spThen()).map(x => x.i + ':' + spMs(x.ms)).join(); if (k !== spAheadK) { spAheadK = k; render(); } }
   spPaint();
 }
 const spLeft = () => sp.ph === 'pause' ? spFmt(sp.left) : sp.ph === 'ring' ? '0:00' : now() < sp.end ? spFmt(sp.end - now()) : '+' + spFmt(now() - sp.end);
@@ -9884,16 +9919,17 @@ function spPaint() {
   const tab = $('spTab'), run = !!sp, left = run ? spLeft() : ''; tab.hidden = !run; if (run) tab.textContent = left;
   if (run) { if (document.title !== spTitle1) spTitle0 = document.title; spTitle1 = (sp.ph === 'pause' ? 'Paused' : left) + ' · ' + spNames(sp.cur && sp.ph !== 'ring' ? [sp.cur] : spB().items); if (document.title !== spTitle1) document.title = spTitle1; }
   else if (spTitle0 !== null) { if (document.title === spTitle1) document.title = spTitle0; spTitle0 = null; spTitle1 = ''; }
+  const unmet = run && sp.fin ? sp.blocks.slice(sp.i + 1).flatMap(x => x.items.filter(spLive)) : [];
   const ring = run && sp.ph === 'ring', ask = run && sp.ph === 'run' && sp.over, nx = ring || ask ? spNextB() : null;
   const step = nx && nx.step ? '<p class="spstep1">First step: <b>' + esc(nx.step) + '</b></p>' : '';
   const put = (el, on, h) => { if (el.hidden === on) el.hidden = !on; h = on ? h : ''; if (el._h !== h) { el.innerHTML = h; el._h = h; return on; } return false; };
-  if (put($('spOv'), ring, !ring ? '' : '<div class="spovb" role="alertdialog" aria-modal="true" aria-labelledby="spOvT" tabindex="-1"><p class="spk">Time’s up</p><h2 id="spOvT">' + esc(spNames(spB().items)) + ' is over</h2>' +
-    (nx ? '<p class="spnx">Next: <b>' + esc(spNames(nx.items)) + '</b></p>' + step : '<p class="spnx">That was the last one.</p>') +
+  if (put($('spOv'), ring, !ring ? '' : '<div class="spovb" role="alertdialog" aria-modal="true" aria-labelledby="spOvT" tabindex="-1"><p class="spk">Time’s up' + (sp.fin ? ' · ' + hm(sp.stop) : '') + '</p><h2 id="spOvT">' + (sp.fin ? 'The sprint is over' : esc(spNames(spB().items)) + ' is over') + '</h2>' +
+    (sp.fin ? (unmet.length ? '<p class="spnx">Not reached: <b>' + esc(spNames(unmet, 3)) + '</b>. Still in your plan for next time.</p>' : '<p class="spnx">You set it to stop now.</p>') : nx ? '<p class="spnx">Next: <b>' + esc(spNames(nx.items)) + '</b></p>' + step : '<p class="spnx">That was the last one.</p>') +
     '<button type="button" class="btn pri spgo" data-sp="next">' + (nx ? 'Start the next one' : 'Finish the sprint') + '</button>' + (nx ? '<button type="button" class="btn spend" data-sp="end">End the sprint here</button>' : '') + '</div>')) $('spOv').firstChild.focus({ preventScroll: true });
-  put($('spAsk'), ask, !ask ? '' : '<div class="spaskt"><b>Stay or move on?</b><span>' + (nx ? 'Next: ' + esc(spNames(nx.items)) + (nx.step ? '. First step: ' + esc(nx.step) : '') : 'It’s the last one.') + '</span></div><div class="spaskb"><button type="button" class="btn" data-sp="stay">Stay ' + spMin(sp.slot) + '</button><button type="button" class="btn pri" data-sp="next">' + (nx ? 'Move on' : 'Finish') + '</button></div>');
+  put($('spAsk'), ask, !ask ? '' : '<div class="spaskt"><b>Stay or move on?</b><span>' + (nx ? 'Next: ' + esc(spNames(nx.items)) + (nx.step ? '. First step: ' + esc(nx.step) : '') : 'It’s the last one.') + (spCost() ? ' <em>' + esc(spCost()) + '</em>' : '') + '</span></div><div class="spaskb"><button type="button" class="btn" data-sp="stay">Stay ' + spMs(spStayMs()) + '</button><button type="button" class="btn pri" data-sp="next">' + (nx ? 'Move on' : 'Finish') + '</button></div>');
   document.body.classList.toggle('spasking', !!ask);
   const c = $('spClock'); if (c && run && c.textContent !== left) c.textContent = left;
-  const bar = $('spCur'); if (bar && run) { const all = spB().n * sp.slot * 60000; bar.style.width = (sp.ph === 'ring' || sp.over ? 100 : Math.min(100, Math.max(0, 100 - 100 * (sp.ph === 'pause' ? sp.left : sp.end - now()) / all))) + '%'; }
+  const bar = $('spCur'); if (bar && run) { const all = sp.all || spB().n * sp.slot * 60000; bar.style.width = (sp.ph === 'ring' || sp.over ? 100 : Math.min(100, Math.max(0, 100 - 100 * (sp.ph === 'pause' ? sp.left : sp.end - now()) / all))) + '%'; }
 }
 
 /* the Sprint tab */
@@ -9928,8 +9964,9 @@ function spPlanHTML() {
   return chips + '<div class="card spplan"><div class="sphead"><input type="text" class="spname" data-f="name" value="' + esc(p.name) + '" maxlength="120" aria-label="Name of the sprint"><button type="button" class="tmore" data-sp="pmenu" aria-label="Options for this sprint">' + dotsSVG + '</button></div>' +
     '<div class="spnums"><label>In total <input type="number" inputmode="numeric" data-f="len" min="1" max="600" value="' + p.len + '"> min</label><label>Each slot <input type="number" inputmode="numeric" data-f="slot" min="1" max="120" value="' + p.slot + '"> min</label>' +
     '<span class="spsum">' + plural(slots, 'slot') + (free > 0 ? ', ' + free + ' free' : free < 0 ? ', ' + (-free) + ' too many' : ', all filled') + '</span></div>' +
+    '<label class="chk spfix"><input type="checkbox" data-f="fix"' + (p.fix ? ' checked' : '') + '><span><b>Fixed end time</b><small>' + (p.fix ? 'It always stops ' + spMin(p.len) + ' after the start. If you stay longer on a task, the ones after it get less time.' : 'If you stay longer on a task, the sprint ends later.') + '</small></span></label>' +
     '<div class="spstrip" role="group" aria-label="The slots">' + strip + '</div>' +
-    (free < 0 ? '<p class="err">' + spMin(-free * p.slot) + ' more than the total. The sprint will just last longer.</p>' : '') +
+    (free < 0 ? '<p class="err">' + spMin(-free * p.slot) + ' more than the total. ' + (p.fix ? 'The rows will get less time, so that it still stops at the end.' : 'The sprint will just last longer.') + '</p>' : '') +
     (p.blocks.length ? '<div class="spbs" id="spRows">' + p.blocks.map(row).join('') + '</div>' : '<p class="spempty">Put tasks or activities in the slots. Start with something you enjoy: it gets you going.</p>') +
     '<div class="acts spacts"><button type="button" class="btn" data-sp="add">+ Add to the sprint</button>' + (today ? '<button type="button" class="btn" data-sp="fill">Fill with today’s tasks</button>' : '') + '</div>' +
     (p.blocks.length ? '<p class="hint"><b>Fun</b> ends with a loud alarm, no snooze. <b>Hard</b> ends with a soft chime: you stay or move on.</p>' : '') +
@@ -9948,9 +9985,9 @@ function spAlertsHTML() {
 }
 function spRunHTML() {
   const b = spB(), nx = spNextB(), ring = sp.ph === 'ring', pause = sp.ph === 'pause', live = b.items.filter(spLive);
-  const rest = sp.blocks.slice(sp.i + 1).filter(x => !x.skip).reduce((n, x) => n + x.n * sp.slot * 60000, 0);
-  const after = nx ? sp.blocks.slice(sp.blocks.indexOf(nx) + 1).filter(x => x.items.some(spLive)) : [];
-  const bar = sp.blocks.map((x, i) => '<i class="' + (x.fun ? 'fun' : 'hard') + (i < sp.i ? ' past' : i === sp.i ? ' cur' : '') + '" style="flex:' + x.n + '">' + (i === sp.i ? '<u id="spCur"></u>' : '') + '</i>').join('');
+  const ahead = spAhead(sp.i + 1, spThen()), rest = ahead.reduce((n, x) => n + x.ms, 0), get = new Map(ahead.map(x => [x.b, x.ms])), plan = x => x.n * sp.slot * 60000;
+  const after = sp.fin ? [] : sp.blocks.slice(sp.i + 1).filter(x => x !== nx && x.items.some(spLive)), cut = x => get.has(x) && spMs(get.get(x)) !== spMs(plan(x));
+  const bar = sp.blocks.map((x, i) => '<i class="' + (x.fun ? 'fun' : 'hard') + (i < sp.i ? ' past' : i === sp.i ? ' cur' : sp.stop && !get.has(x) ? ' none' : '') + '" style="flex:' + (get.has(x) ? get.get(x) / 60000 / sp.slot : x.n) + '">' + (i === sp.i ? '<u id="spCur"></u>' : '') + '</i>').join('');
   const list = b.items.map(id => {
     const task = S.tasks.has(id) || S.done.has(id), done = S.done.has(id), on = sp.cur === id && !!sp.tid;
     return '<li class="' + (done ? 'done' : on ? 'on' : '') + '">' + (task ? '<button type="button" class="tick" data-sp="' + (done ? 'untick' : 'tick') + '" data-id="' + esc(id) + '" aria-label="' + (done ? 'Put back' : 'Tick off') + ' “' + esc(spName(id)) + '”"><i>' + (done ? checkSVG : '') + '</i></button>' : '<span class="tick" aria-hidden="true"></span>') +
@@ -9959,12 +9996,12 @@ function spRunHTML() {
   return '<div class="card sprun ' + (b.fun ? 'fun' : 'hard') + '"><div class="spbar" role="img" aria-label="Part ' + (sp.i + 1) + ' of ' + sp.blocks.length + '">' + bar + '</div>' +
     '<p class="spk">' + (b.fun ? 'Fun' : 'Hard') + ' · ' + (sp.i + 1) + ' of ' + sp.blocks.length + (pause ? ' · paused' : '') + '</p><h2 class="spnow">' + esc(live.length ? sp.cur && spLive(sp.cur) ? spName(sp.cur) : spNames(live) : 'All ticked off') + '</h2>' +
     '<div class="spclock' + (sp.over ? ' over' : '') + '" id="spClock" role="timer"></div>' +
-    '<p class="spends">' + (pause ? 'Paused' : ring ? 'Time’s up' : (sp.over ? 'The time was up at ' : b.fun ? 'The alarm rings at ' : 'Until ') + hm(sp.end)) + (rest && !pause && !ring && !sp.over ? ', the whole sprint until about ' + hm(sp.end + rest) : '') + '</p>' +
+    '<p class="spends">' + (pause ? 'Paused' : ring ? 'Time’s up' : (sp.over ? 'The time was up at ' : b.fun || (sp.stop && sp.end >= sp.stop - 1000) ? 'The alarm rings at ' : 'Until ') + hm(sp.end)) + (sp.stop ? (ring ? '' : '. The sprint stops at <b>' + hm(sp.stop) + '</b>.') : rest && !pause && !ring && !sp.over ? ', the whole sprint until about ' + hm(sp.end + rest) : '') + '</p>' +
     (b.step ? '<p class="spstep1">First step: <b>' + esc(b.step) + '</b></p>' : '') +
     (b.items.length > 1 || b.items.some(isTaskId) ? '<ul class="splist">' + list + '</ul>' : '') +
     '<div class="spbtns">' + (pause ? '<button type="button" class="btn pri" data-sp="resume">▶ Go on</button>' : '<button type="button" class="btn' + (live.length ? '' : ' pri') + '" data-sp="next">' + (nx ? 'Move on' : 'Finish') + '</button><button type="button" class="btn" data-sp="pause">Pause</button>') + (nx || pause ? '<button type="button" class="btn spend" data-sp="end" aria-label="End the sprint">End</button>' : '') + '</div></div>' +
-    (nx ? '<div class="card spnextc ' + (nx.fun ? 'fun' : 'hard') + '"><button type="button" class="tmore" data-sp="later" data-b="' + sp.blocks.indexOf(nx) + '" aria-label="Options for what’s next">' + dotsSVG + '</button><p class="spk">Next · ' + spMin(nx.n * sp.slot) + '</p><h2>' + esc(spNames(nx.items, 4)) + '</h2>' + (nx.step ? '<p class="spstep1">First step: <b>' + esc(nx.step) + '</b></p>' : '') + '</div>' : '') +
-    (after.length ? '<div class="card"><h2>After that</h2><div class="spruns">' + after.map(x => '<button type="button" class="sprow ' + (x.fun ? 'fun' : 'hard') + '" data-sp="later" data-b="' + sp.blocks.indexOf(x) + '"><span><b><i class="spdot" aria-hidden="true"></i>' + esc(spNames(x.items, 3)) + '</b></span><span class="spr2">' + spMin(x.n * sp.slot) + '</span></button>').join('') + '</div></div>' : '');
+    (nx ? '<div class="card spnextc ' + (nx.fun ? 'fun' : 'hard') + '"><button type="button" class="tmore" data-sp="later" data-b="' + sp.blocks.indexOf(nx) + '" aria-label="Options for what’s next">' + dotsSVG + '</button><p class="spk">Next · ' + spMs(get.get(nx)) + (cut(nx) ? ' instead of ' + spMs(plan(nx)) : '') + '</p><h2>' + esc(spNames(nx.items, 4)) + '</h2>' + (nx.step ? '<p class="spstep1">First step: <b>' + esc(nx.step) + '</b></p>' : '') + '</div>' : '') +
+    (after.length ? '<div class="card"><h2>' + (nx ? 'After that' : 'Not reached') + '</h2><div class="spruns">' + after.map(x => '<button type="button" class="sprow ' + (x.fun ? 'fun' : 'hard') + '" data-sp="later" data-b="' + sp.blocks.indexOf(x) + '"><span><b><i class="spdot" aria-hidden="true"></i>' + esc(spNames(x.items, 3)) + '</b></span><span class="spr2">' + (get.has(x) ? spMs(get.get(x)) + (cut(x) ? '<small>instead of ' + spMs(plan(x)) + '</small>' : '') : '<small>no time left</small>') + '</span></button>').join('') + '</div></div>' : '');
 }
 function spEnd() {
   if (!sp) return;
@@ -9995,6 +10032,7 @@ $('spBox').addEventListener('click', spClick); $('spOv').addEventListener('click
 $('spBox').addEventListener('change', e => {
   const f = e.target.dataset.f, v = e.target.value, i = +e.target.dataset.b; if (!f) return;
   if (f === 'awake') { ui.spAwake = e.target.checked; saveUI(); return; }
+  if (f === 'fix') { const on = e.target.checked; spEdit(p => { p.fix = on; }); return; }
   if (f === 'step') spEdit(p => { if (p.blocks[i]) p.blocks[i].step = v.trim(); });
   else if (f === 'name') spEdit(p => { p.name = v.trim() || 'My sprint'; });
   else { const n = Math.round(+v); if (n > 0) spEdit(p => { p[f] = n; if (p.slot > p.len) p[f === 'len' ? 'slot' : 'len'] = n; }); else spShown = ''; }
