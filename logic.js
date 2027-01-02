@@ -83,6 +83,40 @@
     if (h > 23 || m > 59 || sec > 59) return null;
     return { h, m, s: sec };
   }
+  // While you type a time: "235623" becomes "23:56:23", "9" becomes "09", "8h30" becomes "08:30". groups: 3 with seconds, 2 without (2.42)
+  function maskTime(v, groups) {
+    const n = groups || 3, bits = String(v || '').split(/\D+/), out = [];
+    bits.forEach((d, k) => {
+      while (d && out.length < n) {
+        const cap = out.length ? 59 : 23; let g = d.slice(0, 2);
+        if (g.length === 2 ? +g > cap : +g > Math.floor(cap / 10)) g = '0' + d[0]; // 7 can only be 07
+        d = d.slice(g[0] === '0' && d[0] !== '0' ? 1 : g.length); out.push(g);
+      }
+      if (k < bits.length - 1 && out.length && out[out.length - 1].length === 1) out[out.length - 1] = '0' + out[out.length - 1];
+    });
+    return out.join(':') + (/\d\D+$/.test(String(v || '')) && out.length && out.length < n ? ':' : '');
+  }
+  // A pasted time, with its date if there is one: "22:05:33", "220533", "1 janv. 22:05:33", "Jan 1, 10:05 PM", "01/01/2027 22:05", "2027-01-01T22:05:33".
+  // Gives { t: {h, m, s}, day: start of the day or null }, or null. Without a year it's the one closest to base.
+  function parseWhen(v, base, monthFirst) {
+    let t = String(v || '').normalize('NFD').replace(/[\u0300-\u036f\u200e\u200f]/g, '').replace(/\s+/g, ' ').toLowerCase().trim(), y = 0, mo = 0, d = 0, x;
+    if (!t || t.length > 80) return null;
+    const MON = [['juil', 7], ['jul', 7], ['juin', 6], ['jun', 6], ['jan', 1], ['fev', 2], ['feb', 2], ['mar', 3], ['avr', 4], ['apr', 4], ['mai', 5], ['may', 5], ['aou', 8], ['aug', 8], ['sep', 9], ['oct', 10], ['nov', 11], ['dec', 12]];
+    const mon = s => (MON.find(([k]) => s.startsWith(k)) || [0, 0])[1], cut = () => { t = (t.slice(0, x.index) + ' ' + t.slice(x.index + x[0].length)).trim(); };
+    if ((x = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})t?/))) { y = +x[1]; mo = +x[2]; d = +x[3]; cut(); }
+    else if ((x = t.match(/(?:^|[^\d:.])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d:])/))) { y = +x[3]; if (y < 100) y += 2000; d = +x[1]; mo = +x[2]; if ((monthFirst && d <= 12) || mo > 12) { const k = d; d = mo; mo = k; } cut(); }
+    else if ((x = t.match(/(\d{1,2})(?:er|st|nd|rd|th)? ([a-z]{3,9})\.?,?(?: ((?:19|20)\d{2})(?![\d:]))?/)) && mon(x[2])) { d = +x[1]; mo = mon(x[2]); y = +(x[3] || 0); cut(); }
+    else if ((x = t.match(/([a-z]{3,9})\.? (\d{1,2})(?:er|st|nd|rd|th)?(?![\d:h])(?:,? ((?:19|20)\d{2})(?![\d:]))?/)) && mon(x[1])) { d = +x[2]; mo = mon(x[1]); y = +(x[3] || 0); cut(); }
+    x = t.match(/\d{1,2} ?[:h] ?\d{1,2}(?: ?[:m] ?\d{1,2})?(?: ?[ap]\.? ?m\b\.?)?/) || t.match(/(?:^|[^\d:])(\d{3,6})(?![\d:])(?: ?[ap]\.? ?m\b\.?)?/);
+    const time = x ? parseTime(x[0].replace(/^\D+/, '')) : parseTime(t); if (!time) return null;
+    let day = null;
+    if (mo) {
+      const mk = yy => { const q = new Date(yy, mo - 1, d); return q.getMonth() === mo - 1 && q.getDate() === d ? q.getTime() : NaN; }, b = Number.isFinite(base) ? base : Date.now(), by = new Date(b).getFullYear();
+      day = y ? mk(y) : [by, by - 1, by + 1].map(mk).filter(Number.isFinite).sort((p, q) => Math.abs(p - b) - Math.abs(q - b))[0];
+      if (!Number.isFinite(day)) return null;
+    }
+    return { t: time, day };
+  }
   // A typed length of time: "45" (minutes), "1h30", "1h 30m", "1.5h", "1:30", "45m", "30m 00s". Returns milliseconds, or NaN.
   function parseDur(v) {
     const t = String(v || '').trim().toLowerCase().replace(/,/g, '.');
@@ -1094,7 +1128,7 @@
   const TT = { posInt, series, sttNo, PALETTE, DAY, intToHex, pickColor, safeColor, sttIcon, safeId, uid, bkey, fmtDur, fmtClock, dayStart, addDays, weekStart,
     monthStart, yearStart, dayKey, toLocalInput, fromLocalInput, isDate, dateMs, fmtDate, childrenMap, descendants, pathNames, parentsOf, ancestors, canParent, rollupOnce, idList, orderKey,
     ownTotals, doneCounts, rollup, dueStatus, startedLate, parseSTT, node, task, session, timer, tag, note, csvCell, sessionsCSV, readBackup,
-    escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
+    escHTML, renderNote, editorHTML, toggleCheck, notePreview, noteImages, inline, parseTime, maskTime, parseWhen, parseDur, fmtHM, atTime, recordsCSV, isHM, atHM, fmtWhen,
     propsMap, propDef, dbdef, entry, trash, TRASH_KINDS, scene, SCENE_FX, theme, sprint, live, settings, pageLayout, viewDef, filterTree, parseFormula, evalFormula, fText, fTrue, fEmpty, FPage, FRange, parseCSV, OPT_COLORS, PTYPES, ROLL_FNS, CALC_FNS, CURRENCIES, DATE_FMTS, STATUS_G, BTN_HOW, FILTER_OPS };
   if (typeof module !== 'undefined' && module.exports) module.exports = TT; else root.TT = TT;
 })(typeof window !== 'undefined' ? window : globalThis);

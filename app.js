@@ -2,7 +2,7 @@
 {
 'use strict';
 const T = window.TT, Store = window.Store, S = Store.S;
-const APP_VERSION = '2.41.0';
+const APP_VERSION = '2.42.0';
 const $ = id => document.getElementById(id);
 const esc = T.escHTML;
 const now = () => Date.now();
@@ -1532,7 +1532,7 @@ function editTask(id, preset, back) {
     let at = now();
     const showAt = () => setDT(q('#kAt'), at);
     q('#kDone').addEventListener('change', () => { q('#kDoneBox').hidden = !q('#kDone').checked; if (q('#kDone').checked) { at = now(); showAt(); } });
-    q('#kAt').addEventListener('click', async () => { const v = await pickDateTime(at, 'Finished at'); if (v == null || !sh.isConnected) return; at = v; showAt(); });
+    dtWire(q('#kAt'), 'Finished at', { get: () => at, set: v => { at = v; showAt(); }, show: showAt });
     q('#kDoneBox').addEventListener('click', ev => {
       const b = ev.target.closest('.qrow button'); if (!b) return;
       if (b.dataset.qm) at += (+b.dataset.qm) * 60000; else if (b.hasAttribute('data-qnow')) at = now();
@@ -1682,6 +1682,34 @@ function durText(ms) {
 /* ---------- date and time picker: Date and Time tabs, a clock dial or typed numbers, and seconds ---------- */
 const kbdSVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 9h1.5M9.25 9h1.5M12.5 9H14M15.75 9h1.5M6 12h1.5M9.25 12h1.5M12.5 12H14M15.75 12h1.5M8 15.2h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const clockSVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.2 2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+// A field for a time of day (2.42): you write 235623 and it becomes 23:56:23; you can also paste "22:05:33" or "1 janv. 22:05:33".
+// o.groups: 3 with seconds, 2 without. o.live(t): the time so far is whole. o.paste(w): a pasted time, maybe with its date.
+const US_DATES = (() => { try { return new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric' }).formatToParts(new Date(2024, 0, 20)).find(x => x.type !== 'literal').type === 'month'; } catch (e) { return false; } })();
+function timeField(i, o) {
+  const n = o.groups || 3; // a tap selects it all, so you can write or copy at once; a double click selects just the hours, minutes or seconds
+  i.addEventListener('focus', () => setTimeout(() => { if (document.activeElement === i) i.select(); }, 0));
+  i.addEventListener('click', () => setTimeout(() => { if (document.activeElement === i && i.selectionStart === i.selectionEnd) i.select(); }, 0));
+  i.addEventListener('input', e => {
+    let v = i.value, c = i.selectionStart == null ? v.length : i.selectionStart; const del = /^delete/.test(e.inputType || '');
+    if (del) { if (c === v.length && /:$/.test(v)) i.value = v.slice(0, -1); }
+    else if (c >= v.length) { const x = T.maskTime(v, n); if (x !== v) i.value = x; }
+    else if (/\d{3}/.test(v) && /\d/.test(v[c - 1] || '')) { // a digit written inside replaces the one that follows
+      if (/\d/.test(v[c])) v = v.slice(0, c) + v.slice(c + 1);
+      else { const g = v[c - 1]; v = v.slice(0, c - 1) + v.slice(c); v = v.slice(0, c) + g + v.slice(c + 1); c++; }
+      i.value = v; i.setSelectionRange(c, c);
+    }
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(i.value)) { const t = T.parseTime(i.value); if (t) { o.live(t); return; } }
+    o.part();
+  });
+  i.addEventListener('paste', e => {
+    const x = e.clipboardData ? e.clipboardData.getData('text') : '', k = T.parseWhen(x, o.base(), US_DATES); if (!x.trim()) return;
+    e.preventDefault(); if (k) o.paste(k); else o.bad(x.trim());
+  });
+}
+const copySVG = '<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.500V6A2.500 2.500 0 0 0 13 3.500H6A2.500 2.500 0 0 0 3.500 6v7A2.500 2.500 0 0 0 6 15.500h2.500"/></svg>';
+async function copyPlain(x) {
+  try { await navigator.clipboard.writeText(x); } catch (e) { const i = document.createElement('textarea'); i.value = x; i.style.cssText = 'position:fixed;opacity:0'; document.body.append(i); i.select(); try { document.execCommand('copy'); } catch (er) { /* not possible here */ } i.remove(); }
+}
 function pickDateTime(ms, title, startTab, noSec) {
   return new Promise(resolve => {
     const d0 = new Date(ms);
@@ -1689,7 +1717,7 @@ function pickDateTime(ms, title, startTab, noSec) {
     let tab = startTab || 'time', mode = 'h', kbd = !!ui.kbdTime, vy = y, vm = mo, done = false;
     const back = document.activeElement;
     const p2 = n => String(n).padStart(2, '0');
-    const C = 130, R1 = 104, R2 = 66;
+    const C = 130, R1 = 104, R2 = 66; let readKbd = () => true;
     const ov = document.createElement('div');
     ov.className = 'dtp';
     ov.innerHTML = '<div class="dtpbox" role="dialog" aria-modal="true" tabindex="-1" aria-label="' + esc(title) + '">' +
@@ -1737,7 +1765,7 @@ function pickDateTime(ms, title, startTab, noSec) {
     };
     const draw = () => {
       for (const b of ov.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-      ov.querySelector('.dtpsec').hidden = tab !== 'time' || !!noSec;
+      ov.querySelector('.dtpsec').hidden = tab !== 'time' || !!noSec || kbd; readKbd = () => true;
       if (tab === 'date') {
         head.innerHTML = '<div class="dtpdate">' + esc(new Date(y, mo, day).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })) + '</div>';
         body.innerHTML = calHTML();
@@ -1746,12 +1774,15 @@ function pickDateTime(ms, title, startTab, noSec) {
       headTime();
       const tog = '<button type="button" class="dtog" data-kbd aria-label="' + (kbd ? 'Use the clock' : 'Type the time') + '" title="' + (kbd ? 'Use the clock' : 'Type the time') + '">' + (kbd ? clockSVG : kbdSVG) + '</button>';
       if (kbd) {
-        body.innerHTML = '<div class="dkbd"><label>Hour<input type="number" inputmode="numeric" min="0" max="23" class="kh" value="' + p2(h) + '"></label><span>:</span>' +
-          '<label>Minute<input type="number" inputmode="numeric" min="0" max="59" class="km" value="' + p2(mi) + '"></label></div>' + tog;
-        const kh = body.querySelector('.kh'), km = body.querySelector('.km');
-        const rd = () => { const a = parseInt(kh.value, 10), b = parseInt(km.value, 10); if (a >= 0 && a <= 23) h = a; if (b >= 0 && b <= 59) mi = b; const hb = head.querySelectorAll('[data-mode]'); hb[0].textContent = p2(h); hb[1].textContent = p2(mi); };
-        kh.addEventListener('input', rd); km.addEventListener('input', rd);
-        kh.addEventListener('focus', () => kh.select()); km.addEventListener('focus', () => km.select());
+        const txt = () => p2(h) + ':' + p2(mi) + (noSec ? '' : ':' + p2(sec));
+        body.innerHTML = '<div class="dkbd"><input type="text" inputmode="numeric" autocomplete="off" class="kt" maxlength="12" aria-label="' + (noSec ? 'Time: hours and minutes' : 'Time: hours, minutes, seconds') + '" value="' + txt() + '"></div><p class="dkmsg" aria-live="polite">' + (noSec ? '2356 becomes 23:56.' : '235623 becomes 23:56:23.') + '</p>' + tog;
+        const kt = body.querySelector('.kt'), msg = body.querySelector('.dkmsg');
+        const say = x => { msg.textContent = x; msg.classList.toggle('bad', !!x); };
+        const to = t => { h = t.h; mi = t.m; sec = noSec ? 0 : t.s; secIn.value = sec; const hb = head.querySelectorAll('[data-mode]'); hb[0].textContent = p2(h); hb[1].textContent = p2(mi); };
+        timeField(kt, { groups: noSec ? 2 : 3, base: () => new Date(y, mo, day).getTime(), live: t => { to(t); say(''); }, part: () => say(''),
+          paste: k => { to(k.t); if (k.day != null) { const d = new Date(k.day); y = d.getFullYear(); mo = d.getMonth(); day = d.getDate(); vy = y; vm = mo; } kt.value = txt(); say(k.day != null ? '' : ''); if (k.day != null) { msg.textContent = 'Date: ' + new Date(y, mo, day).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long' }) + '.'; } },
+          bad: x => say('“' + x.slice(0, 30) + '” isn’t a time.') });
+        readKbd = () => { const t = T.parseTime(kt.value); if (!t) { say('Write a time like ' + (noSec ? '23:56' : '23:56:23') + '.'); kt.focus(); return false; } to(t); return true; };
         return;
       }
       let t = '';
@@ -1781,15 +1812,17 @@ function pickDateTime(ms, title, startTab, noSec) {
       });
       updDial();
     };
+    secIn.addEventListener('input', () => { const v = parseInt(secIn.value, 10); if (v >= 0 && v <= 59) sec = v; });
     ov.addEventListener('click', e => {
       if (e.target === ov) return finish(null);
       const b = e.target.closest('button'); if (!b) return;
+      if (!b.hasAttribute('data-dx') && !readKbd()) return;
       if (b.dataset.tab) { tab = b.dataset.tab; vy = y; vm = mo; draw(); }
       else if (b.dataset.mon) { vm += +b.dataset.mon; if (vm < 0) { vm = 11; vy--; } else if (vm > 11) { vm = 0; vy++; } draw(); }
       else if (b.dataset.day) { y = vy; mo = vm; day = +b.dataset.day; tab = 'time'; draw(); }
       else if (b.dataset.rel != null) { const d = new Date(now() + (+b.dataset.rel) * T.DAY); y = d.getFullYear(); mo = d.getMonth(); day = d.getDate(); tab = 'time'; draw(); }
       else if (b.dataset.mode) { mode = b.dataset.mode; if (kbd) { kbd = false; ui.kbdTime = false; saveUI(); } draw(); }
-      else if (b.hasAttribute('data-kbd')) { kbd = !kbd; ui.kbdTime = kbd; saveUI(); draw(); if (kbd) body.querySelector('.kh').focus(); }
+      else if (b.hasAttribute('data-kbd')) { kbd = !kbd; ui.kbdTime = kbd; saveUI(); draw(); if (kbd) body.querySelector('.kt').focus(); }
       else if (b.hasAttribute('data-dok')) { const sv = parseInt(secIn.value, 10); sec = !noSec && sv >= 0 && sv <= 59 ? sv : 0; finish(new Date(y, mo, day, h, mi, sec).getTime()); }
       else if (b.hasAttribute('data-dx')) finish(null);
       if (!done && !ov.contains(document.activeElement)) ov.querySelector('.dtpbox').focus();
@@ -1804,7 +1837,7 @@ function pickDateTime(ms, title, startTab, noSec) {
       }
     });
     draw();
-    if (kbd && tab === 'time') ov.querySelector('.kh').focus(); else ov.querySelector('.dtpbox').focus();
+    if (kbd && tab === 'time') ov.querySelector('.kt').focus(); else ov.querySelector('.dtpbox').focus();
   });
 }
 
@@ -1882,19 +1915,53 @@ function pickDay(inp) {
   draw(); ov.querySelector('.dtpbox').focus();
 }
 
-// A start or end: the date and time on a big button that opens the picker, and quick changes underneath.
+// A start or end: the date (opens the calendar), the time you can write, copy or paste, the clock, and quick changes underneath.
 const QUICK = [-30, -5, -1, 1, 5, 30];
 const fmtHMS = ms => { const d = new Date(ms); return T.fmtHM(ms) + ':' + String(d.getSeconds()).padStart(2, '0'); };
 const shortDate = ms => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 function dtField(id, label) {
   return '<div class="f dtf"><span id="' + id + 'l">' + label + '</span>' +
-    '<button type="button" class="dtb" id="' + id + '" aria-labelledby="' + id + 'l ' + id + '"><span class="dd"></span><span class="tt"></span></button>' +
+    '<div class="dtb" id="' + id + '" role="group" aria-labelledby="' + id + 'l"><button type="button" class="dd" title="Change the date"></button>' +
+    '<input type="text" inputmode="numeric" class="tt" autocomplete="off" maxlength="12" placeholder="HH:MM:SS" enterkeyhint="done" aria-label="' + label + ': hours, minutes, seconds">' +
+    '<span class="dtbs"><button type="button" class="dtcp" aria-label="Copy the time" title="Copy the time">' + copySVG + '</button><button type="button" class="dtck" aria-label="Choose with the clock" title="Choose with the clock">' + clockSVG + '</button></span></div>' +
+    '<p class="dtmsg" id="' + id + 'M" aria-live="polite" hidden></p>' +
     '<div class="qrow" data-q="' + id + '">' + QUICK.map(m => '<button type="button" class="btn sm" data-qm="' + m + '" aria-label="' + Math.abs(m) + ' minute' + (Math.abs(m) > 1 ? 's' : '') + (m < 0 ? ' earlier' : ' later') + '">' + (m < 0 ? '−' : '+') + Math.abs(m) + '</button>').join('') +
     '<button type="button" class="btn sm" data-qnow>Now</button></div></div>';
 }
-function setDT(btn, ms) {
-  btn.querySelector('.dd').textContent = shortDate(ms);
-  btn.querySelector('.tt').textContent = fmtHMS(ms);
+function setDT(box, ms) { // ms null: not set yet
+  const dd = box.querySelector('.dd'), i = box.querySelector('.tt'), no = ms == null;
+  dd.textContent = no ? 'Not set' : shortDate(ms); dd.setAttribute('aria-label', no ? 'No date. Choose one' : 'Date: ' + shortDate(ms) + '. Change it');
+  if (!box.dataset.typing) i.value = no ? '' : fmtHMS(ms);
+  box.querySelector('.dtcp').disabled = no;
+}
+/* What you write in such a field. o.get(): the time now (or the one to begin with); o.set(ms): the new one; o.after(): for an
+   end, its start. A time alone keeps the day, except where that can't be: later than now is the day before, and an end
+   just before its start is after midnight. It then says that the date changed. */
+function dtWire(box, title, o) {
+  const i = box.querySelector('.tt'), m = box.nextElementSibling; let base = null;
+  const say = (x, bad) => { m.hidden = !x; m.textContent = x || ''; m.classList.toggle('bad', !!bad); };
+  const begin = () => { if (!box.dataset.typing) { box.dataset.typing = '1'; base = o.get(); } };
+  const place = t => {
+    const st = o.after ? o.after() : null, late = now() + 60000, same = st != null && base - st < T.DAY && base > st;
+    let v = T.atTime(same || (st != null && base <= st) ? st : base, t);
+    if (st != null && v <= st) { const nx = T.addDays(v, 1); if (nx - st <= T.DAY / 2 && nx <= late) v = nx; }
+    if (v > late && T.dayStart(v) === T.dayStart(now())) v = T.addDays(v, -1);
+    return v;
+  };
+  const put = (v, was) => { o.set(v); say(T.dayStart(v) !== T.dayStart(was) ? 'The date is now ' + shortDate(v).replace(/\.$/, '') + '.' : ''); };
+  const end = () => { // leaving the field
+    if (!box.dataset.typing) return; const t = T.parseTime(i.value), x = i.value.trim(); delete box.dataset.typing;
+    if (t) put(place(t), base); else { o.show(); if (x) say('“' + x + '” isn’t a time, so nothing changed. Write it like 23:56:23.', true); }
+  };
+  timeField(i, { base: () => o.get(), live: t => { begin(); put(place(t), base); }, part: () => { begin(); say(''); },
+    paste: k => { begin(); const was = base; delete box.dataset.typing; put(k.day != null ? T.atTime(k.day, k.t) : place(k.t), was); setTimeout(() => i.select(), 0); },
+    bad: x => say('“' + x.slice(0, 40) + '” isn’t a time.', true) });
+  i.addEventListener('blur', end);
+  i.addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); end(); if (matchMedia('(pointer:coarse)').matches) i.blur(); else i.select(); });
+  const open = async tab => { const v = await pickDateTime(o.get(), title, tab); if (v == null || !box.isConnected) return; say(''); o.set(v); };
+  box.querySelector('.dd').addEventListener('click', () => open('date'));
+  box.querySelector('.dtck').addEventListener('click', () => open('time'));
+  box.querySelector('.dtcp').addEventListener('click', () => { const x = fmtHMS(o.get()); copyPlain(x); toast('Copied ' + x + '.'); });
 }
 
 /* ---------- what a record is: an activity, a task, a project or a category (2.35) ---------- */
@@ -2033,14 +2100,8 @@ function editSession(id, preset) {
       const from = own ? Math.min(s, now()) : now();
       if (startRecord(W.commit(from, from, true), { s: from, c: q('#sC').value, t: tags })) { onCloseFn = null; closeSheet(); }
     });
-    const open = async which => {
-      const v = await pickDateTime(which === 's' ? s : e, which === 's' ? 'Start' : 'End');
-      if (v == null || !sh.isConnected) return;
-      if (which === 's') { s = v; own = true; } else e = v;
-      show();
-    };
-    q('#sS').addEventListener('click', () => open('s'));
-    q('#sE').addEventListener('click', () => open('e'));
+    dtWire(q('#sS'), 'Start', { get: () => s, set: v => { s = v; own = true; show(); }, show });
+    dtWire(q('#sE'), 'End', { get: () => e, set: v => { e = v; show(); }, show, after: () => s });
     sh.querySelector('form').addEventListener('click', ev => {
       const b = ev.target.closest('button'); if (!b) return;
       const row = b.closest('.qrow');
@@ -2077,7 +2138,7 @@ function editStart(tid) {
       q('#xSum').textContent = ok ? 'Started ' + dayTitle(v) + ' at ' + fmtHMS(v) + ' · running for ' + T.fmtDur(now() - v) : 'That’s later than now.';
       if (ok) q('#xErr').hidden = true;
     };
-    q('#xS').addEventListener('click', async () => { const x = await pickDateTime(v, 'Started at'); if (x != null && sh.isConnected) { v = x; show(); } });
+    dtWire(q('#xS'), 'Started at', { get: () => v, set: x => { v = x; show(); }, show });
     q('form').addEventListener('click', ev => {
       const b = ev.target.closest('.qrow button'); if (!b) return;
       if (b.dataset.qm) v += (+b.dataset.qm) * 60000; else v = now();
@@ -8011,7 +8072,7 @@ function liveSheet(tid) {
     };
     show();
     const iv = setInterval(() => { if (!sh.isConnected || !q('#lvPrev')) return clearInterval(iv); const d = q('#lvPrev .pd'); if (d && s <= now()) d.textContent = T.fmtClock(now() - s); }, 1000);
-    q('#lvS').addEventListener('click', async () => { const v = await pickDateTime(s, 'Started at'); if (v != null && sh.isConnected) { s = v; show(); } });
+    dtWire(q('#lvS'), 'Started at', { get: () => s, set: v => { s = v; show(); }, show });
     q('form').addEventListener('click', ev => { const b = ev.target.closest('.qrow button'); if (!b) return; if (b.dataset.qm) s += (+b.dataset.qm) * 60000; else if (b.hasAttribute('data-qnow')) s = now(); show(); });
     const save = () => { // false: the start isn't possible; null: it was stopped meanwhile, on another device for example
       if (!Number.isFinite(s) || s > now()) { q('#lvErr').textContent = 'Pick a start time that has already passed.'; q('#lvErr').hidden = false; return false; }
@@ -8086,14 +8147,14 @@ function doneSheet(id) {
     const bad = () => at > now() + 60000 ? 'That time is in the future.' : len < 0 ? 'The start has to be before the end.' : '';
     const show = src => {
       setDT(q('#dAt'), at);
-      if (len) setDT(q('#dSt'), at - len); else { q('#dSt .dd').textContent = 'Not set'; q('#dSt .tt').textContent = ''; }
+      setDT(q('#dSt'), len ? at - len : null);
       for (const b of sh.querySelectorAll('[data-dlen]')) b.setAttribute('aria-pressed', String(+b.dataset.dlen * 60000 === len));
       if (src !== 'typed') { const m = Math.max(0, Math.round(len / 60000)); q('#dH').value = len > 0 ? Math.floor(m / 60) : ''; q('#dM').value = len > 0 ? m % 60 : ''; }
       q('#dPrev').innerHTML = (a0 ? ico(a0) : taskIco) + '<span class="pn"><b>' + esc(t.title) + '</b><small>' + (len > 0 ? (T.dayStart(at - len) === T.dayStart(at) ? '' : esc(shortDate(at - len)) + ', ') + fmtHMS(at - len) + ' – ' + fmtHMS(at) : 'Done at ' + fmtHMS(at)) + '</small></span><span class="pd' + (len < 0 ? ' bad' : '') + '">' + (len > 0 ? durText(len) : len < 0 ? 'Start after end' : 'No time') + '</span>';
       q('#dErr').textContent = bad(); q('#dErr').hidden = !bad();
     };
-    q('#dAt').addEventListener('click', async () => { const v = await pickDateTime(at, 'Finished at'); if (v == null || !sh.isConnected) return; at = v; show(); });
-    q('#dSt').addEventListener('click', async () => { const v = await pickDateTime(at - (len || 30 * 60000), 'Started at'); if (v == null || !sh.isConnected) return; len = at - v; show(); });
+    dtWire(q('#dAt'), 'Finished at', { get: () => at, set: v => { at = v; show(); }, show });
+    dtWire(q('#dSt'), 'Started at', { get: () => at - (len || 30 * 60000), set: v => { len = at - v; show(); }, show });
     q('form').addEventListener('click', ev => {
       const d = ev.target.closest('[data-dlen]'); if (d) { len = +d.dataset.dlen * 60000; show(); return; }
       const b = ev.target.closest('.qrow button'); if (!b) return; const st = b.closest('.qrow').dataset.q === 'dSt';
